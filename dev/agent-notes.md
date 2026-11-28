@@ -285,6 +285,18 @@ recorded history of finished or abandoned work were dropped (they remain in
   fluid is added to `PENDING_UPSTREAM`.  Two independent freshness axes:
   EOS vs embedded superancillary (`source_eos_hash` + check points) and EOS vs
   docs reference.  Suspect provenance lag before the superancillary math.
+- **A superancillary can be wrong where its check points don't look.**
+  fastchebpure's check points sat at Θ = 0.5/0.3/0.1, and the Catch2 test
+  derived its tolerance from fastchebpure's own reported ratio, so a bad fit
+  reported faithfully passed.  Propylene glycol's bottom interval was off by a
+  factor of 8000 in p at 213 K (#3599).  Three causes, all fixed upstream:
+  refinement stopped after 12 passes and returned unconverged intervals; the
+  convergence test was relative to the interval mean, not to the smallest value
+  (p and ρ″ span decades within one interval); and p was sampled on the liquid
+  side, where ρ′·dp/dρ′/p ≈ 1e12 near the triple point turns a double ulp in
+  ρ′ into a 1e-4 error in p.  Take p from the vapor side.  CoolProp's own
+  double-precision saturation solver has the same ~5e-4 p error there, so
+  compare densities, not p, against it.
 - **Don't differentiate a fitted Chebyshev expansion** when the derivative
   has a closed form: sample the derivative directly at the nodes.
   Differentiation truncates the top coefficient (a 180x accuracy loss was
