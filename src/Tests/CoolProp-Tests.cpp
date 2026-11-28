@@ -5272,22 +5272,35 @@ TEST_CASE("Every superancillary is a coexistence state of its EOS from the botto
             Ts.push_back(Tmin + (0.99 * Tc - Tmin) * i / N);
         }
         double worst_dg = 0, worst_p = 0, T_worst_dg = 0, T_worst_p = 0;
+        int n_nonfinite = 0;
         for (double T : Ts) {
             const double rhoL = anc.eval_sat(T, 'D', 0), rhoV = anc.eval_sat(T, 'D', 1), p = anc.eval_sat(T, 'P', 1);
             L->update(DmolarT_INPUTS, rhoL, T);
             V->update(DmolarT_INPUTS, rhoV, T);
             const double dg = std::abs(L->gibbsmolar() - V->gibbsmolar()) / (L->gas_constant() * T);
             const double dp = std::abs(p / V->p() - 1);
-            // NaN must fail, so compare with !(x <= worst) rather than x > worst
-            if (!(dg <= worst_dg)) { worst_dg = dg; T_worst_dg = T; }
-            if (!(dp <= worst_p)) { worst_p = dp; T_worst_p = T; }
+            // Count non-finite values apart: tracked as a running worst, a NaN would be
+            // overwritten by the next finite value and pass
+            if (!std::isfinite(dg) || !std::isfinite(dp)) {
+                ++n_nonfinite;
+                continue;
+            }
+            if (dg > worst_dg) {
+                worst_dg = dg;
+                T_worst_dg = T;
+            }
+            if (dp > worst_p) {
+                worst_p = dp;
+                T_worst_p = T;
+            }
         }
         CAPTURE(Tmin, Tc, T_worst_dg, T_worst_p);
+        CHECK(n_nonfinite == 0);
         CHECK(worst_dg < tol_dg);
         CHECK(worst_p < tol_p);
         ++fluids_checked;
     }
-    CHECK(fluids_checked > 100);
+    CHECK(fluids_checked >= 131);  // the shipped count: losing one must fail
 }
 
 TEST_CASE("Every superancillary p(T) and rho''(T) increase monotonically over the whole range", "[ancillary][superanc][3599]") {
@@ -5314,8 +5327,14 @@ TEST_CASE("Every superancillary p(T) and rho''(T) increase monotonically over th
                 const double T = ex.xmin() + (ex.xmax() - ex.xmin()) * k / M;
                 const double p = anc.eval_sat(T, 'P', 1), rhoV = anc.eval_sat(T, 'D', 1);
                 // Interval ends are shared, so allow equality; NaN fails both
-                if (!(p >= p_prev)) { ++n_bad_p; T_bad_p = T; }
-                if (T <= T_rhoV_max && !(rhoV >= rhoV_prev)) { ++n_bad_rhoV; T_bad_rhoV = T; }
+                if (!(p >= p_prev)) {
+                    ++n_bad_p;
+                    T_bad_p = T;
+                }
+                if (T <= T_rhoV_max && !(rhoV >= rhoV_prev)) {
+                    ++n_bad_rhoV;
+                    T_bad_rhoV = T;
+                }
                 p_prev = p;
                 rhoV_prev = rhoV;
             }
@@ -5325,7 +5344,7 @@ TEST_CASE("Every superancillary p(T) and rho''(T) increase monotonically over th
         CHECK(n_bad_rhoV == 0);
         ++fluids_checked;
     }
-    CHECK(fluids_checked > 100);
+    CHECK(fluids_checked >= 131);  // the shipped count: losing one must fail
 }
 
 TEST_CASE("Propylene glycol superancillary matches the EOS down to the triple point (#3599)", "[superanc][3599]") {
