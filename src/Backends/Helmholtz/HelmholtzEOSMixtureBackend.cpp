@@ -910,6 +910,21 @@ static void check_transport_property_defined(HelmholtzEOSMixtureBackend& HEOS, c
     }
 }
 
+/// The mixture transport models combine the pure-component values at the mixture's
+/// (T, rho).  For a mixture liquid that density can lie far outside a component's own
+/// range -- R1234yf in R32-rich R454B liquid sits beyond the pole of its 2016
+/// higher-order viscosity term -- and the correlation then returns a negative or
+/// non-finite value.  Combined, that came out as a silent NaN (and an empty PropsSI
+/// error message, #3595).  Refuse it with a message that says which component failed
+/// and why.
+static void check_mixture_component_transport(double value, const char* property, const std::string& component, double T, double rhomolar) {
+    if (!(ValidNumber(value) && value > 0)) {
+        throw ValueError(format("%s of the mixture is not available at T = %g K, rhomolar = %g mol/m^3: the mixture model evaluates each pure "
+                                "component at the mixture's (T, rho), and component %s gives a non-physical value (%g) there, outside the "
+                                "range of its correlation",
+                                property, T, rhomolar, component.c_str(), value));
+    }
+}
 CoolPropDbl HelmholtzEOSMixtureBackend::calc_viscosity() {
     check_transport_property_defined(*this, "Viscosity");
     if (is_pure_or_pseudopure) {
@@ -920,6 +935,9 @@ CoolPropDbl HelmholtzEOSMixtureBackend::calc_viscosity() {
         set_warning_string("Mixture model for viscosity is highly approximate");
         CoolPropDbl summer = 0;
         for (std::size_t i = 0; i < mole_fractions.size(); ++i) {
+            if (mole_fractions[i] == 0) {
+                continue;  // an absent component contributes nothing, so its range does not matter
+            }
             shared_ptr<HelmholtzEOSBackend> HEOS = std::make_shared<HelmholtzEOSBackend>(components[i]);
             HEOS->update(DmolarT_INPUTS, _rhomolar, _T);
             // The mixture's (T, rho) may fall inside the pure component's dome.  Relabel
@@ -928,7 +946,9 @@ CoolPropDbl HelmholtzEOSMixtureBackend::calc_viscosity() {
             // a re-flash with an imposed phase would replace psat in p() by the EOS pressure,
             // which the friction-theory viscosity models read.
             HEOS->specify_phase(iphase_gas);
-            summer += mole_fractions[i] * log(HEOS->viscosity());
+            const double eta_i = HEOS->viscosity();
+            check_mixture_component_transport(eta_i, "Viscosity", components[i].name, _T, _rhomolar);
+            summer += mole_fractions[i] * log(eta_i);
         }
         return exp(summer);
     }
@@ -1189,6 +1209,9 @@ CoolPropDbl HelmholtzEOSMixtureBackend::calc_conductivity() {
         set_warning_string("Mixture model for conductivity is highly approximate");
         CoolPropDbl summer = 0;
         for (std::size_t i = 0; i < mole_fractions.size(); ++i) {
+            if (mole_fractions[i] == 0) {
+                continue;  // an absent component contributes nothing, so its range does not matter
+            }
             shared_ptr<HelmholtzEOSBackend> HEOS = std::make_shared<HelmholtzEOSBackend>(components[i]);
             HEOS->update(DmolarT_INPUTS, _rhomolar, _T);
             // The mixture's (T, rho) may fall inside the pure component's dome.  Relabel
@@ -1197,7 +1220,9 @@ CoolPropDbl HelmholtzEOSMixtureBackend::calc_conductivity() {
             // a re-flash with an imposed phase would replace psat in p() by the EOS pressure,
             // which the friction-theory viscosity models read.
             HEOS->specify_phase(iphase_gas);
-            summer += mole_fractions[i] * HEOS->conductivity();
+            const double lambda_i = HEOS->conductivity();
+            check_mixture_component_transport(lambda_i, "Thermal conductivity", components[i].name, _T, _rhomolar);
+            summer += mole_fractions[i] * lambda_i;
         }
         return summer;
     }
