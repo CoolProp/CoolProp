@@ -252,6 +252,16 @@ def main():
               'if the regeneration is still pending upstream -- add the fluid(s) to '
               'PENDING_UPSTREAM with a tracking-issue reference.')
 
+    # Absent and unhashed fluids are tolerated one by one (a fluid can land here
+    # before its release exists), but a release in which NO fluid could be
+    # verified -- e.g. an archive whose layout no longer has outputcheck/ -- has
+    # checked nothing and must not pass.
+    if not matched:
+        print('\nNO FLUID VERIFIED: none of the SA-bearing fluids matched a hash in '
+              f'release {version} ({len(absent)} absent, {len(unhashed)} unhashed). '
+              'The release layout or hash format may have changed.')
+        return 1
+
     if stale or drift:
         return 1
 
