@@ -58,7 +58,7 @@ open(path, "a").write("\n")
 EOF
   cat <<EOF
 Created the projects; IDs are in $config (commit it).
-Two steps clasp cannot do (it has no Drive access), in Google Drive, once:
+Two steps clasp has no command for, in Google Drive, once:
   1. Share the "CoolProp" Apps Script project: General access -> Anyone with the link -> Viewer.
      Other people's sheets can use the library only if they can view it.
   2. Share the "CoolProp for Google Sheets" spreadsheet the same way, so the

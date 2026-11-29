@@ -201,6 +201,18 @@ check('unknown fluid is not downloaded', net.calls.length === callsBefore);
 check('mismatched range shapes raise', /same shape/.test(
   raises(lib, 'PROPSSI("D","T",[[300],[310]],"P",[[101325]],"Nitrogen")') || ''));
 
+// Every C++ exception that reaches JS leaks wasm stack (about 3 kB of 64 kB), so a run
+// whose fast path fails many cells must stop using it before the module runs out.
+const leaky = execution(libraryDir, UrlFetchApp);
+const survived = raises(leaky, `
+  prepareFluid_(coolprop_(), "Nitrogen");
+  var f = fastEvaluator_(coolprop_(), "D", "T", "P", "Nitrogen");
+  for (var i = 0; i < 200; i++) f(-5, 101325);
+  if (PROPSSI("D","T",300,"P",101325,"Nitrogen") !== ${lib('PROPSSI("D","T",300,"P",101325,"Nitrogen")')}) {
+    throw new Error("wrong value after failures");
+  }`);
+check('200 failing fast-path cells do not exhaust the wasm stack', survived === null, survived || undefined);
+
 const bench = execution(libraryDir, UrlFetchApp)('COOLPROP_BENCH()');
 check('COOLPROP_BENCH', bench[4][1] === ref('PROPSSI("H","T",4.5,"P",101325,"Helium")'));
 

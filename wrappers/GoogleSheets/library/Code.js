@@ -155,6 +155,13 @@ function COOLPROP_BENCH() {
 
 var STATES_ = {};  // fluid name -> AbstractState, reused within one execution
 
+// Each C++ exception that reaches JS leaks about 3 kB of the 64 kB wasm stack (and some
+// heap), and the module fails after a few dozen. PropsSI catches its exceptions inside C++
+// and leaks nothing, so after this many fast-path exceptions in one execution, every cell
+// goes through PropsSI. Executions do not share a module, so the count starts over.
+var FAST_PATH_MAX_EXCEPTIONS_ = 5;
+var fastPathExceptions_ = 0;
+
 /**
  * Returns a function (x1, x2) -> value that evaluates one cell through a reused
  * AbstractState, or null when this formula must go through PropsSI. PropsSI builds and
@@ -172,6 +179,7 @@ var STATES_ = {};  // fluid name -> AbstractState, reused within one execution
  * @return {?function(number, number): ?number} The evaluator, or null.
  */
 function fastEvaluator_(cp, output, name1, name2, fluid) {
+  if (fastPathExceptions_ >= FAST_PATH_MAX_EXCEPTIONS_) return null;
   var text = String(fluid), name = text, sep = text.indexOf('::');
   if (sep >= 0) {
     if (text.slice(0, sep).toUpperCase() !== 'HEOS') return null;
@@ -188,14 +196,17 @@ function fastEvaluator_(cp, output, name1, name2, fluid) {
     outputKey = cp.get_parameter_index(String(output));
     state = STATES_[name] || (STATES_[name] = cp.factory('HEOS', name));
   } catch (e) {
+    fastPathExceptions_++;
     return null;
   }
   return function (x1, x2) {
+    if (fastPathExceptions_ >= FAST_PATH_MAX_EXCEPTIONS_) return null;
     try {
       if (swapped) state.update(pair, x2, x1); else state.update(pair, x1, x2);
       var value = state.keyed_output(outputKey);
       return isFinite(value) ? value : null;
     } catch (e) {
+      fastPathExceptions_++;
       return null;
     }
   };
