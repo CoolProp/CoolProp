@@ -38,8 +38,8 @@ On Apache, you need to `setup the server appropriately <https://emscripten.org/d
 Many States: Reuse One AbstractState
 ====================================
 
-``PropsSI`` builds and throws away an ``AbstractState`` on every call.  With the
-released ``coolprop.js`` in Node, a water ``PropsSI`` call takes about 0.2 ms, against
+``PropsSI`` builds and throws away an ``AbstractState`` on every call.  With a
+Release build of ``coolprop.js`` (as CI builds it) in Node, a water ``PropsSI`` call takes about 0.2 ms, against
 15--25 µs to update one ``AbstractState`` that you keep; in a size-optimized (``-Oz``)
 build running in Google Apps Script, ``PropsSI`` took about 1 ms per call against
 5--25 µs.  When you evaluate many states of the same fluid (a table, a plot, a loop),

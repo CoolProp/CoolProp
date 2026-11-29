@@ -232,18 +232,30 @@ try {
             process.exit(1);
         }
     }
+    // A second pair, so the order check does not rest on PT_INPUTS alone:
+    // HmassP_INPUTS takes h first.
+    var gHP = coolprop.generate_update_pair("P", 1e6, "Hmass", 2e6);
+    if (gHP.pair.value !== coolprop.input_pairs.HmassP_INPUTS.value || gHP.value1 !== 2e6 || gHP.value2 !== 1e6) {
+        console.error("generate_update_pair(P, Hmass) should give HmassP_INPUTS, 2e6, 1e6; got",
+                      gHP.pair.value, gHP.value1, gHP.value2);
+        process.exit(1);
+    }
     // Two inputs that do not make a pair return INPUT_PAIR_INVALID (no throw).
     var gBad = coolprop.generate_update_pair("T", 300, "T", 310);
     if (gBad.pair.value !== coolprop.input_pairs.INPUT_PAIR_INVALID.value) {
         console.error("generate_update_pair(T, T) should give INPUT_PAIR_INVALID; got", gBad.pair.value);
         process.exit(1);
     }
-    // An unknown key must throw, not resolve to some parameter.
-    var threw = false;
-    try { coolprop.get_parameter_index("NotAKey"); } catch (e) { threw = true; }
-    if (!threw) {
-        console.error("get_parameter_index should throw for an unknown key");
-        process.exit(1);
+    // An unknown key must throw a C++ exception, not resolve to some parameter.
+    // A JS TypeError would mean the binding itself is missing, so it does not count.
+    for (var [name, call] of [["get_parameter_index", () => coolprop.get_parameter_index("NotAKey")],
+                              ["generate_update_pair", () => coolprop.generate_update_pair("NotAKey", 1, "P", 1e5)]]) {
+        var threw = false;
+        try { call(); } catch (e) { threw = !(e instanceof TypeError); }
+        if (!threw) {
+            console.error(name + " should throw a C++ exception for an unknown key");
+            process.exit(1);
+        }
     }
     if (coolprop.get_parameter_index("Hmass").value !== coolprop.parameters.iHmass.value) {
         console.error("get_parameter_index('Hmass') should be parameters.iHmass");
