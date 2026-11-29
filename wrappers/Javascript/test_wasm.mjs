@@ -213,3 +213,72 @@ try {
     console.error("Derivative bindings test failed:", e);
     process.exit(1);
 }
+
+// Reuse one AbstractState instead of calling PropsSI per state (PropsSI builds
+// and discards an AbstractState on every call).  get_parameter_index and
+// generate_update_pair resolve the input keys and the update pair with
+// CoolProp's own logic, so the result must match PropsSI for the same inputs,
+// whichever order the inputs are given in.
+console.log("Testing AbstractState reuse via generate_update_pair...");
+try {
+    // The pair and values come back in the order update() expects: PT_INPUTS
+    // takes p first, so T-before-P must be swapped and P-before-T left alone.
+    var gTP = coolprop.generate_update_pair("T", 300, "P", 1e5);
+    var gPT = coolprop.generate_update_pair("P", 1e5, "T", 300);
+    for (var g of [gTP, gPT]) {
+        if (g.pair.value !== coolprop.input_pairs.PT_INPUTS.value || g.value1 !== 1e5 || g.value2 !== 300) {
+            console.error("generate_update_pair should give PT_INPUTS, 1e5, 300; got",
+                          g.pair.value, g.value1, g.value2);
+            process.exit(1);
+        }
+    }
+    // Two inputs that do not make a pair return INPUT_PAIR_INVALID (no throw).
+    var gBad = coolprop.generate_update_pair("T", 300, "T", 310);
+    if (gBad.pair.value !== coolprop.input_pairs.INPUT_PAIR_INVALID.value) {
+        console.error("generate_update_pair(T, T) should give INPUT_PAIR_INVALID; got", gBad.pair.value);
+        process.exit(1);
+    }
+    // An unknown key must throw, not resolve to some parameter.
+    var threw = false;
+    try { coolprop.get_parameter_index("NotAKey"); } catch (e) { threw = true; }
+    if (!threw) {
+        console.error("get_parameter_index should throw for an unknown key");
+        process.exit(1);
+    }
+    if (coolprop.get_parameter_index("Hmass").value !== coolprop.parameters.iHmass.value) {
+        console.error("get_parameter_index('Hmass') should be parameters.iHmass");
+        process.exit(1);
+    }
+
+    // [output, key1, value1, key2, value2]; one AbstractState for all of them.
+    var cases = [
+        ["Dmass", "T", 300, "P", 1e5],
+        ["Dmass", "P", 1e5, "T", 300],         // swapped input order
+        ["Hmass", "P", 101325, "Q", 0.5],      // two-phase
+        ["T", "Hmass", 2e6, "P", 1e6],         // HmassP flash
+        ["Smass", "P", 2e7, "T", 700],         // supercritical
+    ];
+    var ASr = coolprop.factory("HEOS", "Water");
+    for (var c of cases) {
+        var out = coolprop.get_parameter_index(c[0]);
+        var up = coolprop.generate_update_pair(c[1], c[2], c[3], c[4]);
+        if (up.pair.value === coolprop.input_pairs.INPUT_PAIR_INVALID.value) {
+            console.error("no update pair for", c[1], c[3]);
+            process.exit(1);
+        }
+        ASr.update(up.pair, up.value1, up.value2);
+        var got = ASr.keyed_output(out);
+        var ref = coolprop.PropsSI(c[0], c[1], c[2], c[3], c[4], "Water");
+        console.log("  " + c[0] + "(" + c[1] + "=" + c[2] + ", " + c[3] + "=" + c[4] + "): reused AS",
+                    got, " PropsSI", ref);
+        if (!Number.isFinite(got) || !Number.isFinite(ref) || Math.abs(got - ref) > 1e-10 * Math.abs(ref)) {
+            console.error("reused AbstractState does not match PropsSI");
+            process.exit(1);
+        }
+    }
+    ASr.delete();
+    console.log("AbstractState reuse test passed!");
+} catch (e) {
+    console.error("AbstractState reuse test failed:", e);
+    process.exit(1);
+}
