@@ -46,7 +46,8 @@ build running in Google Apps Script, ``PropsSI`` took about 1 ms per call agains
 build the ``AbstractState`` once and update it.  ``get_parameter_index`` and
 ``generate_update_pair`` turn ``PropsSI``-style keys into what ``update`` and
 ``keyed_output`` take, using CoolProp's own logic, so the inputs may come in either
-order::
+order.  They take plain parameter names such as ``"T"`` or ``"Hmass"``; a ``PropsSI``
+phase suffix such as ``"T|liquid"`` is not accepted and throws::
 
     const coolprop = await Module();
     const AS = coolprop.factory("HEOS", "Water");
