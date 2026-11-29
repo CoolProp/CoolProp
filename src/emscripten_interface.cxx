@@ -5,7 +5,12 @@
 /// *********************************************************************************
 /// *********************************************************************************
 
-#ifdef EMSCRIPTEN
+// Test the compiler-defined __EMSCRIPTEN__: recent Emscripten (7.x) no longer
+// defines plain EMSCRIPTEN, and guarding on that compiled this file to nothing,
+// so the module linked with no exports.  The guard stays (rather than an #error)
+// because host-compiler tools such as clang-tidy also parse this file; an empty
+// module is caught by wrappers/Javascript/test_wasm.mjs in CI.
+#ifdef __EMSCRIPTEN__
 
 #    include "CoolProp/CoolProp.h"
 #    include "CoolProp/AbstractState.h"

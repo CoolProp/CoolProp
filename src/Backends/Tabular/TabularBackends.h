@@ -4,6 +4,7 @@
 #include "CoolProp/AbstractState.h"
 #include "CoolProp/detail/msgpack.h"
 #include <atomic>
+#include <iterator>  // std::distance
 #include <memory>
 #include <mutex>
 using std::shared_ptr;

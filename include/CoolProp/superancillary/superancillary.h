@@ -43,6 +43,7 @@ Subsequent edits by Ian Bell
 #include <functional>
 #include <sstream>
 #include <iomanip>
+#include <iterator>  // std::make_move_iterator
 #include <Eigen/Dense>
 
 // NOTE: boost (the TOMS 748 rootfinder) is intentionally NOT included here.  Its
