@@ -9,6 +9,7 @@
 #include <numeric>
 #include <cmath>
 #include <array>
+#include <iterator>  // std::inserter
 #include "CoolProp/detail/PlatformDetermination.h"
 #include "CoolProp/detail/strings.h"
 #include "CoolProp/Exceptions.h"
