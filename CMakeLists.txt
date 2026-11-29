@@ -2156,9 +2156,24 @@ if(COOLPROP_JAVASCRIPT_MODULE)
   #   set(EMSCRIPTEN_INIT_FLAG "--memory-init-file 1")
   # endif()
 
-  set(CMAKE_EXE_LINKER_FLAGS
-      "-lembind ${EMSCRIPTEN_INIT_FLAG} -s ASSERTIONS=1 -s DISABLE_EXCEPTION_CATCHING=0 -sALLOW_MEMORY_GROWTH=1 -s EXPORT_ES6=1 -s MODULARIZE=1 --pre-js \"${CMAKE_CURRENT_SOURCE_DIR}/wrappers/Javascript/exception_guard.js\""
-  )
+  # COOLPROP_JAVASCRIPT_APPS_SCRIPT: one synchronous, self-contained script for
+  # Google Apps Script (wrappers/GoogleSheets).  Apps Script has no async
+  # compilation, no ES modules and no fetch, so the wasm is embedded as base64
+  # and instantiated synchronously.
+  option(COOLPROP_JAVASCRIPT_APPS_SCRIPT
+         "Link the Javascript module for Google Apps Script" OFF)
+  set(COOLPROP_APPS_SCRIPT_OPT
+      "-Oz"
+      CACHE STRING "Link optimization level for COOLPROP_JAVASCRIPT_APPS_SCRIPT")
+  if(COOLPROP_JAVASCRIPT_APPS_SCRIPT)
+    set(CMAKE_EXE_LINKER_FLAGS
+        "-lembind ${COOLPROP_APPS_SCRIPT_OPT} -sASSERTIONS=0 -sDISABLE_EXCEPTION_CATCHING=0 -sALLOW_MEMORY_GROWTH=1 -sMODULARIZE=0 -sSINGLE_FILE=1 -sSINGLE_FILE_BINARY_ENCODE=0 -sWASM_ASYNC_COMPILATION=0 -sENVIRONMENT=shell,node"
+    )
+  else()
+    set(CMAKE_EXE_LINKER_FLAGS
+        "-lembind ${EMSCRIPTEN_INIT_FLAG} -s ASSERTIONS=1 -s DISABLE_EXCEPTION_CATCHING=0 -sALLOW_MEMORY_GROWTH=1 -s EXPORT_ES6=1 -s MODULARIZE=1 --pre-js \"${CMAKE_CURRENT_SOURCE_DIR}/wrappers/Javascript/exception_guard.js\""
+    )
+  endif()
   set(CMAKE_BUILD_TYPE Release)
 
   list(APPEND APP_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/CoolPropLib.cpp"

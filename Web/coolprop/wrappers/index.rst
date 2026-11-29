@@ -36,6 +36,7 @@ Target                                                  Operating Systems       
 :ref:`FORTRAN <FORTRAN>`                                linux, OSX, win
 :ref:`EES <EES>`                                        Windows only                 Included in the Windows :ref:`installer <Installers>`
 :ref:`Microsoft Excel <Excel>`                          Windows only                 Included in the Windows :ref:`installer <Installers>`
+:ref:`Google Sheets <GoogleSheets>`                     cross-platform               Runs in the browser; nothing to install
 :ref:`LibreOffice <LibreOffice>`                        Windows, linux
 :ref:`Delphi & Lazarus <Delphi>`                        linux, OSX, win
 :ref:`iOS (iPhone) <ios>`
@@ -127,6 +128,7 @@ and explicitly typing "agree" before closing. Then you can use the compiler from
     Python/index.rst
     LibreOffice/index.rst
     Excel/index.rst
+    GoogleSheets/index.rst
     Maple/index.rst
     Mathematica/index.rst
     Scilab/index.rst
