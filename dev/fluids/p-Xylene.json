@@ -3917,7 +3917,7 @@
           "type": "IdealGasHelmholtzLead"
         },
         {
-          "a": 4.2430504000000004,
+          "a": 4.2430504,
           "type": "IdealGasHelmholtzLogTau"
         },
         {

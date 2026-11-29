@@ -305,6 +305,10 @@ recorded history of finished or abandoned work were dropped (they remain in
   fastchebpure's `fitcheb` CLI: `fitcheb -f FLUID -d <coolprop checkout>` to
   fit and check, then `fitcheb inject -f FLUID -d <coolprop checkout>` to
   replace the SUPERANCILLARY block, add check points and stamp the hash.
+  Then re-serialize the file as Python `json.dumps(obj, indent=2)`, keeping
+  the file's original trailing-newline state: `inject` writes nlohmann's
+  float format (not always the shortest round trip) plus a newline, and the
+  ATcT writer's byte-for-byte tests in `dev/atct/` fail on that (#3601).
 - **Incompressible caloric fits come in two kinds, both loaded.**  A fluid
   may ship `density`/`specific_heat` (classic polynomial) and
   `density_cheb`/`specific_heat_cheb`; `IncompressibleFluid` keeps both and
