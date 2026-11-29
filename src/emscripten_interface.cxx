@@ -53,6 +53,19 @@ std::vector<double> js_array_to_vec(const val& arr) {
         v.push_back(arr[i].as<double>());
     return v;
 }
+// Resolve two input keys and values to CoolProp's update pair, in the order update()
+// expects.  Returns {pair, value1, value2} as a JS object, so a caller can build one
+// AbstractState and update it many times without going through PropsSI per call.
+val generate_update_pair_js(const std::string& key1, double value1, const std::string& key2, double value2) {
+    double out1 = 0, out2 = 0;
+    const CoolProp::input_pairs pair =
+      CoolProp::generate_update_pair(CoolProp::get_parameter_index(key1), value1, CoolProp::get_parameter_index(key2), value2, out1, out2);
+    val result = val::object();
+    result.set("pair", pair);
+    result.set("value1", out1);
+    result.set("value2", out2);
+    return result;
+}
 }  // namespace
 
 // Binding code
@@ -65,6 +78,8 @@ EMSCRIPTEN_BINDINGS(coolprop_bindings) {
     function("apply_simple_mixing_rule", &CoolProp::apply_simple_mixing_rule);
     function("get_mixture_binary_pair_data", &CoolProp::get_mixture_binary_pair_data);
     function("add_fluids_as_JSON", &CoolProp::add_fluids_as_JSON);
+    function("get_parameter_index", &CoolProp::get_parameter_index);
+    function("generate_update_pair", &generate_update_pair_js);
 
     enum_<CoolProp::parameters>("parameters")
       .value("igas_constant", CoolProp::igas_constant)
@@ -156,6 +171,9 @@ EMSCRIPTEN_BINDINGS(coolprop_bindings) {
       .value("iundefined_parameter", CoolProp::iundefined_parameter);
 
     enum_<CoolProp::input_pairs>("input_pairs")
+      // generate_update_pair returns INPUT_PAIR_INVALID for keys that make no pair;
+      // unregistered, it would reach JS as undefined.
+      .value("INPUT_PAIR_INVALID", CoolProp::INPUT_PAIR_INVALID)
       .value("QT_INPUTS", CoolProp::QT_INPUTS)
       .value("QmassT_INPUTS", CoolProp::QmassT_INPUTS)
       .value("PQ_INPUTS", CoolProp::PQ_INPUTS)
