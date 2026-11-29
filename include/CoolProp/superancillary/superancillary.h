@@ -124,6 +124,9 @@ inline void balance_matrix(const Matrix& A, Matrix& Aprime, Matrix& D) {
 
 inline void companion_matrix_transposed(const Eigen::ArrayXd& coeffs, Eigen::MatrixXd& A) {
     auto N = coeffs.size() - 1;  // degree
+    if (N < 2) {
+        throw std::invalid_argument("companion matrix needs a degree of at least 2");
+    }
     if (A.rows() != N) {
         throw std::invalid_argument("A.rows() != N");
     }
