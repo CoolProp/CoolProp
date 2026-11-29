@@ -35,6 +35,37 @@ The .wasm file can cause some problems for hosting emscripten-compiled JS files.
 
 On Apache, you need to `setup the server appropriately <https://emscripten.org/docs/compiling/WebAssembly.html?highlight=apache#web-server-setup>`_.
 
+Many States: Reuse One AbstractState
+====================================
+
+``PropsSI`` builds and throws away an ``AbstractState`` on every call.  With a
+Release build of ``coolprop.js`` (as CI builds it) in Node, a water ``PropsSI`` call takes about 0.2 ms, against
+15--25 µs to update one ``AbstractState`` that you keep; in a size-optimized (``-Oz``)
+build running in Google Apps Script, ``PropsSI`` took about 1 ms per call against
+5--25 µs.  When you evaluate many states of the same fluid (a table, a plot, a loop),
+build the ``AbstractState`` once and update it.  ``get_parameter_index`` and
+``generate_update_pair`` turn ``PropsSI``-style keys into what ``update`` and
+``keyed_output`` take, using CoolProp's own logic, so the inputs may come in either
+order.  They take plain parameter names such as ``"T"`` or ``"Hmass"``; a ``PropsSI``
+phase suffix such as ``"T|liquid"`` is not accepted and throws::
+
+    const coolprop = await Module();
+    const AS = coolprop.factory("HEOS", "Water");
+    const out = coolprop.get_parameter_index("Dmass");
+    for (const T of [300, 350, 400]) {
+        // {pair, value1, value2}, already ordered for update(); here PT_INPUTS, p, T
+        const up = coolprop.generate_update_pair("T", T, "P", 101325);
+        AS.update(up.pair, up.value1, up.value2);
+        console.log(T, AS.keyed_output(out));
+    }
+    AS.delete();  // free the C++ object; the JS garbage collector does not
+
+If the two keys do not make an input pair, ``up.pair`` is
+``coolprop.input_pairs.INPUT_PAIR_INVALID``.  An unknown key makes
+``get_parameter_index`` and ``generate_update_pair`` throw.  ``update`` throws for a state
+it cannot evaluate, where ``PropsSI`` returns ``Infinity`` and leaves the message in
+``get_global_param_string("errstring")``.
+
 User-Compiled Binaries
 ======================
 
