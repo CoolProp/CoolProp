@@ -5193,6 +5193,8 @@ TEST_CASE_METHOD(SuperAncillaryOnFixture, "Superancillary eval matches extended-
     // handles points where fastchebpure's ratio rounded exactly to 1.0.
     const double safety_factor = 4.0;
     const double floor_tol = 1e-14;
+    // Ceiling on |SA/mp - 1| that fastchebpure itself may report at a stored point.
+    const double max_SA_vs_mp_deviation = 1e-12;
     int fluids_checked = 0;
     for (auto& fluid : strsplit(CoolProp::get_global_param_string("fluids_list"), ',')) {
         auto jfluid = nlohmann::json::parse(get_fluid_param_string(fluid, "JSON"))[0];
@@ -5206,8 +5208,20 @@ TEST_CASE_METHOD(SuperAncillaryOnFixture, "Superancillary eval matches extended-
         // inject_superanc_check_points.py should not slip past this test.
         REQUIRE(jsuper.contains("check_points"));
         superancillary::SuperAncillary<std::vector<double>> anc{jsuper.dump()};
+        // The per-point tolerances below are derived from fastchebpure's own ratio, so
+        // on their own they pass a bad fit that fastchebpure reported faithfully.
+        // Also bound the ratio itself, and require a point at the bottom of the range:
+        // propylene glycol's bottom interval was off by a factor of 8000 at 213 K while
+        // its three stored points, all above 0.5 Tc, were exact (CoolProp#3599).
+        const double Tmin = anc.get_Tmin();
+        const double Tc = jsuper.at("meta").at("Tcrittrue / K").get<double>();
+        bool has_bottom_point = false;
         for (const auto& pt : anc.get_check_points()) {
             CAPTURE(pt.T);
+            has_bottom_point = has_bottom_point || (pt.T <= Tmin + 0.01 * (Tc - Tmin));
+            CHECK(std::abs(pt.p_SA_ratio - 1.0) < max_SA_vs_mp_deviation);
+            CHECK(std::abs(pt.rhoL_SA_ratio - 1.0) < max_SA_vs_mp_deviation);
+            CHECK(std::abs(pt.rhoV_SA_ratio - 1.0) < max_SA_vs_mp_deviation);
             const double tol_p = std::max(std::abs(pt.p_SA_ratio - 1.0), floor_tol) * safety_factor;
             const double tol_rhoL = std::max(std::abs(pt.rhoL_SA_ratio - 1.0), floor_tol) * safety_factor;
             const double tol_rhoV = std::max(std::abs(pt.rhoV_SA_ratio - 1.0), floor_tol) * safety_factor;
@@ -5215,11 +5229,149 @@ TEST_CASE_METHOD(SuperAncillaryOnFixture, "Superancillary eval matches extended-
             CHECK(std::abs(anc.eval_sat(pt.T, 'D', 1) / pt.rhoV - 1) < tol_rhoV);
             CHECK(std::abs(anc.eval_sat(pt.T, 'P', 1) / pt.p - 1) < tol_p);
         }
+        CHECK(has_bottom_point);
         ++fluids_checked;
     }
     // Guard against a silent schema drift that would make every fluid skip.
     CHECK(fluids_checked > 0);
 };
+
+TEST_CASE("Every superancillary is a coexistence state of its EOS from the bottom of its range to 0.99 Tc", "[ancillary][superanc][3599]") {
+    // A direct check of the superancillary against the EOS that needs no iteration,
+    // so it cannot skip or fall back: at (T, rho'(SA)) and (T, rho''(SA)) the EOS must
+    // give equal Gibbs energy, and p(SA) must equal the EOS pressure at rho''(SA).
+    // Both quantities are well conditioned (the liquid-side pressure is not: near the
+    // triple point rho' dp/drho' / p reaches 1e12, so it is never used here).
+    // Temperatures are dense near the bottom of the range, where #3599 hid: the stored
+    // check points never looked below 0.5 Tc.  Above 0.99 Tc the superancillary
+    // approaches the critical point, where both tests lose conditioning.
+    const double tol_dg = 1e-10;  // |g' - g''| / (R T)
+    const double tol_p = 1e-10;   // |p(SA) / p_EOS(rho''(SA)) - 1|
+    int fluids_checked = 0;
+    for (auto& fluid : strsplit(CoolProp::get_global_param_string("fluids_list"), ',')) {
+        auto jEOS = nlohmann::json::parse(get_fluid_param_string(fluid, "JSON"))[0].at("EOS")[0];
+        if (!jEOS.contains("SUPERANCILLARY")) {
+            continue;
+        }
+        CAPTURE(fluid);
+        const auto& jsuper = jEOS.at("SUPERANCILLARY");
+        superancillary::SuperAncillary<std::vector<double>> anc{jsuper.dump()};
+        const double Tmin = anc.get_Tmin();
+        const double Tc = jsuper.at("meta").at("Tcrittrue / K").get<double>();
+        shared_ptr<CoolProp::AbstractState> L(CoolProp::AbstractState::factory("HEOS", fluid));
+        shared_ptr<CoolProp::AbstractState> V(CoolProp::AbstractState::factory("HEOS", fluid));
+        L->specify_phase(iphase_liquid);
+        V->specify_phase(iphase_gas);
+
+        std::vector<double> Ts;
+        for (double f : {0.0, 1e-4, 1e-3, 3e-3, 1e-2, 2e-2, 3e-2, 5e-2}) {  // near the bottom
+            Ts.push_back(Tmin + f * (Tc - Tmin));
+        }
+        const int N = 200;  // and uniform up to 0.99 Tc
+        for (int i = 0; i <= N; ++i) {
+            Ts.push_back(Tmin + (0.99 * Tc - Tmin) * i / N);
+        }
+        double worst_dg = 0, worst_p = 0, T_worst_dg = 0, T_worst_p = 0;
+        int n_nonfinite = 0;
+        for (double T : Ts) {
+            const double rhoL = anc.eval_sat(T, 'D', 0), rhoV = anc.eval_sat(T, 'D', 1), p = anc.eval_sat(T, 'P', 1);
+            L->update(DmolarT_INPUTS, rhoL, T);
+            V->update(DmolarT_INPUTS, rhoV, T);
+            const double dg = std::abs(L->gibbsmolar() - V->gibbsmolar()) / (L->gas_constant() * T);
+            const double dp = std::abs(p / V->p() - 1);
+            // Count non-finite values apart: tracked as a running worst, a NaN would be
+            // overwritten by the next finite value and pass
+            if (!std::isfinite(dg) || !std::isfinite(dp)) {
+                ++n_nonfinite;
+                continue;
+            }
+            if (dg > worst_dg) {
+                worst_dg = dg;
+                T_worst_dg = T;
+            }
+            if (dp > worst_p) {
+                worst_p = dp;
+                T_worst_p = T;
+            }
+        }
+        CAPTURE(Tmin, Tc, T_worst_dg, T_worst_p);
+        CHECK(n_nonfinite == 0);
+        CHECK(worst_dg < tol_dg);
+        CHECK(worst_p < tol_p);
+        ++fluids_checked;
+    }
+    CHECK(fluids_checked >= 131);  // the shipped count: losing one must fail
+}
+
+TEST_CASE("Every superancillary p(T) and rho''(T) increase monotonically over the whole range", "[ancillary][superanc][3599]") {
+    // #3599: propylene glycol's p(T) had a spurious minimum at 216.5 K, which makes
+    // T(p) multivalued.  Sample every expansion interval densely, up to its end.
+    int fluids_checked = 0;
+    for (auto& fluid : strsplit(CoolProp::get_global_param_string("fluids_list"), ',')) {
+        auto jEOS = nlohmann::json::parse(get_fluid_param_string(fluid, "JSON"))[0].at("EOS")[0];
+        if (!jEOS.contains("SUPERANCILLARY")) {
+            continue;
+        }
+        CAPTURE(fluid);
+        superancillary::SuperAncillary<std::vector<double>> anc{jEOS.at("SUPERANCILLARY").dump()};
+        const auto& p_exps = anc.get_approx1d('P', 1).get_expansions();
+        // rho'' is exempt within Theta < 1e-6 of the critical point, where the fits are
+        // only good to ~5e-5 anyway: dimethyl carbonate's shipped rho'' dips once at
+        // 556.999999 K (Tc = 557 K).  p has no exemption.
+        const double T_rhoV_max = (1 - 1e-6) * jEOS.at("SUPERANCILLARY").at("meta").at("Tcrittrue / K").get<double>();
+        double p_prev = -1, rhoV_prev = -1, T_bad_p = 0, T_bad_rhoV = 0;
+        int n_bad_p = 0, n_bad_rhoV = 0;
+        for (const auto& ex : p_exps) {
+            const int M = 50;
+            for (int k = 0; k <= M; ++k) {
+                const double T = ex.xmin() + (ex.xmax() - ex.xmin()) * k / M;
+                const double p = anc.eval_sat(T, 'P', 1), rhoV = anc.eval_sat(T, 'D', 1);
+                // Interval ends are shared, so allow equality; NaN fails both
+                if (!(p >= p_prev)) {
+                    ++n_bad_p;
+                    T_bad_p = T;
+                }
+                if (T <= T_rhoV_max && !(rhoV >= rhoV_prev)) {
+                    ++n_bad_rhoV;
+                    T_bad_rhoV = T;
+                }
+                p_prev = p;
+                rhoV_prev = rhoV;
+            }
+        }
+        CAPTURE(T_bad_p, T_bad_rhoV);
+        CHECK(n_bad_p == 0);
+        CHECK(n_bad_rhoV == 0);
+        ++fluids_checked;
+    }
+    CHECK(fluids_checked >= 131);  // the shipped count: losing one must fail
+}
+
+TEST_CASE("Propylene glycol superancillary matches the EOS down to the triple point (#3599)", "[superanc][3599]") {
+    // Below about 320 K the shipped superancillary had p and rho'' too low, by a
+    // factor of about 8000 in p at the triple point (213 K), with a spurious minimum
+    // in p(T) at 216.5 K.  Compare densities: they are well conditioned, while the
+    // EOS solver's own p is only good to ~5e-4 there (liquid-side cancellation).
+    auto jsuper = nlohmann::json::parse(get_fluid_param_string("PropyleneGlycol", "JSON"))[0].at("EOS")[0].at("SUPERANCILLARY");
+    superancillary::SuperAncillary<std::vector<double>> anc{jsuper.dump()};
+    shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory("HEOS", "PropyleneGlycol"));
+    auto& rHEOS = *dynamic_cast<HelmholtzEOSMixtureBackend*>(AS.get());
+    SuperAncillaryOffFixture sa_off;  // the EOS saturation solver, not the superancillary
+    for (double T : {213.0, 216.5, 230.0, 250.0, 273.15, 298.15}) {
+        CAPTURE(T);
+        rHEOS.update(QT_INPUTS, 0, T);
+        CHECK(std::abs(anc.eval_sat(T, 'D', 0) / rHEOS.saturated_liquid_keyed_output(iDmolar) - 1) < 1e-9);
+        CHECK(std::abs(anc.eval_sat(T, 'D', 1) / rHEOS.saturated_vapor_keyed_output(iDmolar) - 1) < 1e-9);
+    }
+    double p_prev = 0;
+    for (int i = 0; i <= 200; ++i) {
+        const double T = 213.0 + 0.1 * i;
+        const double p = anc.eval_sat(T, 'P', 1);
+        CAPTURE(T);
+        CHECK(p > p_prev);
+        p_prev = p;
+    }
+}
 
 TEST_CASE_METHOD(SuperAncillaryOnFixture, "Check out of bound for superancillary", "[superanc]") {
     shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory("HEOS", "Water"));
