@@ -301,6 +301,20 @@ recorded history of finished or abandoned work were dropped (they remain in
   has a closed form: sample the derivative directly at the nodes.
   Differentiation truncates the top coefficient (a 180x accuracy loss was
   measured at loose build tolerance).
+- **Superancillary extrema come from `ChebyshevBernstein::real_roots`,**
+  not companion-matrix eigenvalues (COO-229).  The eigenvalues left |y′| at up
+  to 2e-5 of the derivative's scale at caloric extrema, turned an extremum pair
+  1e-9 apart into a complex pair (missed), and missed an extremum on a shared
+  piece boundary.  An uncertified Bernstein interval is 2^-29 wide in u
+  (ambiguous depth 30), or a touching chain of them below ~4e-6 in u (node
+  budget 2000): a cluster where y′ is within rounding of zero, or a root on an
+  end, so splitting there is exact to round-off; only budget exhaustion
+  throws.  Expansions above degree 18 still use the (now balanced) eigenvalue
+  path.  To
+  compare extrema across a change, dump `get_x_at_extrema()` for all 11
+  approximations of every fluid (D, P, H, S, U × Q, plus `get_invlnp()`) and
+  judge disagreements by |y′(x)|, which needs a term for the spacing of
+  doubles at x on the ~1e-5 K pieces next to Tc.
 - **Regenerating a superancillary:** never hand-edit `source_eos_hash`.  Use
   fastchebpure's `fitcheb` CLI: `fitcheb -f FLUID -d <coolprop checkout>` to
   fit and check, then `fitcheb inject -f FLUID -d <coolprop checkout>` to
