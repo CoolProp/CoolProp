@@ -2157,7 +2157,7 @@ if(COOLPROP_JAVASCRIPT_MODULE)
   # endif()
 
   set(CMAKE_EXE_LINKER_FLAGS
-      "-lembind ${EMSCRIPTEN_INIT_FLAG} -s ASSERTIONS=1 -s DISABLE_EXCEPTION_CATCHING=0 -sALLOW_MEMORY_GROWTH=1 -s EXPORT_ES6=1 -s MODULARIZE=1"
+      "-lembind ${EMSCRIPTEN_INIT_FLAG} -s ASSERTIONS=1 -s DISABLE_EXCEPTION_CATCHING=0 -sALLOW_MEMORY_GROWTH=1 -s EXPORT_ES6=1 -s MODULARIZE=1 --post-js \"${CMAKE_CURRENT_SOURCE_DIR}/wrappers/Javascript/exception_guard.js\""
   )
   set(CMAKE_BUILD_TYPE Release)
 
@@ -2167,6 +2167,9 @@ if(COOLPROP_JAVASCRIPT_MODULE)
   add_executable(coolprop ${APP_SOURCES})
   add_dependencies(coolprop generate_headers)
   set_target_properties(coolprop PROPERTIES PREFIX "" SUFFIX .js)
+  # Restores the wasm stack and frees C++ exceptions that escape into JS (COO-231)
+  set_property(TARGET coolprop APPEND PROPERTY LINK_DEPENDS
+               "${CMAKE_CURRENT_SOURCE_DIR}/wrappers/Javascript/exception_guard.js")
   #install (TARGETS coolprop DESTINATION ${CMAKE_INSTALL_PREFIX}/Javascript)
   install(FILES "${CMAKE_CURRENT_BINARY_DIR}/coolprop.js"
           DESTINATION Javascript)

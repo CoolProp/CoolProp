@@ -294,3 +294,45 @@ try {
     console.error("AbstractState reuse test failed:", e);
     process.exit(1);
 }
+
+// A C++ exception that escapes into JS used to leave the wasm stack pointer where
+// the throw left it (~3 KB per failed update(), 64 KiB stack) and leak the
+// exception; a few dozen failures later every call crashed with "memory access
+// out of bounds" (COO-231).  exception_guard.js restores the stack, frees the
+// exception and rethrows a plain Error.  Without it this loop crashes.
+console.log("Testing that failed calls do not exhaust the wasm stack...");
+try {
+    if (!coolprop.PropsSI.__coolpropGuarded || !coolprop.AbstractState.prototype.update.__coolpropGuarded) {
+        console.error("exception_guard.js is not installed (PropsSI / AbstractState.update unguarded)");
+        process.exit(1);
+    }
+    var ASx = coolprop.factory("HEOS", "Water");
+    var bad = [
+        ["update below the melting line", () => ASx.update(coolprop.input_pairs.PT_INPUTS, 1e5, -5)],
+        ["unknown key", () => coolprop.generate_update_pair("NotAKey", 1, "P", 1e5)],
+    ];
+    for (var [label, call] of bad) {
+        for (var i = 0; i < 2000; i++) {
+            var err = null;
+            try { call(); } catch (e) { err = e; }
+            if (!(err instanceof Error) || "excPtr" in err || !err.message) {
+                console.error(label + ": expected a plain Error with a message; got", err);
+                process.exit(1);
+            }
+        }
+        console.log("  2000 x " + label + ": last message:", JSON.stringify(err.message));
+    }
+    ASx.update(coolprop.input_pairs.PT_INPUTS, 1e5, 300);
+    var rhoAfter = ASx.rhomass();
+    var rhoPropsSI = coolprop.PropsSI("Dmass", "P", 1e5, "T", 300, "Water");
+    console.log("  after 4000 failures: AbstractState rho", rhoAfter, " PropsSI rho", rhoPropsSI);
+    if (!(Math.abs(rhoAfter - 996.5563403889) < 1e-8 && Math.abs(rhoPropsSI - 996.5563403889) < 1e-8)) {
+        console.error("state after many failed calls is wrong");
+        process.exit(1);
+    }
+    ASx.delete();
+    console.log("Failed-call stack test passed!");
+} catch (e) {
+    console.error("Failed-call stack test failed:", e);
+    process.exit(1);
+}

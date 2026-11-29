@@ -1,0 +1,102 @@
+// Linked with --post-js (see CMakeLists.txt), so this runs inside the Emscripten
+// module factory and can see its internals (stackSave, ___cxa_begin_catch, ...).
+//
+// Why: with JS-based exception handling (-sDISABLE_EXCEPTION_CATCHING=0), a C++
+// exception that escapes an embind call into JS is never cleaned up.  The wasm
+// stack pointer is not restored (about 3 KB lost per failed AbstractState.update(),
+// out of a 64 KiB stack) and the exception object leaks on the heap.  After a few
+// dozen failures the module writes past its stack and crashes (COO-231).
+//
+// Fix: wrap every embind free function and every AbstractState-style class method.
+// On a throw, restore the stack pointer, end the C++ exception the way a C++ catch
+// would (so it is freed), and rethrow a plain JS Error carrying the message.
+//
+// Not covered: embind copies std::string arguments into malloc'd buffers and frees
+// them only after a normal return, so a throwing call with string arguments still
+// leaks those copies (14-32 B per call for an unknown key).  They live in embind's
+// invoker closure, out of reach from here.
+(function () {
+    "use strict";
+    if (typeof stackSave !== "function" || typeof stackRestore !== "function") {
+        throw new Error("coolprop exception_guard: stackSave/stackRestore missing from this Emscripten build");
+    }
+
+    // The C++ exception's pointer, or 0 if the thrown value is not a C++ exception
+    // (for example an embind argument TypeError, thrown before entering wasm).
+    function cppExceptionPtr(e) {
+        if (typeof e === "number") return e;  // builds without ASSERTIONS throw the raw pointer
+        if (e && typeof e === "object" && typeof e.excPtr === "number") return e.excPtr;  // CppException
+        return 0;
+    }
+
+    function toJsError(e) {
+        var ptr = cppExceptionPtr(e);
+        if (!ptr) return e;
+        var name = e && e.name, message = e && e.message;
+        if (typeof message !== "string") {
+            var info = getExceptionMessage(ptr);  // [type, message]
+            name = info[0];
+            message = info[1];
+        }
+        // Equivalent of catch (...) {}: marks it caught and drops the last reference,
+        // which runs the destructor and frees it.  Do not touch ptr after this.
+        ___cxa_begin_catch(ptr);
+        ___cxa_end_catch();
+        var err = new Error(message);
+        if (name) err.name = name;
+        return err;
+    }
+
+    function guard(fn) {
+        var guarded = function () {
+            var sp = stackSave();
+            try {
+                return fn.apply(this, arguments);
+            } catch (e) {
+                stackRestore(sp);
+                throw toJsError(e);
+            }
+        };
+        guarded.__coolpropGuarded = true;
+        return guarded;
+    }
+
+    function isClass(v) {
+        return typeof v === "function" && v.prototype && Object.getPrototypeOf(v.prototype) !== Object.prototype;
+    }
+
+    function install() {
+        Object.keys(Module).forEach(function (k) {
+            var v = Module[k];
+            if (typeof v !== "function" || v.__coolpropGuarded) return;
+            if (isClass(v)) {
+                // Methods bound with class_<...>.function(); ClassHandle's own
+                // delete/clone/... live on the parent prototype and are left alone.
+                var proto = v.prototype;
+                Object.getOwnPropertyNames(proto).forEach(function (m) {
+                    if (m === "constructor") return;
+                    var d = Object.getOwnPropertyDescriptor(proto, m);
+                    if (typeof d.value === "function" && !d.value.__coolpropGuarded) proto[m] = guard(d.value);
+                });
+            } else if (v.argCount !== undefined || v.overloadTable) {
+                // embind free functions; enums and runtime helpers carry neither.
+                Module[k] = guard(v);
+            }
+        });
+    }
+
+    // embind registers everything in the static constructors run by initRuntime().
+    // emsdk 4 awaits the wasm before run(), and this post-js comes after run(), so
+    // normally the runtime is already up here.  If run() was deferred (setStatus,
+    // pending run dependencies), install just before onRuntimeInitialized instead;
+    // either way it happens before the caller's `await Module()` resumes.
+    if (runtimeInitialized) {
+        install();
+    } else {
+        var userInit = Module["onRuntimeInitialized"];
+        Module["onRuntimeInitialized"] = function () {
+            install();
+            if (userInit) userInit.apply(this, arguments);
+        };
+    }
+})();
