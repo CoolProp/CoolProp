@@ -1389,6 +1389,49 @@ TEST_CASE("Transport properties throw inside the two-phase region (#3446)", "[vi
     }
 }
 
+TEST_CASE("Mixture transport refuses a non-physical component value with a message (#3595)", "[viscosity],[conductivity],[transport],[3595]") {
+    // The mixture viscosity model evaluates each pure component at the mixture's (T, rho).  In
+    // R32-rich R454B liquid that puts R1234yf past the pole of its higher-order viscosity term,
+    // where it comes out negative; the log-average then gave a silent NaN, and PropsSI raised
+    // with an empty message.
+    const std::vector<double> z = {0.829247912869081, 0.170752087130919};  // R454B
+    shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory("HEOS", "R32&R1234yf"));
+    AS->set_mole_fractions(z);
+    SECTION("subcooled and saturated liquid throw, naming the component") {
+        for (const auto& inputs : {std::make_pair(CoolProp::PT_INPUTS, 300.0), std::make_pair(CoolProp::PQ_INPUTS, 0.0)}) {
+            if (inputs.first == CoolProp::PT_INPUTS) {
+                AS->update(CoolProp::PT_INPUTS, 2e6, inputs.second);
+            } else {
+                AS->update(CoolProp::PQ_INPUTS, 2e6, inputs.second);
+            }
+            CAPTURE(AS->T(), AS->rhomolar());
+            CHECK_THROWS_WITH(AS->viscosity(), Catch::Matchers::ContainsSubstring("component R1234yf"));
+        }
+    }
+    SECTION("PropsSI fails with a non-empty error string") {
+        const double eta = CoolProp::PropsSI("V", "P", 2e6, "T", 300, "HEOS::R454B.mix");
+        CHECK(!ValidNumber(eta));
+        const std::string err = CoolProp::get_global_param_string("errstring");
+        CAPTURE(err);
+        CHECK_THAT(err, Catch::Matchers::ContainsSubstring("component R1234yf"));
+    }
+    SECTION("states where every component is in range are unaffected") {
+        AS->update(CoolProp::PT_INPUTS, 2e6, 340);  // vapour
+        const double eta_V = AS->viscosity(), lambda_V = AS->conductivity();
+        CHECK(ValidNumber(eta_V));
+        CHECK(eta_V > 0);
+        CHECK(ValidNumber(lambda_V));
+        CHECK(lambda_V > 0);
+        // Conductivity of this liquid is not checked: a component's ECS conformal-state
+        // solver fails there, a separate failure that already raises with a message.
+        AS->set_mole_fractions({0.3, 0.7});  // R1234yf-rich liquid
+        AS->update(CoolProp::PT_INPUTS, 3e6, 280);
+        const double eta_L = AS->viscosity();
+        CHECK(ValidNumber(eta_L));
+        CHECK(eta_L > 0);
+    }
+}
+
 TEST_CASE("R1233zd(E) has a viscosity model (#3330)", "[viscosity],[transport],[3330]") {
     SECTION("the state from the bug report is finite") {
         const double eta = CoolProp::PropsSI("V", "T", 273.15, "Q", 0, "R1233zd(E)");
