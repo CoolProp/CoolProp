@@ -56,6 +56,8 @@ jobs:
 
     - name: Test
       shell: bash
+      # A wasm stack overrun can hang instead of crash; fail in minutes, not 6 h
+      timeout-minutes: 10
       run: |
         set -x
         cd build

@@ -1,5 +1,11 @@
 import Module from './coolprop.js'
+// Keep the wasm exports so the failed-call test below can read the stack pointer
+// and probe the heap directly.
+var wasmExports = null;
+const origInstantiate = WebAssembly.instantiate;
+WebAssembly.instantiate = (...a) => origInstantiate(...a).then(r => { wasmExports = (r.instance || r).exports; return r; });
 var coolprop = await Module();
+WebAssembly.instantiate = origInstantiate;
 
 // Test basic functions
 console.log('32 F in K:', coolprop.F2K(32.0));
@@ -306,12 +312,27 @@ try {
         console.error("exception_guard.js is not installed (PropsSI / AbstractState.update unguarded)");
         process.exit(1);
     }
+    if (!wasmExports || typeof wasmExports.emscripten_stack_get_current !== "function" || typeof wasmExports.malloc !== "function") {
+        console.error("could not reach the wasm exports needed to measure the stack and heap");
+        process.exit(1);
+    }
+    var stackPtr = () => wasmExports.emscripten_stack_get_current();
+    var heapProbe = () => { var a = wasmExports.malloc(1 << 20); wasmExports.free(a); return a; };
     var ASx = coolprop.factory("HEOS", "Water");
     var bad = [
         ["update below the melting line", () => ASx.update(coolprop.input_pairs.PT_INPUTS, 1e5, -5)],
         ["unknown key", () => coolprop.generate_update_pair("NotAKey", 1, "P", 1e5)],
     ];
     for (var [label, call] of bad) {
+        // Stack first, over few enough calls that a leak cannot yet overrun the
+        // 64 KiB stack (an overrun can hang rather than crash).
+        var sp0 = stackPtr();
+        for (var i = 0; i < 10; i++) { try { call(); } catch (e) {} }
+        if (stackPtr() !== sp0) {
+            console.error(label + ": wasm stack pointer moved by", sp0 - stackPtr(), "bytes over 10 failed calls");
+            process.exit(1);
+        }
+        var heap0 = heapProbe();
         for (var i = 0; i < 2000; i++) {
             var err = null;
             try { call(); } catch (e) { err = e; }
@@ -320,7 +341,15 @@ try {
                 process.exit(1);
             }
         }
-        console.log("  2000 x " + label + ": last message:", JSON.stringify(err.message));
+        // A freed exception leaves the heap flat; a leaked one (~127 B) moves a 1 MiB
+        // probe by ~250 KB over 2000 calls.  Embind's string-argument copies
+        // (32 B per unknown-key call, not fixed) stay under the bound.
+        var heapGrowth = heapProbe() - heap0;
+        if (heapGrowth > 100000) {
+            console.error(label + ": heap grew by", heapGrowth, "bytes over 2000 failed calls");
+            process.exit(1);
+        }
+        console.log("  2000 x " + label + ": heap growth", heapGrowth, "B; last message:", JSON.stringify(err.message));
     }
     ASx.update(coolprop.input_pairs.PT_INPUTS, 1e5, 300);
     var rhoAfter = ASx.rhomass();

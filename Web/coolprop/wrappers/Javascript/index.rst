@@ -67,7 +67,7 @@ it cannot evaluate, where ``PropsSI`` returns ``Infinity`` and leaves the messag
 ``get_global_param_string("errstring")``.
 
 Errors from CoolProp reach JS as an ordinary ``Error`` whose ``message`` is CoolProp's
-message, and you can catch them in a loop::
+message (its ``name`` is the C++ exception type), and you can catch them in a loop::
 
     try {
         AS.update(up.pair, up.value1, up.value2);
@@ -75,9 +75,8 @@ message, and you can catch them in a loop::
         console.log("skipped:", e.message);
     }
 
-Builds before this fix (COO-231) left the WebAssembly stack unrestored after each
-caught error, and after a few dozen of them every call failed with "memory access out
-of bounds".
+Older builds left the WebAssembly stack unrestored after each caught error, and after a
+few dozen of them every call failed with "memory access out of bounds".
 
 User-Compiled Binaries
 ======================

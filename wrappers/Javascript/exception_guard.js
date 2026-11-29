@@ -7,7 +7,8 @@
 // out of a 64 KiB stack) and the exception object leaks on the heap.  After a few
 // dozen failures the module writes past its stack and crashes (COO-231).
 //
-// Fix: wrap every embind free function and every AbstractState-style class method.
+// Fix: wrap every embind free function and every class prototype method (not yet:
+// class_function statics, .property accessors, bound constructors; none exist today).
 // On a throw, restore the stack pointer, end the C++ exception the way a C++ catch
 // would (so it is freed), and rethrow a plain JS Error carrying the message.
 //
@@ -17,8 +18,16 @@
 // invoker closure, out of reach from here.
 (function () {
     "use strict";
-    if (typeof stackSave !== "function" || typeof stackRestore !== "function") {
-        throw new Error("coolprop exception_guard: stackSave/stackRestore missing from this Emscripten build");
+    // Fail at load, not at the first throw, if this Emscripten build lacks a name.
+    var missing = [];
+    if (typeof stackSave !== "function") missing.push("stackSave");
+    if (typeof stackRestore !== "function") missing.push("stackRestore");
+    if (typeof getExceptionMessage !== "function") missing.push("getExceptionMessage");
+    if (typeof ___cxa_begin_catch !== "function") missing.push("___cxa_begin_catch");
+    if (typeof ___cxa_end_catch !== "function") missing.push("___cxa_end_catch");
+    if (typeof runtimeInitialized === "undefined") missing.push("runtimeInitialized");
+    if (missing.length) {
+        throw new Error("coolprop exception_guard: missing from this Emscripten build: " + missing.join(", "));
     }
 
     // The C++ exception's pointer, or 0 if the thrown value is not a C++ exception
@@ -57,6 +66,9 @@
                 throw toJsError(e);
             }
         };
+        // embind's overload dispatch reads these off the installed function at call time
+        if (fn.overloadTable) guarded.overloadTable = fn.overloadTable;
+        if (fn.argCount !== undefined) guarded.argCount = fn.argCount;
         guarded.__coolpropGuarded = true;
         return guarded;
     }

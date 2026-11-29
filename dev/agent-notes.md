@@ -125,7 +125,8 @@ recorded history of finished or abandoned work were dropped (they remain in
     exception has refcount 0, so `decrement` alone can't free it; the guard uses
     `___cxa_begin_catch` + `___cxa_end_catch`.
   - emsdk 4 runs `run()` before the post-js code, so `onRuntimeInitialized`
-    set there never fires.
+    set there never fires (with ASSERTIONS, assigning it after it was consumed
+    aborts).  Check `runtimeInitialized` and install directly.
   Still unfixed: embind's temporary copies of `std::string` arguments (14–32 B
   per throwing call) are freed only on a normal return.  Measure with
   `emscripten_stack_get_current` and a `malloc`/`free` probe address, taken from
