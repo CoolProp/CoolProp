@@ -5464,6 +5464,28 @@ TEST_CASE("Caloric superancillaries are built at the degree of the density expan
     }
 }
 
+TEST_CASE("Chebyshev extrema throw when the eigenvalue solver fails (COO-172)", "[superanc]") {
+    // A failed EigenSolver leaves its eigenvalues uninitialised; they used to be
+    // read as roots of the derivative anyway (ANT-2026-ZBQVDXRL).
+    using Expansion = superancillary::ChebyshevExpansion<std::vector<double>>;
+    using Approximation = superancillary::ChebyshevApproximation1D<std::vector<double>>;
+    auto make = [](const std::vector<double>& coeffs) {
+        std::vector<Expansion> expansions{Expansion(300.0, 600.0, coeffs)};
+        return Approximation(std::move(expansions));
+    };
+    SECTION("A NaN coefficient") {
+        CHECK_THROWS_AS(make({1.0, 2.0, std::nan(""), 0.5}), std::invalid_argument);
+    }
+    SECTION("A finite coefficient whose derivative overflows") {
+        CHECK_THROWS_AS(make({1.0, 2.0, 0.5, 1e308}), std::invalid_argument);
+    }
+    SECTION("A superancillary loaded from JSON with an overflowing coefficient") {
+        auto j = nlohmann::json::parse(synthetic_superanc_json(4, 4, 4));
+        j["jexpansions_p"][0]["coef"][4] = 1e308;
+        CHECK_THROWS_AS(superancillary::SuperAncillary<std::vector<double>>{j.dump()}, std::invalid_argument);
+    }
+}
+
 TEST_CASE_METHOD(SuperAncillaryOnFixture, "Check out of bound for superancillary", "[superanc]") {
     shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory("HEOS", "Water"));
     CHECK_THROWS(AS->update(PQ_INPUTS, 100000000001325, 1.0));

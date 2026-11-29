@@ -538,7 +538,17 @@ struct ChebyshevApproximation1D
             cprime = companion_matrix;
 
             detail::balance_matrix(companion_matrix, cprime, D);
-            for (auto& root : companion_matrix.eigenvalues()) {
+            // A failed solve leaves the eigenvalues uninitialised (NoConvergence) or only
+            // partly filled (NumericalIssue, e.g. from non-finite coefficients), so check
+            // before reading them as roots
+            Eigen::EigenSolver<Eigen::MatrixXd> eigensolver(companion_matrix, false);
+            if (eigensolver.info() != Eigen::Success) {
+                std::stringstream ss;
+                ss << std::setprecision(17) << "eigenvalue rootfinding for the extrema of the Chebyshev expansion on [" << expan.xmin() << ", "
+                   << expan.xmax() << "] failed (no convergence, or non-finite coefficients)";
+                throw std::invalid_argument(ss.str());
+            }
+            for (auto& root : eigensolver.eigenvalues()) {
                 // re_n11 is in [-1,1], need to rescale back to real units
                 auto re_n11 = root.real(), im = root.imag();
                 if (std::abs(im) < thresh_im) {
