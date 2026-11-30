@@ -351,6 +351,17 @@ try {
         }
         console.log("  2000 x " + label + ": heap growth", heapGrowth, "B; last message:", JSON.stringify(err.message));
     }
+    // A number thrown from JS before entering wasm (here by toString() while embind
+    // formats its argument TypeError) is not a C++ exception pointer and must pass
+    // through as is, not be read as one ("memory access out of bounds").
+    for (var v of [12345, 2147483647]) {
+        var thrown = null;
+        try { coolprop.F2K({ toString() { throw v; } }); } catch (e) { thrown = e; }
+        if (thrown !== v) {
+            console.error("a number thrown from JS came back as", thrown, "instead of", v);
+            process.exit(1);
+        }
+    }
     ASx.update(coolprop.input_pairs.PT_INPUTS, 1e5, 300);
     var rhoAfter = ASx.rhomass();
     var rhoPropsSI = coolprop.PropsSI("Dmass", "P", 1e5, "T", 300, "Water");

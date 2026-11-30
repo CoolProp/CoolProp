@@ -23,10 +23,14 @@
 
     // The C++ exception's pointer, or 0 if the thrown value is not a C++ exception
     // (for example an embind argument TypeError, thrown before entering wasm).
+    // With ASSERTIONS (as CMakeLists.txt builds it) C++ exceptions arrive as
+    // CppException, so any other value, including a number thrown from JS (say by
+    // an argument's toString() while embind formats a type error), passes through
+    // untouched.  Only builds without CppException throw the raw pointer, and there
+    // a JS-thrown number cannot be told apart from one.
     function cppExceptionPtr(e) {
-        if (typeof e === "number") return e;  // builds without ASSERTIONS throw the raw pointer
-        if (e && typeof e === "object" && typeof e.excPtr === "number") return e.excPtr;  // CppException
-        return 0;
+        if (typeof CppException === "function") return e instanceof CppException ? e.excPtr : 0;
+        return typeof e === "number" ? e : 0;
     }
 
     function toJsError(e) {
