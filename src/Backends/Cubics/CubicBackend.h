@@ -312,9 +312,16 @@ class AbstractCubicBackend : public HelmholtzEOSMixtureBackend
         }
     };
     /**
-     * /brief Solve for rho = f(T,p)
+     * \brief Solve for rho = f(T,p)
      *
      * You can often get three solutions, to overcome this problem you must either specify the phase, or provide a reasonable guess value for rho_guess, but not both
+     *
+     * An imposed phase wins over the guess, and a pure fluid ignores it.  For a mixture whose cubic has three roots, a
+     * finite positive guess selects the mechanically stable physical root nearer to it in log density: the least dense
+     * one if rho_guess^2 < rho_least * rho_most, else the most dense one.  That is not always the root an iteration
+     * started at the guess would reach (N2/CH4 at 100 K and 1 Pa: a guess of 10 mol/m3 gives the liquid, where HEOS
+     * gives the gas).  Throws where the physical domain (0, 1/(b - c)) holds neither one nor three roots (p <= 0, or p so
+     * small that the gas root rounds to zero).  A guess that is not finite or not positive counts as no guess.
      */
     CoolPropDbl solver_rho_Tp(CoolPropDbl T, CoolPropDbl p, CoolPropDbl rho_guess = -1) override;
 
