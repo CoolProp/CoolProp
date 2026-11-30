@@ -5524,6 +5524,130 @@ TEST_CASE("Chebyshev extrema throw when the eigenvalue solver fails (COO-172)", 
     }
 }
 
+TEST_CASE("Chebyshev extrema are isolated with certified Bernstein root finding (COO-229)", "[superanc]") {
+    using Expansion = superancillary::ChebyshevExpansion<std::vector<double>>;
+    using Approximation = superancillary::ChebyshevApproximation1D<std::vector<double>>;
+    auto make = [](std::vector<Expansion> expansions) { return Approximation(std::move(expansions)); };
+    SECTION("T2 has its extremum at the middle of the interval") {
+        const auto approx = make({Expansion(2.0, 6.0, {0, 0, 1})});
+        REQUIRE(approx.get_x_at_extrema().size() == 1);
+        CHECK(approx.get_x_at_extrema()[0] == Catch::Approx(4.0).margin(1e-14));
+    }
+    SECTION("An extremum exactly where two expansions meet is found once") {
+        // (x-1)^2 on [0, 1] and [1, 2]: each derivative vanishes at its end of the shared point
+        const auto approx = make({Expansion(0.0, 1.0, {0.375, -0.5, 0.125}), Expansion(1.0, 2.0, {0.375, 0.5, 0.125})});
+        REQUIRE(approx.get_x_at_extrema().size() == 1);
+        CHECK(approx.get_x_at_extrema()[0] == 1.0);
+        auto solns = approx.get_x_for_y(0.25, 64, 100U, 1e-12);
+        REQUIRE(solns.size() == 2);
+        std::vector<double> x{solns[0].first, solns[1].first};
+        std::sort(x.begin(), x.end());
+        CHECK(x[0] == Catch::Approx(0.5).margin(1e-12));
+        CHECK(x[1] == Catch::Approx(1.5).margin(1e-12));
+    }
+    SECTION("Two extrema 1e-6 apart are both found to round-off") {
+        // f'(u) = (u - a)(u - b); companion-matrix eigenvalues of a near-double root are only good to ~eps/(b - a)
+        const double a = 0.3, b = 0.3 + 1e-6;
+        const auto approx = make({Expansion(-1.0, 1.0, {-(a + b) / 4, 0.25 + a * b, -(a + b) / 4, 1.0 / 12})});
+        REQUIRE(approx.get_x_at_extrema().size() == 2);
+        CHECK(approx.get_x_at_extrema()[0] == Catch::Approx(a).margin(1e-13));
+        CHECK(approx.get_x_at_extrema()[1] == Catch::Approx(b).margin(1e-13));
+    }
+    SECTION("Two extrema near the resolution of the derivative do not throw") {
+        // 1e-9 apart, the derivative between them is ~1e-19, near its rounding: one or two splits, at the pair
+        const double a = 0.3, b = 0.3 + 1e-9;
+        const auto approx = make({Expansion(-1.0, 1.0, {-(a + b) / 4, 0.25 + a * b, -(a + b) / 4, 1.0 / 12})});
+        const auto& x = approx.get_x_at_extrema();
+        REQUIRE(!x.empty());
+        REQUIRE(x.size() <= 2);
+        for (double xi : x) {
+            CHECK(xi == Catch::Approx(a).margin(1e-8));
+        }
+    }
+    SECTION("A stationary inflection leaves a single solution of the inverse") {
+        // u^3 = (3 T1 + T3)/4: f' = 3u^2 has a double root at 0 but f is monotonic
+        const auto approx = make({Expansion(-1.0, 1.0, {0, 0.75, 0, 0.25})});
+        auto solns = approx.get_x_for_y(0.5, 64, 100U, 1e-12);
+        REQUIRE(solns.size() == 1);
+        CHECK(solns[0].first == Catch::Approx(std::cbrt(0.5)).margin(1e-12));
+    }
+    SECTION("Expansions above the tabulated Bernstein degree fall back to eigenvalues") {
+        std::vector<double> c(21, 0.0);
+        c[2] = 1;
+        c[20] = 1e-14;
+        const auto approx = make({Expansion(2.0, 6.0, c)});
+        REQUIRE(approx.get_x_at_extrema().size() == 1);
+        CHECK(approx.get_x_at_extrema()[0] == Catch::Approx(4.0).margin(1e-12));
+    }
+}
+
+TEST_CASE_METHOD(SuperAncillaryOnFixture, "Every superancillary extremum is a zero of the derivative, and none is missed (COO-229)", "[superanc]") {
+    // The companion-matrix eigenvalues left |y'(x)| at up to 2e-5 of the derivative's coefficient scale at the
+    // caloric extrema (e.g. Isohexane s'', Oxygen h''); the refined Bernstein roots are at round-off.  A dense
+    // scan of the sign of y' guards the other direction: every sign change lies next to a reported extremum.
+    using Expansion = superancillary::ChebyshevExpansion<std::vector<double>>;
+    int nfluids = 0;
+    for (const auto& f : strsplit(CoolProp::get_global_param_string("FluidsList"), ',')) {
+        shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory("HEOS", f));
+        auto& rHEOS = *dynamic_cast<HelmholtzEOSMixtureBackend*>(AS.get());
+        std::shared_ptr<EquationOfState::SuperAncillary_t> sa;
+        try {
+            sa = rHEOS.get_superanc();
+        } catch (const std::exception&) {
+            continue;  // pseudo-pure fluids
+        }
+        if (!sa) continue;
+        ++nfluids;
+        rHEOS.ensure_caloric_superancillaries();
+        auto check = [&](const std::string& key, const auto& approx) {
+            const auto& extrema = approx.get_x_at_extrema();
+            for (const auto& e : approx.get_expansions()) {
+                const auto cd = e.do_derivs(1);
+                const Expansion deriv(e.xmin(), e.xmax(), cd);
+                double scale = 0;
+                for (double c : cd)
+                    scale = std::max(scale, std::abs(c));
+                for (double x : extrema) {
+                    if (x < e.xmin() || x > e.xmax()) continue;
+                    // Round-off budget: the evaluation itself, plus the derivative's slope times the spacing of
+                    // doubles at x, which on a narrow expansion is a large step in its [-1, 1] variable
+                    const auto N = static_cast<double>(cd.size());
+                    const double du = 2 * std::abs(std::nextafter(x, 2 * x) - x) / (e.xmax() - e.xmin());
+                    CAPTURE(f, key, x, e.xmin(), e.xmax());
+                    CHECK(std::abs(deriv.eval(x)) < (1e-11 + N * N * du) * scale);
+                }
+                const int M = 64;
+                double xprev = e.xmin(), dprev = deriv.eval(xprev);
+                for (int i = 1; i <= M; ++i) {
+                    const double x = e.xmin() + (e.xmax() - e.xmin()) * i / M, d = deriv.eval(x);
+                    if (dprev * d < 0 && std::abs(dprev) > 1e-10 * scale && std::abs(d) > 1e-10 * scale) {
+                        const bool covered = std::any_of(extrema.begin(), extrema.end(), [&](double xe) { return xe >= xprev && xe <= x; });
+                        CAPTURE(f, key, xprev, x);
+                        CHECK(covered);
+                    }
+                    xprev = x;
+                    dprev = d;
+                }
+            }
+        };
+        for (char k : {'D', 'P', 'H', 'S', 'U'}) {
+            for (short Q : {0, 1}) {
+                check(std::string(1, k) + std::to_string(Q), sa->get_approx1d(k, Q));
+            }
+        }
+        const auto& invlnp = sa->get_invlnp();
+        if (!invlnp.has_value()) {
+            FAIL_CHECK("no T(ln p) approximation for " << f);
+            continue;
+        }
+        check("invlnp", *invlnp);
+        // p(T) and T(ln p) are monotonic over the whole range
+        CHECK(sa->get_approx1d('P', 0).get_x_at_extrema().empty());
+        CHECK(invlnp->get_x_at_extrema().empty());
+    }
+    CHECK(nfluids > 100);
+}
+
 TEST_CASE_METHOD(SuperAncillaryOnFixture, "Check out of bound for superancillary", "[superanc]") {
     shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory("HEOS", "Water"));
     CHECK_THROWS(AS->update(PQ_INPUTS, 100000000001325, 1.0));
