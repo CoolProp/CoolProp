@@ -20,6 +20,7 @@ New features:
 
 Performance:
 
+* PT, HP, PS and PU flashes of PR/SRK mixtures no longer search for critical points on gas states with a liquid root; some cold states now resolve as two-phase, with a lower Gibbs energy (`#3597 <https://github.com/CoolProp/CoolProp/issues/3597>`__).
 * **Incompressible fluids are about 3 times faster than in 8.1.0 on the default fits.**  Measured from C++ on ``INCOMP::MEG[0.35]`` with the default Chebyshev fits, a ``T,p`` update with density, heat capacity, enthalpy, entropy, viscosity and conductivity takes 0.61 microseconds in 8.1.0 and 0.19 now, an ``h,p`` flash 1.31 and 0.29, and a ``p,s`` flash 2.14 and 0.61.  The classic polynomial fits (``INCOMP_PREFER_CHEBYSHEV_CALORIC`` false) gain 1.6 times on the full set and 2 times on the flashes.  Where the time went:
 
   * A state puts its composition into each fit once, when the composition is set, so every later evaluation is a sum over temperature only.

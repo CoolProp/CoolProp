@@ -880,6 +880,23 @@ CoolPropDbl CoolProp::AbstractCubicBackend::solver_rho_Tp(CoolPropDbl T, CoolPro
                 throw ValueError(format("No physical density root at T = %g K, p = %g Pa", T, p));
             }
         }
+    } else if (Nsoln == 3 && !is_pure_or_pseudopure && ValidNumber(rho_guess) && rho_guess > 0) {
+        // Take the mechanically stable physical root nearer the guess in log density, not the p_critical() path below (GitHub #3597).
+        const double b_minus_c = cubic->bm_term(mole_fractions) - cubic->cm_term(mole_fractions);
+        std::array<double, 3> phys{};
+        std::size_t n_phys = 0;
+        for (double r : {rho0, rho1, rho2}) {
+            if (r > 0 && r * b_minus_c < 1) {
+                phys[n_phys++] = r;
+            }
+        }
+        // For p > 0 the physical domain holds one or three roots (p runs from 0 to infinity across it; at p ~ 1e-6 Pa
+        // the closed-form gas root can round to zero); for p <= 0 none or two, the lighter of them unstable.
+        if (n_phys != 1 && n_phys != 3) {
+            throw ValueError(format("Cubic has %d physical density roots at T: %g K, p: %g Pa", static_cast<int>(n_phys), T, p));
+        }
+        const double rho_light = phys[0], rho_dense = phys[n_phys - 1];
+        rho = (rho_guess * rho_guess < rho_light * rho_dense) ? rho_light : rho_dense;
     } else if (Nsoln == 3) {
         if (p < p_critical()) {
             // Gas root: the smallest positive one, which must lie below the saturated-vapour density.
