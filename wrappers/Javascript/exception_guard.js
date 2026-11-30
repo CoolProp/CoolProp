@@ -1,5 +1,7 @@
-// Linked with --post-js (see CMakeLists.txt), so this runs inside the Emscripten
+// Linked with --pre-js (see CMakeLists.txt), so this runs inside the Emscripten
 // module factory and can see its internals (stackSave, ___cxa_begin_catch, ...).
+// Those are assigned later in the factory, so they are looked up only when
+// install() and the guards run, never at load.
 //
 // Why: with JS-based exception handling (-sDISABLE_EXCEPTION_CATCHING=0), a C++
 // exception that escapes an embind call into JS is never cleaned up.  The wasm
@@ -18,17 +20,6 @@
 // invoker closure, out of reach from here.
 (function () {
     "use strict";
-    // Fail at load, not at the first throw, if this Emscripten build lacks a name.
-    var missing = [];
-    if (typeof stackSave !== "function") missing.push("stackSave");
-    if (typeof stackRestore !== "function") missing.push("stackRestore");
-    if (typeof getExceptionMessage !== "function") missing.push("getExceptionMessage");
-    if (typeof ___cxa_begin_catch !== "function") missing.push("___cxa_begin_catch");
-    if (typeof ___cxa_end_catch !== "function") missing.push("___cxa_end_catch");
-    if (typeof runtimeInitialized === "undefined") missing.push("runtimeInitialized");
-    if (missing.length) {
-        throw new Error("coolprop exception_guard: missing from this Emscripten build: " + missing.join(", "));
-    }
 
     // The C++ exception's pointer, or 0 if the thrown value is not a C++ exception
     // (for example an embind argument TypeError, thrown before entering wasm).
@@ -78,6 +69,16 @@
     }
 
     function install() {
+        // Fail at startup, not at the first throw, if this Emscripten build lacks a name.
+        var missing = [];
+        if (typeof stackSave !== "function") missing.push("stackSave");
+        if (typeof stackRestore !== "function") missing.push("stackRestore");
+        if (typeof getExceptionMessage !== "function") missing.push("getExceptionMessage");
+        if (typeof ___cxa_begin_catch !== "function") missing.push("___cxa_begin_catch");
+        if (typeof ___cxa_end_catch !== "function") missing.push("___cxa_end_catch");
+        if (missing.length) {
+            throw new Error("coolprop exception_guard: missing from this Emscripten build: " + missing.join(", "));
+        }
         Object.keys(Module).forEach(function (k) {
             var v = Module[k];
             if (typeof v !== "function" || v.__coolpropGuarded) return;
@@ -97,18 +98,16 @@
         });
     }
 
-    // embind registers everything in the static constructors run by initRuntime().
-    // emsdk 4 awaits the wasm before run(), and this post-js comes after run(), so
-    // normally the runtime is already up here.  If run() was deferred (setStatus,
-    // pending run dependencies), install just before onRuntimeInitialized instead;
-    // either way it happens before the caller's `await Module()` resumes.
-    if (runtimeInitialized) {
+    // embind registers everything in the static constructors run by initRuntime(),
+    // and doRun() calls Module.onRuntimeInitialized right after it.  Install there,
+    // before the caller's own onRuntimeInitialized (passed to Module({...})) runs, so
+    // calls made inside it are guarded too.  The caller's `await Module()` resumes
+    // in a later microtask, also after this.  It has to be a pre-js: emsdk 4 runs
+    // run() before the post-js code, and setting onRuntimeInitialized after it was
+    // consumed aborts.
+    var userInit = Module["onRuntimeInitialized"];
+    Module["onRuntimeInitialized"] = function () {
         install();
-    } else {
-        var userInit = Module["onRuntimeInitialized"];
-        Module["onRuntimeInitialized"] = function () {
-            install();
-            if (userInit) userInit.apply(this, arguments);
-        };
-    }
+        if (userInit) return userInit.apply(this, arguments);
+    };
 })();

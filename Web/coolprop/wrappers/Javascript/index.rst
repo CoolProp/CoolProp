@@ -55,28 +55,32 @@ phase suffix such as ``"T|liquid"`` is not accepted and throws::
     for (const T of [300, 350, 400]) {
         // {pair, value1, value2}, already ordered for update(); here PT_INPUTS, p, T
         const up = coolprop.generate_update_pair("T", T, "P", 101325);
-        AS.update(up.pair, up.value1, up.value2);
-        console.log(T, AS.keyed_output(out));
+        try {
+            AS.update(up.pair, up.value1, up.value2);
+            console.log(T, AS.keyed_output(out));
+        } catch (e) {
+            console.log(T, "skipped:", e.message);
+        }
     }
     AS.delete();  // free the C++ object; the JS garbage collector does not
 
 If the two keys do not make an input pair, ``up.pair`` is
 ``coolprop.input_pairs.INPUT_PAIR_INVALID``.  An unknown key makes
-``get_parameter_index`` and ``generate_update_pair`` throw.  ``update`` throws for a state
-it cannot evaluate, where ``PropsSI`` returns ``Infinity`` and leaves the message in
-``get_global_param_string("errstring")``.
+``get_parameter_index`` and ``generate_update_pair`` throw.
 
-Errors from CoolProp reach JS as an ordinary ``Error`` whose ``message`` is CoolProp's
-message (its ``name`` is the C++ exception type), and you can catch them in a loop::
+Errors
+======
 
-    try {
-        AS.update(up.pair, up.value1, up.value2);
-    } catch (e) {
-        console.log("skipped:", e.message);
-    }
+A function or method that fails in CoolProp throws an ordinary JS ``Error`` whose
+``message`` is CoolProp's message, so you can catch it and carry on, as in the loop
+above.  ``AbstractState.update`` throws for a state it cannot evaluate; ``PropsSI``
+does not throw, but returns ``Infinity`` and leaves the message in
+``get_global_param_string("errstring")``.  This holds both after ``await Module()``
+and inside an ``onRuntimeInitialized`` callback passed to ``Module({...})``.
 
-Older builds left the WebAssembly stack unrestored after each caught error, and after a
-few dozen of them every call failed with "memory access out of bounds".
+Before 8.2.0, each caught error left the WebAssembly stack unrestored and leaked the
+C++ exception, and after a few dozen of them every call failed with "memory access
+out of bounds".
 
 User-Compiled Binaries
 ======================

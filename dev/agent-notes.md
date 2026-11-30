@@ -117,16 +117,19 @@ recorded history of finished or abandoned work were dropped (they remain in
   `AbstractState.update()`, 64 KiB stack) and the exception is never freed.
   A few dozen escapes later the module writes over its static data, then crashes
   with "memory access out of bounds" or hangs (COO-231).
-  `wrappers/Javascript/exception_guard.js` (a `--post-js`) wraps every embind
+  `wrappers/Javascript/exception_guard.js` (a `--pre-js`) wraps every embind
   free function and class method to restore the stack and free the exception.
   Two traps from that fix:
   - The `*ExceptionRefcount`/`getExceptionMessage` helpers take `e.excPtr`, not
     the `CppException`, and passing the object silently does nothing.  A thrown
     exception has refcount 0, so `decrement` alone can't free it; the guard uses
     `___cxa_begin_catch` + `___cxa_end_catch`.
-  - emsdk 4 runs `run()` before the post-js code, so `onRuntimeInitialized`
-    set there never fires (with ASSERTIONS, assigning it after it was consumed
-    aborts).  Check `runtimeInitialized` and install directly.
+  - emsdk 4 runs `run()` before the post-js code, so a post-js is too late to
+    hook `onRuntimeInitialized` (with ASSERTIONS, assigning it after it was
+    consumed aborts), and a caller's own `Module({onRuntimeInitialized})` runs
+    unguarded.  The pre-js wraps `onRuntimeInitialized` to install first; the
+    runtime names it uses (`stackSave`, `___cxa_begin_catch`) are assigned
+    later in the factory, so look them up only at install and call time.
   Still unfixed: embind's temporary copies of `std::string` arguments (14–32 B
   per throwing call) are freed only on a normal return.  Measure with
   `emscripten_stack_get_current` and a `malloc`/`free` probe address, taken from

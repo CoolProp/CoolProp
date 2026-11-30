@@ -365,3 +365,30 @@ try {
     console.error("Failed-call stack test failed:", e);
     process.exit(1);
 }
+
+// The guard must already be in place inside a caller's own onRuntimeInitialized,
+// the older way to wait for the module, not only after `await Module()`.
+console.log("Testing that calls inside onRuntimeInitialized are guarded...");
+try {
+    var initResult = null;
+    await Module({
+        onRuntimeInitialized() {
+            var AS = this.factory("HEOS", "Water");
+            try {
+                AS.update(this.input_pairs.PT_INPUTS, 1e5, -5);
+                initResult = "no error thrown";
+            } catch (e) {
+                initResult = (e instanceof Error && !("excPtr" in e) && e.message) ? "ok" : e;
+            }
+            AS.delete();
+        },
+    });
+    if (initResult !== "ok") {
+        console.error("failed update inside onRuntimeInitialized: expected a plain Error with a message; got", initResult);
+        process.exit(1);
+    }
+    console.log("onRuntimeInitialized guard test passed!");
+} catch (e) {
+    console.error("onRuntimeInitialized guard test failed:", e);
+    process.exit(1);
+}
