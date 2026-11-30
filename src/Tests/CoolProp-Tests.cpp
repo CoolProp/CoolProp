@@ -5454,6 +5454,76 @@ TEST_CASE("Propylene glycol superancillary matches the EOS down to the triple po
     }
 }
 
+namespace {
+/// Superancillary JSON for a made-up fluid on T in [300, 600] K, with one
+/// expansion of the given degree per variable.  All coefficients are nonzero,
+/// so building the approximations never trims a derivative (#3598 territory).
+std::string synthetic_superanc_json(int degree_rhoL, int degree_rhoV, int degree_p) {
+    auto coeffs = [](int degree, double c0, double c1) {
+        std::vector<double> c(degree + 1);
+        c[0] = c0;
+        if (degree >= 1) c[1] = c1;
+        for (int k = 2; k <= degree; ++k) {
+            c[k] = c1 * 0.1 / (k * k);
+        }
+        return c;
+    };
+    auto block = [](const std::vector<double>& c) { return nlohmann::json::array({{{"xmin", 300.0}, {"xmax", 600.0}, {"coef", c}}}); };
+    nlohmann::json j;
+    j["jexpansions_rhoL"] = block(coeffs(degree_rhoL, 2e4, -3e3));
+    j["jexpansions_rhoV"] = block(coeffs(degree_rhoV, 5e2, 4e2));
+    j["jexpansions_p"] = block(coeffs(degree_p, 1e6, 9e5));
+    j["meta"] = {{"Tcrittrue / K", 600.0}, {"rhocrittrue / mol/m^3", 1e4}};
+    return j.dump();
+}
+}  // namespace
+
+TEST_CASE("Caloric superancillaries are built at the degree of the density expansions (COO-172)", "[superanc]") {
+    // add_variable used fixed degree-12 transformation matrices, so any other degree
+    // read past the end of the coefficients and the Chebyshev nodes (ANT-2026-P4WTW00U).
+    // h = rho + T is exactly representable at the degree of rho, so it must come back
+    // to round-off.
+    auto caller = [](double T, double rho) { return rho + T; };
+    for (int degree : {4, 12, 16}) {
+        CAPTURE(degree);
+        superancillary::SuperAncillary<std::vector<double>> anc{synthetic_superanc_json(degree, degree, degree)};
+        anc.add_variable('H', caller);
+        for (double T : {300.0, 351.0, 450.0, 527.3, 600.0}) {
+            CAPTURE(T);
+            for (short Q : {0, 1}) {
+                const double expected = anc.eval_sat(T, 'D', Q) + T;
+                CHECK(anc.eval_sat(T, 'H', Q) == Catch::Approx(expected).epsilon(1e-12));
+            }
+        }
+    }
+    SECTION("Liquid and vapor density expansions of different degrees are rejected") {
+        superancillary::SuperAncillary<std::vector<double>> anc{synthetic_superanc_json(4, 5, 4)};
+        CHECK_THROWS_AS(anc.add_variable('H', caller), std::invalid_argument);
+    }
+}
+
+TEST_CASE("Chebyshev extrema throw when the eigenvalue solver fails (COO-172)", "[superanc]") {
+    // A failed EigenSolver leaves its eigenvalues uninitialised; they used to be
+    // read as roots of the derivative anyway (ANT-2026-ZBQVDXRL).
+    using Expansion = superancillary::ChebyshevExpansion<std::vector<double>>;
+    using Approximation = superancillary::ChebyshevApproximation1D<std::vector<double>>;
+    auto make = [](const std::vector<double>& coeffs) {
+        std::vector<Expansion> expansions{Expansion(300.0, 600.0, coeffs)};
+        return Approximation(std::move(expansions));
+    };
+    SECTION("A NaN coefficient") {
+        CHECK_THROWS_AS(make({1.0, 2.0, std::nan(""), 0.5}), std::invalid_argument);
+    }
+    SECTION("A finite coefficient whose derivative overflows") {
+        CHECK_THROWS_AS(make({1.0, 2.0, 0.5, 1e308}), std::invalid_argument);
+    }
+    SECTION("A superancillary loaded from JSON with an overflowing coefficient") {
+        auto j = nlohmann::json::parse(synthetic_superanc_json(4, 4, 4));
+        j["jexpansions_p"][0]["coef"][4] = 1e308;
+        CHECK_THROWS_AS(superancillary::SuperAncillary<std::vector<double>>{j.dump()}, std::invalid_argument);
+    }
+}
+
 TEST_CASE_METHOD(SuperAncillaryOnFixture, "Check out of bound for superancillary", "[superanc]") {
     shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory("HEOS", "Water"));
     CHECK_THROWS(AS->update(PQ_INPUTS, 100000000001325, 1.0));
