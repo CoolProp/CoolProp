@@ -308,8 +308,8 @@ try {
 // exception and rethrows a plain Error.  Without it this loop crashes.
 console.log("Testing that failed calls do not exhaust the wasm stack...");
 try {
-    if (!coolprop.PropsSI.__coolpropGuarded || !coolprop.AbstractState.prototype.update.__coolpropGuarded) {
-        console.error("exception_guard.js is not installed (PropsSI / AbstractState.update unguarded)");
+    if (!coolprop.PropsSI.__coolpropGuarded || !coolprop.F2K.__coolpropGuarded || !coolprop.AbstractState.prototype.update.__coolpropGuarded) {
+        console.error("exception_guard.js is not installed (PropsSI / F2K / AbstractState.update unguarded)");
         process.exit(1);
     }
     if (!wasmExports || typeof wasmExports.emscripten_stack_get_current !== "function" || typeof wasmExports.malloc !== "function") {
