@@ -105,8 +105,16 @@
     // in a later microtask, also after this.  It has to be a pre-js: emsdk 4 runs
     // run() before the post-js code, and setting onRuntimeInitialized after it was
     // consumed aborts.
+    //
+    // If install() throws, `await Module()` rejects on the normal path.  When run()
+    // was deferred (setStatus, run dependencies) the promise has already resolved,
+    // so the throw only surfaces as an uncaught error; a missing name is a property
+    // of the Emscripten build, which CI's normal path catches.
     var userInit = Module["onRuntimeInitialized"];
     Module["onRuntimeInitialized"] = function () {
+        // Drop our own property so ASSERTIONS' consumedModuleProp still installs its
+        // abort-on-late-assignment trap afterwards, as it would without this file.
+        delete Module["onRuntimeInitialized"];
         install();
         if (userInit) return userInit.apply(this, arguments);
     };
