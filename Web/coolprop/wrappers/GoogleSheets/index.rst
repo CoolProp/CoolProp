@@ -12,7 +12,7 @@ Getting started
 ===============
 
 1. Open the template, **CoolProp for Google Sheets**, and make your own copy:
-   https://docs.google.com/spreadsheets/d/TEMPLATE_SPREADSHEET_ID/copy
+   https://docs.google.com/spreadsheets/d/1IsPxyhLLNkJm8NCWSy9ea6zKFWsE6GYV1_vOeF6Lnvs/copy
 2. Use the functions in any cell of your copy, for example::
 
        =PROPSSI("H", "T", 300, "P", 101325, "Water")
@@ -20,7 +20,7 @@ Getting started
 To add CoolProp to an existing spreadsheet instead, open **Extensions > Apps Script** in
 that spreadsheet, replace ``Code.gs`` with the contents of `sheet/Code.js
 <https://github.com/CoolProp/CoolProp/blob/master/wrappers/GoogleSheets/sheet/Code.js>`_,
-and under **Libraries** add the script ID ``LIBRARY_SCRIPT_ID`` with the identifier
+and under **Libraries** add the script ID ``17H-iTlcUMryY7ImSfS1b2PxsV2xxoE5inkxsMop8NEvilJdWgFEMZ3tc`` with the identifier
 ``CoolProp`` and the newest version.
 
 Functions
@@ -45,7 +45,7 @@ Use ranges
 ==========
 
 Every formula is a separate run in Google's servers, and each run starts CoolProp from
-scratch, which takes one to three seconds. Evaluating the values themselves is fast, about
+scratch, which takes two to four seconds. Evaluating the values themselves is fast, about
 20 µs each. So give one formula a whole range rather than writing one formula per cell::
 
     =PROPSSI("H", "T", A2:A200, "P", 101325, "R1234yf")
