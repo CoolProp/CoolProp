@@ -76,6 +76,9 @@ Limitations
 * Tabular backends (``BICUBIC&HEOS``, ``TTSE&HEOS``) build their tables on every run and
   are far slower than ``HEOS`` here.
 * A single run is limited by Google to 30 seconds.
+* Fluid names with options (``"R134a?{...}"``) and the ``-SRK`` / ``-PengRobinson``
+  suffixes do not download fluid data; they work only for fluids already loaded in the
+  same run, such as Water and Air.
 
 Maintainers
 ===========

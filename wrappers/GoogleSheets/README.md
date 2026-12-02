@@ -88,14 +88,15 @@ owns the projects:
 ```bash
 npm install -g @google/clasp && clasp login      # and enable the Apps Script API at
                                                  # https://script.google.com/home/usersettings
-wrappers/GoogleSheets/build.sh <work_dir>
+wrappers/GoogleSheets/build.sh <work_dir> --reference
 wrappers/GoogleSheets/release.sh <work_dir>
 ```
 
 `release.sh`:
 
-1. checks that the build is of HEAD, and that HEAD is on `origin/master` or tagged
-   (fluids are downloaded at that commit, so it must stay on GitHub);
+1. checks that the build is of a clean HEAD, runs `test_library.cjs` on it, and checks
+   that HEAD is on CoolProp/CoolProp's `master` or tagged there (fluids are downloaded at
+   that commit, so it must stay on GitHub);
 2. checks that every fluid downloads from jsDelivr at that commit, which also warms the
    CDN;
 3. pushes the library and creates a library version described as

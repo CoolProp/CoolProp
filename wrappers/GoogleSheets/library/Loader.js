@@ -32,7 +32,8 @@ function coolpropWasmBytes_() {
 
 /**
  * Splits a CoolProp fluid string into component names: drops a backend prefix
- * ("HEOS::"), splits mixtures on "&", and drops mole fractions ("R32[0.5]").
+ * ("HEOS::"), splits mixtures on "&", drops mole fractions ("R32[0.5]"), and expands
+ * predefined mixtures ("R404A.mix").
  *
  * @param {string} fluidString As passed to PropsSI.
  * @return {Array<string>} Component names (possibly aliases or CAS numbers); empty for
@@ -42,13 +43,17 @@ function fluidComponents_(fluidString) {
   var s = String(fluidString);
   var sep = s.indexOf('::');
   if (sep >= 0) {
-    var backend = s.slice(0, sep).toUpperCase();
-    if (backend !== 'HEOS' && !/^(BICUBIC|TTSE)&HEOS$/.test(backend)) return [];
+    // Exact match: CoolProp's backend names are case-sensitive.
+    var backend = s.slice(0, sep);
+    if (backend !== 'HEOS' && backend !== 'BICUBIC&HEOS' && backend !== 'TTSE&HEOS') return [];
     s = s.slice(sep + 2);
   }
-  return s.split('&').map(function (part) {
-    return part.replace(/\[[^\]]*\]$/, '').trim();
+  var components = [];
+  s.split('&').forEach(function (part) {
+    var name = part.replace(/\[[^\]]*\]$/, '').trim();
+    components = components.concat(COOLPROP_FLUID_INDEX_.mixtures[name] || [name]);
   });
+  return components;
 }
 
 /**
@@ -84,10 +89,14 @@ function fluidJson_(name) {
   var file = COOLPROP_FLUID_INDEX_.files[name];
   var cache = CacheService.getScriptCache();
   var key = 'coolprop-fluid:' + COOLPROP_BUILD_.sha + ':' + file;
-  var cached = cache.get(key);
-  if (cached) {
-    var bytes = Utilities.base64Decode(cached);
-    return Utilities.ungzip(Utilities.newBlob(bytes, 'application/x-gzip')).getDataAsString('UTF-8');
+  try {
+    var cached = cache.get(key);
+    if (cached) {
+      var bytes = Utilities.base64Decode(cached);
+      return Utilities.ungzip(Utilities.newBlob(bytes, 'application/x-gzip')).getDataAsString('UTF-8');
+    }
+  } catch (e) {
+    // A cache that fails or holds a bad entry only costs a download.
   }
   var failures = [];
   for (var i = 0; i < FLUID_URLS_.length; i++) {

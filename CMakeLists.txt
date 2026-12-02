@@ -2165,7 +2165,7 @@ if(COOLPROP_JAVASCRIPT_MODULE)
   option(COOLPROP_JAVASCRIPT_APPS_SCRIPT
          "Link the Javascript module for Google Apps Script" OFF)
   set(COOLPROP_APPS_SCRIPT_OPT
-      "-Oz"
+      "-O2"
       CACHE STRING "Link optimization level for COOLPROP_JAVASCRIPT_APPS_SCRIPT")
   if(COOLPROP_JAVASCRIPT_APPS_SCRIPT)
     set(CMAKE_EXE_LINKER_FLAGS

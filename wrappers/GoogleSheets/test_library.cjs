@@ -52,6 +52,8 @@ const UrlFetchApp = {
     if (net.down.has(host)) return response(503, '');
     if (!url.includes(net.sha)) throw new Error(`URL does not pin the build commit: ${url}`);
     const m = url.match(/\/dev\/fluids\/([^/]+)\.json$/);
+    // Real hosts need the name percent-encoded exactly as encodeURIComponent does it.
+    if (m && m[1] !== encodeURIComponent(decodeURIComponent(m[1]))) return response(404, '');
     const file = m && path.join(repo, 'dev', 'fluids', decodeURIComponent(m[1]) + '.json');
     if (!file || !fs.existsSync(file)) return response(404, '');
     return response(200, fs.readFileSync(file, 'utf8'));
@@ -71,9 +73,11 @@ const CacheService = {
 };
 
 /** Starts a fresh execution of the project in dir; returns an evaluator for expressions. */
-function execution(dir, urlFetch) {
+function execution(dir, urlFetch, forward = false) {
   const context = vm.createContext({ console, Utilities, UrlFetchApp: urlFetch, CacheService });
-  for (const f of fs.readdirSync(dir).filter((f) => f.endsWith('.js')).sort().reverse()) {
+  // Apps Script's file order is the project's; load in both orders to show it does not matter.
+  const files = fs.readdirSync(dir).filter((f) => f.endsWith('.js')).sort();
+  for (const f of forward ? files : files.reverse()) {
     vm.runInContext(fs.readFileSync(path.join(dir, f), 'utf8'), context, { filename: f });
   }
   return (expr) => vm.runInContext(expr, context);
@@ -97,6 +101,8 @@ for (const name of ['crypto', 'performance', 'TextDecoder', 'atob', 'fetch', 'pr
 }
 net.sha = lib('COOLPROP_BUILD_.sha');
 check('build records a commit', /^[0-9a-f]{40}$/.test(net.sha), net.sha);
+check('files load in either order', execution(libraryDir, UrlFetchApp, true)('PROPSSI("D","T",300,"P",101325,"Water")') ===
+      ref('PROPSSI("D","T",300,"P",101325,"Water")'));
 
 let t = Date.now();
 lib('coolprop_()');
@@ -138,6 +144,13 @@ const h1 = again('PROPSSI("H","T",300,"P",101325,"R1234yf")');
 check('cached fluid needs no download', net.calls.length === callsBefore);
 check('cached fluid gives the same value', h1 === ref('PROPSSI("H","T",300,"P",101325,"R1234yf")'), h1);
 
+// A cache entry that does not decode costs a download, not an error.
+cacheStore.set(`coolprop-fluid:${net.sha}:Argon`, '!!not gzip!!');
+callsBefore = net.calls.length;
+check('bad cache entry falls back to a download',
+      execution(libraryDir, UrlFetchApp)('PROPSSI("H","T",300,"P",101325,"Argon")') ===
+      ref('PROPSSI("H","T",300,"P",101325,"Argon")') && net.calls.length === callsBefore + 1);
+
 // Fallback host, then no host at all.
 cacheStore.clear();
 net.down.add('cdn.jsdelivr.net');
@@ -159,6 +172,15 @@ const yf = lib('PROPSSI("H","T",300,"P",101325,"R1234yf")');
 check('alias', lib('PROPSSI("H","T",300,"P",101325,"R1234YF")') === yf);
 check('CAS number', lib('PROPSSI("H","T",300,"P",101325,"754-12-1")') === yf);
 check('backend prefix', lib('PROPSSI("H","T",300,"P",101325,"HEOS::R1234yf")') === yf);
+const lowerBackend = 'PROPSSI("H","T",300,"P",101325,"heos::R1234yf")';
+check('backend names are case-sensitive, as in PropsSI',
+      raises(lib, lowerBackend) !== null && raises(lib, lowerBackend) === raises(ref, lowerBackend),
+      raises(lib, lowerBackend));
+for (const mix of ['R404A.mix', 'R404A.MIX', 'HEOS::R410A.mix']) {
+  const args = `"D","T",300,"P",101325,"${mix}"`;
+  const a = lib(`PROPSSI(${args})`), b = ref(`PROPSSI(${args})`);
+  check(`predefined mixture ${mix}`, close(a, b, 1e-12), `${a} vs ${b}`);
+}
 check('file name differs from fluid name (R1224yd(Z))',
       lib('PROPS1SI("Tcrit","R1224YDZ")') === ref('PROPS1SI("Tcrit","R1224YDZ")'));
 
@@ -177,12 +199,53 @@ check('HAPROPSSI', lib('HAPROPSSI("W","T",298.15,"P",101325,"R",0.5)') ===
 const haRange = lib('HAPROPSSI("H","T",[[290],[300]],"P",101325,"R",0.5)');
 check('HAPROPSSI range', haRange.length === 2 && haRange[1][0] === ref('HAPROPSSI("H","T",300,"P",101325,"R",0.5)'));
 
+// The fast path must really run: otherwise the checks below compare PropsSI with itself.
+const probe = execution(libraryDir, UrlFetchApp);
+probe('prepareFluid_(coolprop_(), "Nitrogen")');
+const propsTP = probe('coolprop_().PropsSI("D","T",300,"P",101325,"Nitrogen")');
+check('fast path gives a value (T, P)',
+      probe('fastEvaluator_(coolprop_(), "D", "T", "P", "Nitrogen")(300, 101325)') === propsTP);
+check('fast path gives a value (P, T)',
+      probe('fastEvaluator_(coolprop_(), "D", "P", "T", "Nitrogen")(101325, 300)') === propsTP);
+check('fast path raised nothing', probe('fastPathExceptions_') === 0);
+
+// Count PropsSI calls (the slow path) made inside one expression.
+lib(`var PROPSSI_CALLS_ = 0;
+     (function () { var cp = coolprop_(), f = cp.PropsSI;
+       cp.PropsSI = function () { PROPSSI_CALLS_++; return f.apply(this, arguments); }; })();`);
+function slowCalls(expr) {
+  lib('PROPSSI_CALLS_ = 0');
+  const value = lib(expr);
+  return [value, lib('PROPSSI_CALLS_')];
+}
+
+// One reused AbstractState across very different states, for each common input pair.
+// Inputs come from the reference; each cell must equal PropsSI's value for that cell.
+const states = [[80, 1e5], [300, 101325], [120, 2.5e6], [500, 2e7], [150, 4e6]];
+for (const [label, out, k1, k2, two] of [
+  ['T, P', 'H', 'T', 'P', null],
+  ['H, P', 'T', 'H', 'P', null],
+  ['P, S', 'T', 'P', 'S', null],
+  ['D, T', 'P', 'D', 'T', null],
+  ['P, Q', 'H', 'P', 'Q', [[2e5, 0], [1e6, 1], [3e6, 0.5], [5e5, 0.3]]],
+]) {
+  const cells = two || states.map(([T, P]) => [k1, k2].map((k) =>
+    k === 'T' ? T : k === 'P' ? P : ref(`PROPSSI("${k}","T",${T},"P",${P},"Nitrogen")`)));
+  lib(`var CELLS1_ = ${JSON.stringify(cells.map((c) => [c[0]]))}, CELLS2_ = ${JSON.stringify(cells.map((c) => [c[1]]))};`);
+  const [got, slow] = slowCalls(`PROPSSI("${out}","${k1}",CELLS1_,"${k2}",CELLS2_,"Nitrogen")`);
+  const bad = cells.findIndex((c, i) => !close(got[i][0],
+    ref(`PROPSSI("${out}","${k1}",${c[0]},"${k2}",${c[1]},"Nitrogen")`), 1e-9));
+  check(`fast path, reused state, ${label}`, bad === -1 && slow === 0,
+        bad === -1 ? (slow ? `${slow} cells fell back to PropsSI` : undefined) : `row ${bad}`);
+}
+
 // Range fast path (one reused AbstractState) against PropsSI cell by cell.
 const temps = Array.from({ length: 1000 }, (_, i) => [280 + i * 0.1]);
 lib(`var TEMPS_ = ${JSON.stringify(temps)};`);
 t = Date.now();
-const fastRange = lib('PROPSSI("D","T",TEMPS_,"P",101325,"Nitrogen")');
+const [fastRange, rangeSlow] = slowCalls('PROPSSI("D","T",TEMPS_,"P",101325,"Nitrogen")');
 const tRange = Date.now() - t;
+check('1000-cell range uses the fast path for every cell', rangeSlow === 0, `${rangeSlow} via PropsSI`);
 const slowMismatch = temps.findIndex(([T], i) =>
   !close(fastRange[i][0], lib(`coolprop_().PropsSI("D","T",${T},"P",101325,"Nitrogen")`), 1e-12));
 check('range fast path matches PropsSI', slowMismatch === -1, slowMismatch === -1 ? undefined : `row ${slowMismatch}`);
@@ -190,10 +253,16 @@ check('input order P, T', lib('PROPSSI("D","P",101325,"T",300,"Nitrogen")') ===
       lib('PROPSSI("D","T",300,"P",101325,"Nitrogen")'));
 const blank = lib('PROPSSI("D","T",[[300],[""]],"P",101325,"Nitrogen")');
 check('blank cell gives blank', blank[1][0] === '');
+const badCell = raises(lib, 'PROPSSI("D","T",[[300],[-5]],"P",101325,"Nitrogen")');
 check('bad cell in a range raises CoolProp\'s error',
-      (raises(lib, 'PROPSSI("D","T",[[300],[-5]],"P",101325,"Nitrogen")') || '').length > 0);
+      badCell !== null && badCell === raises(ref, 'PROPSSI("D","T",-5,"P",101325,"Nitrogen")'), badCell);
+const noPair = raises(lib, 'PROPSSI("D","T",300,"T",400,"Nitrogen")');
 check('keys that make no input pair raise CoolProp\'s error',
-      /pair|input/i.test(raises(lib, 'PROPSSI("D","T",300,"T",400,"Nitrogen")') || ''));
+      noPair !== null && noPair === raises(ref, 'PROPSSI("D","T",300,"T",400,"Nitrogen")'), noPair);
+const phased = execution(libraryDir, UrlFetchApp);
+check('imposed phase gives PropsSI\'s value and costs no exception',
+      phased('PROPSSI("D","T|liquid",80,"P",1e6,"Nitrogen")') === ref('PROPSSI("D","T|liquid",80,"P",1e6,"Nitrogen")') &&
+      phased('fastPathExceptions_') === 0);
 callsBefore = net.calls.length;
 check('unknown fluid raises CoolProp\'s error',
       /NotAFluid/.test(raises(lib, 'PROPSSI("H","T",300,"P",101325,"NotAFluid")') || ''));

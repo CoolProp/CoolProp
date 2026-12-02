@@ -169,7 +169,7 @@ var fastPathExceptions_ = 0;
  * about 10-30 us. The returned function gives null for any cell it cannot evaluate, and
  * the caller then uses PropsSI for that cell, which also supplies the error message.
  *
- * Mixtures and backends other than HEOS always use PropsSI.
+ * Mixtures, imposed phases and backends other than HEOS always use PropsSI.
  *
  * @param {Object} cp The CoolProp module.
  * @param {string} output Output key.
@@ -182,10 +182,12 @@ function fastEvaluator_(cp, output, name1, name2, fluid) {
   if (fastPathExceptions_ >= FAST_PATH_MAX_EXCEPTIONS_) return null;
   var text = String(fluid), name = text, sep = text.indexOf('::');
   if (sep >= 0) {
-    if (text.slice(0, sep).toUpperCase() !== 'HEOS') return null;
+    if (text.slice(0, sep) !== 'HEOS') return null;  // case-sensitive, as in PropsSI
     name = text.slice(sep + 2);
   }
-  if (/[&\[|]/.test(name)) return null;
+  if (/[&\[|]/.test(name) || COOLPROP_FLUID_INDEX_.mixtures[name]) return null;
+  // Imposed phases ("P|liquid") are PropsSI-only; get_parameter_index would throw.
+  if (/\|/.test(String(output) + String(name1) + String(name2))) return null;
   var state, outputKey, pair, swapped;
   try {
     // Input order depends only on the keys, so resolve it once with marker values.

@@ -6,8 +6,9 @@
 #       Once: create the "CoolProp" library project and the template spreadsheet in the
 #       logged-in Google account, and record their IDs in deploy.json (commit that file).
 #   wrappers/GoogleSheets/release.sh <work_dir> [--allow-unmerged]
-#       Push <work_dir>/library (from build.sh) as a new library version, then pin the
-#       template spreadsheet's script to it.
+#       Test <work_dir> (from build.sh --reference) with test_library.cjs, push
+#       <work_dir>/library as a new library version, then pin the template spreadsheet's
+#       script to it.
 #
 # Needs clasp (npm install -g @google/clasp; set CLASP to use another path) logged in with
 # `clasp login` as the account that owns the projects, with the Apps Script API turned on
@@ -86,18 +87,33 @@ library="$work/library"
 
 sha=$(sed -nE 's/.*sha: "([0-9a-f]{40})".*/\1/p' "$library/build_info.js")
 [[ -n "$sha" ]] || { echo "no commit recorded in $library/build_info.js" >&2; exit 1; }
-if [[ "$sha" != "$(git -C "$repo" rev-parse HEAD)" ]]; then
-  echo "the build is of $sha, but HEAD is $(git -C "$repo" rev-parse HEAD); rebuild." >&2
+head=$(git -C "$repo" rev-parse HEAD)
+if [[ "$sha" != "$head" ]]; then
+  echo "the build is of $sha, but HEAD is $head; rebuild." >&2
   exit 1
 fi
-git -C "$repo" fetch -q origin master --tags
-if git -C "$repo" merge-base --is-ancestor "$sha" origin/master \
-   || [[ -n "$(git -C "$repo" tag --points-at "$sha")" ]]; then
+if ! grep -q 'dirty: false' "$library/build_info.js"; then
+  echo "the build was made with local changes, so it is not $sha; rebuild from a clean checkout." >&2
+  exit 1
+fi
+[[ -d "$work/reference" ]] || { echo "no $work/reference; build with build.sh --reference" >&2; exit 1; }
+echo "== testing the build"
+node "$here/test_library.cjs" "$work"
+
+# The library downloads from github.com/CoolProp/CoolProp, so check that repository, not
+# whatever origin is (GitHub serves a fork's commits under the parent's URL too).
+upstream=https://github.com/CoolProp/CoolProp
+git -C "$repo" fetch -q "$upstream" master
+on_master=0
+git -C "$repo" merge-base --is-ancestor "$sha" FETCH_HEAD && on_master=1
+# Tags on GitHub, not local ones; annotated tags list the commit on their "^{}" line.
+remote_tags=$(git -C "$repo" ls-remote --tags "$upstream")
+if [[ $on_master -eq 1 ]] || grep -q "^$sha	" <<<"$remote_tags"; then
   :
 elif [[ $allow_unmerged -eq 1 ]]; then
-  echo "WARNING: $sha is not on origin/master or tagged; its fluid data can vanish from GitHub." >&2
+  echo "WARNING: $sha is not on CoolProp/CoolProp master or tagged; its fluid data can vanish from GitHub." >&2
 else
-  echo "$sha is not on origin/master or tagged. The library downloads fluids at that commit," >&2
+  echo "$sha is not on CoolProp/CoolProp master or tagged there. The library downloads fluids at that commit," >&2
   echo "so it must stay on GitHub. Release from master or a tag (or --allow-unmerged to test)." >&2
   exit 1
 fi
@@ -113,8 +129,9 @@ from concurrent.futures import ThreadPoolExecutor
 sha, index = sys.argv[1], json.loads(sys.argv[2])
 def fetch(item):
     name, stem = item
-    url = (f"https://cdn.jsdelivr.net/gh/CoolProp/CoolProp@{sha}/dev/fluids/"
-           f"{urllib.parse.quote(stem)}.json")
+    # The same encoding as Loader.js's encodeURIComponent, so this warms the URL users hit.
+    file = urllib.parse.quote(stem, safe="!'()*~")
+    url = f"https://cdn.jsdelivr.net/gh/CoolProp/CoolProp@{sha}/dev/fluids/{file}.json"
     try:
         with urllib.request.urlopen(url, timeout=60) as r:
             ok = r.status == 200 and json.loads(r.read())["INFO"]["NAME"] == name
@@ -135,6 +152,8 @@ major=$(sed -nE 's/^set\(COOLPROP_VERSION_MAJOR ([0-9]+)\)/\1/p' "$repo/CMakeLis
 minor=$(sed -nE 's/^set\(COOLPROP_VERSION_MINOR ([0-9]+)\)/\1/p' "$repo/CMakeLists.txt")
 patch=$(sed -nE 's/^set\(COOLPROP_VERSION_PATCH ([0-9]+)\)/\1/p' "$repo/CMakeLists.txt")
 revision=$(sed -nE 's/^set\(COOLPROP_VERSION_REVISION ([A-Za-z0-9]*)\)/\1/p' "$repo/CMakeLists.txt")
+[[ "$major" =~ ^[0-9]+$ && "$minor" =~ ^[0-9]+$ && "$patch" =~ ^[0-9]+$ ]] \
+  || { echo "could not read the CoolProp version from CMakeLists.txt" >&2; exit 1; }
 version="$major.$minor.$patch$revision"
 
 echo "== pushing the library (CoolProp $version, ${sha:0:12})"
