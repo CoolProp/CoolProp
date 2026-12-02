@@ -135,8 +135,9 @@ recorded history of finished or abandoned work were dropped (they remain in
   `emscripten_stack_get_current` and a `malloc`/`free` probe address, taken from
   the module's exports by hooking `WebAssembly.instantiate`.
 
-- **The released Linux libCoolProp.so is built in manylinux_2_28, not on
-  `ubuntu-latest`** (GH #3611, COO-232).  A runner image bump silently raises
+- **Every released Linux binary is built in manylinux_2_28, not on
+  `ubuntu-latest`** (GH #3611, COO-232, COO-233): libCoolProp.so, the Java and
+  C# native wrappers, and the relocatable tarball.  A runner image bump silently raises
   the library's glibc floor: 8.1.0 needed GLIBC_2.43 because `ubuntu-latest`
   had become 26.04.  libstdc++ is *not* linked statically on Linux (only for
   MinGW in `cmake/CoolPropLibrary.cmake`); inside manylinux that is fine,
@@ -145,8 +146,10 @@ recorded history of finished or abandoned work were dropped (they remain in
   `readelf -V`.  The image's `/usr/bin/python3` is 3.6, so put
   `/opt/python/cp312-cp312/bin` first on PATH before configuring.  Test it
   locally with `docker run --platform linux/amd64 quay.io/pypa/manylinux_2_28_x86_64`.
-  The Java and C# Linux legs and the relocatable tarball in
-  `release_all_files.yml` still build on `ubuntu-latest` (COO-233).
+  Java/C# pick the container per matrix entry (`container: ${{ matrix.container }}`,
+  empty on Windows/macOS); 7z and mono come from EPEL via `dnf`.  In a
+  container job use a relative `.cpm_cache` path (`github.workspace` is the
+  host path) and add `safe.directory`, or gitrevision silently becomes `???`.
 
 ## REFPROP
 
