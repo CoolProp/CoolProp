@@ -2159,7 +2159,9 @@ if(COOLPROP_JAVASCRIPT_MODULE)
   # COOLPROP_JAVASCRIPT_APPS_SCRIPT: one synchronous, self-contained script for
   # Google Apps Script (wrappers/GoogleSheets).  Apps Script has no async
   # compilation, no ES modules and no fetch, so the wasm is embedded as base64
-  # and instantiated synchronously.
+  # and instantiated synchronously.  It does not link exception_guard.js (an
+  # untested combination with ASSERTIONS=0 and MODULARIZE=0); the library
+  # instead stops calling AbstractState after a few exceptions per execution.
   option(COOLPROP_JAVASCRIPT_APPS_SCRIPT
          "Link the Javascript module for Google Apps Script" OFF)
   set(COOLPROP_APPS_SCRIPT_OPT
