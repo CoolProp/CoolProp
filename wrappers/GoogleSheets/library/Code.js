@@ -185,7 +185,7 @@ function fastEvaluator_(cp, output, name1, name2, fluid) {
     if (text.slice(0, sep) !== 'HEOS') return null;  // case-sensitive, as in PropsSI
     name = text.slice(sep + 2);
   }
-  if (/[&\[|]/.test(name) || COOLPROP_FLUID_INDEX_.mixtures[name]) return null;
+  if (/[&\[|]/.test(name) || own_(COOLPROP_FLUID_INDEX_.mixtures, name)) return null;
   // Imposed phases ("P|liquid") are PropsSI-only; get_parameter_index would throw.
   if (/\|/.test(String(output) + String(name1) + String(name2))) return null;
   var state, outputKey, pair, swapped;

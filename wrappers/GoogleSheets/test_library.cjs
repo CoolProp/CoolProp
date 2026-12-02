@@ -101,6 +101,9 @@ for (const name of ['crypto', 'performance', 'TextDecoder', 'atob', 'fetch', 'pr
 }
 net.sha = lib('COOLPROP_BUILD_.sha');
 check('build records a commit', /^[0-9a-f]{40}$/.test(net.sha), net.sha);
+check('reference is a build of the same commit',
+      ref('COOLPROP_BUILD_.sha') === net.sha && ref('COOLPROP_BUILD_.dirty') === lib('COOLPROP_BUILD_.dirty'),
+      `${ref('COOLPROP_BUILD_.sha')} vs ${net.sha}`);
 check('files load in either order', execution(libraryDir, UrlFetchApp, true)('PROPSSI("D","T",300,"P",101325,"Water")') ===
       ref('PROPSSI("D","T",300,"P",101325,"Water")'));
 
@@ -145,11 +148,13 @@ check('cached fluid needs no download', net.calls.length === callsBefore);
 check('cached fluid gives the same value', h1 === ref('PROPSSI("H","T",300,"P",101325,"R1234yf")'), h1);
 
 // A cache entry that does not decode costs a download, not an error.
-cacheStore.set(`coolprop-fluid:${net.sha}:Argon`, '!!not gzip!!');
+const argonKey = `coolprop-fluid:${net.sha}:Argon`;
+cacheStore.set(argonKey, '!!not gzip!!');
 callsBefore = net.calls.length;
 check('bad cache entry falls back to a download',
       execution(libraryDir, UrlFetchApp)('PROPSSI("H","T",300,"P",101325,"Argon")') ===
-      ref('PROPSSI("H","T",300,"P",101325,"Argon")') && net.calls.length === callsBefore + 1);
+      ref('PROPSSI("H","T",300,"P",101325,"Argon")') && net.calls.length === callsBefore + 1 &&
+      cacheStore.get(argonKey) !== '!!not gzip!!');
 
 // Fallback host, then no host at all.
 cacheStore.clear();
@@ -176,10 +181,15 @@ const lowerBackend = 'PROPSSI("H","T",300,"P",101325,"heos::R1234yf")';
 check('backend names are case-sensitive, as in PropsSI',
       raises(lib, lowerBackend) !== null && raises(lib, lowerBackend) === raises(ref, lowerBackend),
       raises(lib, lowerBackend));
-for (const mix of ['R404A.mix', 'R404A.MIX', 'HEOS::R410A.mix']) {
+// Fresh executions with an empty cache, since `lib` has every fluid loaded by now.
+for (const [mix, components] of [['R404A.mix', 3], ['R404A.MIX', 3], ['HEOS::R410A.mix', 2]]) {
+  cacheStore.clear();
+  callsBefore = net.calls.length;
   const args = `"D","T",300,"P",101325,"${mix}"`;
-  const a = lib(`PROPSSI(${args})`), b = ref(`PROPSSI(${args})`);
-  check(`predefined mixture ${mix}`, close(a, b, 1e-12), `${a} vs ${b}`);
+  const a = execution(libraryDir, UrlFetchApp)(`PROPSSI(${args})`), b = ref(`PROPSSI(${args})`);
+  const downloads = net.calls.length - callsBefore;
+  check(`predefined mixture ${mix} downloads its components`, close(a, b, 1e-12) && downloads === components,
+        `${a} vs ${b}, ${downloads} downloads`);
 }
 check('file name differs from fluid name (R1224yd(Z))',
       lib('PROPS1SI("Tcrit","R1224YDZ")') === ref('PROPS1SI("Tcrit","R1224YDZ")'));
@@ -263,6 +273,10 @@ const phased = execution(libraryDir, UrlFetchApp);
 check('imposed phase gives PropsSI\'s value and costs no exception',
       phased('PROPSSI("D","T|liquid",80,"P",1e6,"Nitrogen")') === ref('PROPSSI("D","T|liquid",80,"P",1e6,"Nitrogen")') &&
       phased('fastPathExceptions_') === 0);
+for (const odd of ['constructor', 'toString', '__proto__']) {
+  const msg = raises(lib, `PROPSSI("H","T",300,"P",101325,"${odd}")`);
+  check(`fluid named ${odd} gets CoolProp's error`, msg !== null && !/Could not download/.test(msg), msg);
+}
 callsBefore = net.calls.length;
 check('unknown fluid raises CoolProp\'s error',
       /NotAFluid/.test(raises(lib, 'PROPSSI("H","T",300,"P",101325,"NotAFluid")') || ''));

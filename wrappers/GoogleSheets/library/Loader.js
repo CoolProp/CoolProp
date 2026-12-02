@@ -18,6 +18,11 @@ var FLUID_CACHE_SECONDS_ = 21600;     // CacheService maximum
 var FLUID_CACHE_MAX_CHARS_ = 100000;  // CacheService limit per value
 var LOADED_FLUIDS_ = null;            // canonical names already in CoolProp, this execution
 
+/** Looks up an own property only, so names like "constructor" find nothing. */
+function own_(map, key) {
+  return Object.prototype.hasOwnProperty.call(map, key) ? map[key] : undefined;
+}
+
 /**
  * Returns the wasm binary, unpacked from the gzipped base64 parts.
  * Called by the Emscripten glue (make_gs.py replaces its embedded base64 with this call).
@@ -51,7 +56,7 @@ function fluidComponents_(fluidString) {
   var components = [];
   s.split('&').forEach(function (part) {
     var name = part.replace(/\[[^\]]*\]$/, '').trim();
-    components = components.concat(COOLPROP_FLUID_INDEX_.mixtures[name] || [name]);
+    components = components.concat(own_(COOLPROP_FLUID_INDEX_.mixtures, name) || [name]);
   });
   return components;
 }
@@ -71,8 +76,8 @@ function prepareFluid_(cp, fluidString) {
     });
   }
   fluidComponents_(fluidString).forEach(function (component) {
-    var name = COOLPROP_FLUID_INDEX_.keys[component];
-    if (!name || LOADED_FLUIDS_[name]) return;
+    var name = own_(COOLPROP_FLUID_INDEX_.keys, component);
+    if (!name || own_(LOADED_FLUIDS_, name)) return;
     cp.add_fluids_as_JSON('HEOS', '[' + fluidJson_(name) + ']');
     LOADED_FLUIDS_[name] = true;
   });

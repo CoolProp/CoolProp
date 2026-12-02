@@ -37,12 +37,18 @@ command -v emcmake >/dev/null || { echo "emcmake not on PATH" >&2; exit 1; }
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(cd "$here/../.." && pwd)
-case "$work/" in
-  "$repo"/*) echo "the work dir must be outside the checkout ($repo): build.sh copies the checkout" >&2; exit 1 ;;
+# Physical paths, compared case-insensitively (macOS file systems usually are), so a
+# symlink or different case cannot hide a work dir inside the checkout.
+work_phys=$(cd "$work" && pwd -P | tr '[:upper:]' '[:lower:]')
+repo_phys=$(cd "$repo" && pwd -P | tr '[:upper:]' '[:lower:]')
+case "$work_phys/" in
+  "$repo_phys"/*) echo "the work dir must be outside the checkout ($repo): build.sh copies the checkout" >&2; exit 1 ;;
 esac
 sha=$(git -C "$repo" rev-parse HEAD)
 # Assignments, not $(...) inside [[ ]], so that a failing git stops the script.
-fluid_changes=$(git -C "$repo" status --porcelain -- dev/fluids)
+# Explicit flags, so user config (status.showUntrackedFiles, submodule ignore) cannot hide changes.
+status=(git -C "$repo" status --porcelain --untracked-files=all --ignore-submodules=none)
+fluid_changes=$("${status[@]}" -- dev/fluids)
 if [[ -n "$fluid_changes" ]]; then
   echo "dev/fluids differs from $sha; the library would download different data." >&2
   echo "Commit (and push) the fluid changes first." >&2
@@ -50,7 +56,7 @@ if [[ -n "$fluid_changes" ]]; then
 fi
 # Other local changes are allowed for trying things, but are recorded: release.sh refuses
 # a build whose source is not exactly $sha.
-tree_changes=$(git -C "$repo" status --porcelain)
+tree_changes=$("${status[@]}")
 dirty=false
 [[ -z "$tree_changes" ]] || dirty=true
 export CPM_SOURCE_CACHE="${CPM_SOURCE_CACHE:-$repo/.cpm_cache}"
