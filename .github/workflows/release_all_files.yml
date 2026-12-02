@@ -327,6 +327,16 @@ jobs:
     - name: Select Python
       run: echo /opt/python/cp312-cp312/bin >> "$GITHUB_PATH"
 
+    # The gate comes from this workflow's own revision, not from the source
+    # tarball: a dispatch may target an older branch or tag whose sources
+    # predate the script.  Fetched, not optional -- a missing gate fails below.
+    - name: Fetch the glibc floor gate
+      uses: actions/checkout@v7
+      with:
+        sparse-checkout: dev/ci/check-glibc-floor.sh
+        sparse-checkout-cone-mode: false
+        path: workflow-src
+
     - name: Download the source tarball
       uses: actions/download-artifact@v8
       with:
@@ -397,7 +407,7 @@ jobs:
           echo "::error::libCoolProp.so not found in the staged tree" >&2
           exit 1
         fi
-        "${COOLPROP_SRC}/dev/ci/check-glibc-floor.sh" "$lib"
+        "${GITHUB_WORKSPACE}/workflow-src/dev/ci/check-glibc-floor.sh" "$lib"
 
     - name: Check the staged tree before packing it
       run: |
