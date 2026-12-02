@@ -91,7 +91,8 @@ function lowerOnce(src) {
       src.slice(nullish.end);
   }
   const big = collect(ast, 'Literal', []).find((n) => n.bigint !== undefined);
-  if (big) return src.slice(0, big.start) + `BigInt(${big.bigint})` + src.slice(big.end);
+  // A string, not a number literal: numbers above 2^53 would be rounded before BigInt sees them.
+  if (big) return src.slice(0, big.start) + `BigInt("${big.bigint}")` + src.slice(big.end);
   return null;
 }
 

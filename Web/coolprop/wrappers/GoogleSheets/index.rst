@@ -18,9 +18,10 @@ Getting started
        =PROPSSI("H", "T", 300, "P", 101325, "Water")
 
 To add CoolProp to an existing spreadsheet instead, open **Extensions > Apps Script** in
-that spreadsheet, replace ``Code.gs`` with the contents of `sheet/Code.js
-<https://github.com/CoolProp/CoolProp/blob/master/wrappers/GoogleSheets/sheet/Code.js>`_,
-and under **Libraries** add the script ID ``17H-iTlcUMryY7ImSfS1b2PxsV2xxoE5inkxsMop8NEvilJdWgFEMZ3tc`` with the identifier
+that spreadsheet, add a script file (**+** next to **Files**, then **Script**), named for
+example ``CoolProp``, and paste in the contents of `sheet/Code.js
+<https://github.com/CoolProp/CoolProp/blob/master/wrappers/GoogleSheets/sheet/Code.js>`_.
+Leave ``Code.gs`` and any other files as they are. Then under **Libraries** add the script ID ``17H-iTlcUMryY7ImSfS1b2PxsV2xxoE5inkxsMop8NEvilJdWgFEMZ3tc`` with the identifier
 ``CoolProp`` and the newest version.
 
 Functions
