@@ -42,7 +42,7 @@ These are measurements from a real spreadsheet (COO-227, 2026-11-29).
 - Each formula is its own execution and pays a full cold start. Users should give one
   formula a range rather than writing one formula per cell; the user docs say so.
 
-Measured with library version 1 (2026-12-02), one formula over 59 cells of R1234yf: 4.1 s
+Measured with library version 1 (2026-12-02), one formula over 136 cells of R1234yf: 4.1 s
 on the first run, which downloads the fluid, then 2.2-2.5 s with it cached. The spike that
 built every fluid in took 3.4 s. The cached run is still well above the 0.7 s that script
 compilation and Apps Script's own start-up account for; where the rest goes is not
