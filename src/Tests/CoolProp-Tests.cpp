@@ -12208,6 +12208,11 @@ TEST_CASE("VTPR keeps its mole fractions when set_mole_fractions rejects a vecto
         std::string path;
         bool reload;
         fs::path dir;
+        Restore(std::string path, bool reload, fs::path dir) : path(std::move(path)), reload(reload), dir(std::move(dir)) {}
+        Restore(const Restore&) = delete;
+        Restore& operator=(const Restore&) = delete;
+        Restore(Restore&&) = delete;
+        Restore& operator=(Restore&&) = delete;
         ~Restore() {
             set_config_string(VTPR_UNIFAC_PATH, path);
             set_config_bool(VTPR_ALWAYS_RELOAD_LIBRARY, reload);
