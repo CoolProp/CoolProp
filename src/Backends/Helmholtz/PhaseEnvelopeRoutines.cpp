@@ -630,9 +630,7 @@ void PhaseEnvelopeRoutines::finalize(HelmholtzEOSMixtureBackend& HEOS) {
                 HelmholtzEOSMixtureBackend* HEOS;
                 SaturationSolvers::newton_raphson_saturation NR;
                 SaturationSolvers::newton_raphson_saturation_options IO;
-                solver_resid(HelmholtzEOSMixtureBackend& HEOS, std::size_t k, maxima_points maxima) : k(k), maxima(maxima) {
-                    this->HEOS = &HEOS;
-                };
+                solver_resid(HelmholtzEOSMixtureBackend& HEOS, std::size_t k, maxima_points maxima) : k(k), maxima(maxima), HEOS(&HEOS) {};
                 double call(double rhomolar_vap) override {
                     PhaseEnvelopeData& env = HEOS->PhaseEnvelope;
                     IO.imposed_variable = SaturationSolvers::newton_raphson_saturation_options::RHOV_IMPOSED;
