@@ -563,8 +563,7 @@ void PhaseEnvelopeRoutines::finalize(HelmholtzEOSMixtureBackend& HEOS) {
     // First of the four points the cubic around maximum imax goes through: imax-1..imax+2,
     // shifted back by two when imax is one of the last two points.  Clamped to the
     // envelope, which the shifted stencil left on short envelopes.
-    const std::size_t npts = env.T.size();
-    auto stencil_start = [npts](std::size_t imax) -> std::size_t {
+    auto stencil_start = [](std::size_t imax, std::size_t npts) -> std::size_t {
         const std::ptrdiff_t start = (imax + 2 >= npts) ? static_cast<std::ptrdiff_t>(imax) - 3 : static_cast<std::ptrdiff_t>(imax) - 1;
         return static_cast<std::size_t>(std::clamp<std::ptrdiff_t>(start, 0, static_cast<std::ptrdiff_t>(npts) - 4));
     };
@@ -583,6 +582,8 @@ void PhaseEnvelopeRoutines::finalize(HelmholtzEOSMixtureBackend& HEOS) {
             }
 
             imax = (maxima == TMAX_SAT) ? iTmax : ipmax;
+            // Re-read the size: the PMAX pass may have inserted a point
+            const std::size_t npts = env.T.size();
             // A maximum at either end of the envelope is not an interior extremum, so
             // there is nothing to refine; the code below also reads both neighbours of
             // imax, which read past the arrays there (ANT-2026-REE9BKA9).  A cubic
@@ -590,7 +591,7 @@ void PhaseEnvelopeRoutines::finalize(HelmholtzEOSMixtureBackend& HEOS) {
             if (npts < 4 || imax == 0 || imax + 1 >= npts) {
                 continue;
             }
-            const std::size_t k = stencil_start(imax);
+            const std::size_t k = stencil_start(imax, npts);
             const std::vector<double>& Y = (maxima == TMAX_SAT) ? env.T : env.p;
             // Spline using the points around it
             SplineClass spline;

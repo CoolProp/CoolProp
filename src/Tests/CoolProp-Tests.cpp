@@ -12216,6 +12216,13 @@ TEST_CASE("VTPR keeps its mole fractions when set_mole_fractions rejects a vecto
         }
     } restore{old_path, old_reload, dir};
 
+    // The library itself is process-wide (VTPRBackend.cpp) and keeps the two fake
+    // components after this test; their names are unique, and the only other VTPR
+    // states in the suite (reference-state test) expect a ValueError either way.
+
+    // A pure fluid builds SatL/SatV through get_copy(), which must know N
+    CHECK_NOTHROW(VTPRBackend({"CatchVTPRA"}, get_config_double(R_U_CODATA), true));
+
     VTPRBackend AS({"CatchVTPRA", "CatchVTPRB"}, get_config_double(R_U_CODATA), false);
     const std::vector<CoolPropDbl> z{0.4, 0.6};
     AS.set_mole_fractions(std::vector<double>(z.begin(), z.end()));
@@ -12224,6 +12231,11 @@ TEST_CASE("VTPR keeps its mole fractions when set_mole_fractions rejects a vecto
     CHECK_THROWS_AS(AS.set_mole_fractions(std::vector<double>{0.2, 0.3, 0.5}), ValueError);
     CHECK_THROWS_AS(AS.set_mole_fractions(std::vector<double>{1.0}), ValueError);
     CHECK(AS.get_mole_fractions() == z);
+
+    // So must a copy of the mixture
+    std::unique_ptr<HelmholtzEOSMixtureBackend> copy(AS.get_copy(false));
+    CHECK_NOTHROW(copy->set_mole_fractions(z));
+    CHECK(copy->molar_mass() == Catch::Approx(M));
 }
 
 namespace {
@@ -12265,15 +12277,22 @@ TEST_CASE("Phase envelope refine and finalize stay inside short envelopes", "[ph
         // T falls from the start, p peaks inside: a Type I envelope whose T maximum
         // is at index 0.  finalize() read env.T[iTmax - 1] (ANT-2026-REE9BKA9)
         const std::size_t mid = (iTmax + ipmax) / 2;
+        // The stale reads only show under ASan or libc++ bounds checking (verified with
+        // _LIBCPP_HARDENING_MODE_DEBUG: the old code aborts here).  Functionally, the
+        // T maximum at index 0 is skipped and only the interior p maximum may add a point.
         HEOS.PhaseEnvelope = envelope_subset(full, {iTmax, mid, ipmax, (ipmax + n - 1) / 2, n - 2, n - 1});
         REQUIRE(HEOS.PhaseEnvelope.p.back() < HEOS.PhaseEnvelope.p[2]);
+        const std::vector<double> T_before = HEOS.PhaseEnvelope.T;
         CHECK_NOTHROW(PhaseEnvelopeRoutines::finalize(HEOS));
-        CHECK(HEOS.PhaseEnvelope.iTsat_max == 0);
-        CHECK(HEOS.PhaseEnvelope.T.size() >= 6);
+        const auto& env = HEOS.PhaseEnvelope;
+        CHECK(env.iTsat_max == 0);
+        CHECK(env.T.front() == T_before.front());
+        CHECK(env.T.size() <= T_before.size() + 1);
     }
     SECTION("refine a four-point envelope") {
         // The first interval is already fine enough, so refine() reaches i = 1 on four
-        // points, where it interpolated through i-3 (ANT-2026-JGJFGC1A)
+        // points, where it interpolated through i-3 (ANT-2026-JGJFGC1A).  As above, the
+        // read itself only shows under ASan or libc++ bounds checking.
         std::size_t k = 0;
         while (k + 1 < n && std::abs(full.rhomolar_vap[k] / full.rhomolar_vap[k + 1] - 1) >= 0.1) {
             ++k;
@@ -12296,15 +12315,12 @@ TEST_CASE("HAPropsSI with entropy input above the boiling point fails instead of
     for (auto [T, s] : std::vector<std::pair<double, double>>{{400, 0}, {400, -500}, {450, 500}, {500, 0}}) {
         CAPTURE(T, s);
         const auto t0 = std::chrono::steady_clock::now();
-        double W = NAN;
-        try {
-            W = HumidAir::HAPropsSI("W", "T", T, "S", s, "P", p);
-        } catch (...) {  // NOLINT(bugprone-empty-catch): an error is the expected outcome
-        }
+        // HAPropsSI reports any error by returning _HUGE
+        const double W = HumidAir::HAPropsSI("W", "T", T, "S", s, "P", p);
         const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         CAPTURE(W, elapsed);
         CHECK(elapsed < 5.0);
-        CHECK_FALSE((std::isfinite(W) && W >= 0 && W < 1e6));
+        CHECK(W == _HUGE);
     }
     // A reachable entropy at the same temperature still solves
     const double W = HumidAir::HAPropsSI("W", "T", 400, "S", 2000, "P", p);
