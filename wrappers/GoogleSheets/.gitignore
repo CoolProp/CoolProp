@@ -1,0 +1,3 @@
+# clasp project folders staged by release.sh
+/stage/
+.clasp.json

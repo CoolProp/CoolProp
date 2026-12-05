@@ -175,6 +175,7 @@ jobs:
             mathcad_builder.yml
             csharp_builder.yml
             java_builder.yml
+            sheets_builder.yml
             # python_buildwheels.yml -- wheels ship via PyPI, not the file drop
           )
           # An all-commented-out list would otherwise sail through every check
