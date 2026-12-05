@@ -16,8 +16,9 @@ recorded history of finished or abandoned work were dropped (they remain in
   is one `#if defined(ENABLE_CATCH)` block ending in the file's last `#endif`,
   and non-Catch targets (the Python nanobind module, the docs build) compile it
   too.  A `TEST_CASE` appended after that `#endif` builds fine in
-  `CatchTestRunner`, so preflight passes, but breaks every wheel and the docs
-  build: PR #3617 did this and broke master.  Append new tests *before* the
+  `CatchTestRunner` (preflight passed it before the `catch-guard` step below
+  existed), but breaks every wheel and the docs build: PR #3617 did this and
+  broke master.  Append new tests *before* the
   final `#endif`, and keep `#include <catch2/...>` inside the guard too.
   Preflight's `catch-guard` step compiles changed sources that way, also
   dropping the Catch2/multicomplex include dirs (`dev/ci/check-catch-guard-compile.py`;

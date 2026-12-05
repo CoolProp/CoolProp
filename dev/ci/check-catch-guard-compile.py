@@ -49,7 +49,9 @@ SOURCE_EXT = (".c", ".cc", ".cpp", ".cxx")
 # Anything that marks a file as Catch-related, for the fail-closed "no compile
 # command" error and for headers that trigger a full check
 CATCH_MENTION = re.compile(
-    r"ENABLE_CATCH|catch2/|\bCatch::|^\s*(?:TEST_CASE\w*|TEMPLATE_\w*TEST_CASE\w*|SCENARIO\w*|"
+    # A macro counts at the start of a line or a statement: after {, ;, ) or else,
+    # so `inline void f() { REQUIRE(x); }` and `if (a) CHECK(b);` are seen too
+    r"ENABLE_CATCH|catch2/|\bCatch::|(?:^|[{;)]|\belse\b)\s*(?:TEST_CASE\w*|TEMPLATE_\w*TEST_CASE\w*|SCENARIO\w*|"
     r"METHOD_AS_TEST_CASE|REGISTER_TEST_CASE|CATCH_\w+|"
     r"(?:STATIC_)?(?:REQUIRE|CHECK|SECTION|DYNAMIC_SECTION|INFO|UNSCOPED_INFO|CAPTURE|WARN|FAIL|SUCCEED|BENCHMARK|SKIP)\w*|"
     r"(?:AND_)?(?:GIVEN|WHEN|THEN))\s*\(|"
@@ -147,15 +149,19 @@ def main(argv):
         print(f"cannot read {opts.db}: {e}", file=sys.stderr)
         return 2
 
-    entries = {}  # realpath -> (entry, args)
-    for entry in db:
-        p = os.path.realpath(os.path.join(entry["directory"], entry["file"]))
-        entries.setdefault(p, (entry, command_args(entry)))
-
     def defines_catch(args):
         return any(re.fullmatch(r"[-/]DENABLE_CATCH(=.*)?", a) for a in args) or any(
             a in ("-D", "/D") and re.fullmatch(r"ENABLE_CATCH(=.*)?", b) for a, b in zip(args, args[1:])
         )
+
+    # A database may list a source more than once (one command per target): keep
+    # the first command that defines ENABLE_CATCH, else the first command
+    entries = {}  # realpath -> (entry, args)
+    for entry in db:
+        p = os.path.realpath(os.path.join(entry["directory"], entry["file"]))
+        args = command_args(entry)
+        if p not in entries or (defines_catch(args) and not defines_catch(entries[p][1])):
+            entries[p] = (entry, args)
 
     catch_sources = {p for p, (_, args) in entries.items() if defines_catch(args)}
     problems, selected, full = [], set(), opts.all
