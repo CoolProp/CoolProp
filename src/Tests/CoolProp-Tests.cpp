@@ -4,6 +4,8 @@
 #include "CoolProp/DataStructures.h"
 #include "../Backends/Helmholtz/HelmholtzEOSMixtureBackend.h"
 #include "../Backends/Helmholtz/HelmholtzEOSBackend.h"
+#include "../Backends/Helmholtz/PhaseEnvelopeRoutines.h"
+#include "../Backends/Cubics/VTPRBackend.h"
 #include "../Backends/REFPROP/REFPROPMixtureBackend.h"
 #include "ScopedTablesDirectory.h"
 #include "../Backends/Cubics/CubicBackend.h"
@@ -22,6 +24,7 @@
 #include <cstdlib>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <new>
 #include <set>
@@ -12157,3 +12160,175 @@ TEST_CASE("IF97 fast_evaluate rejects non-finite inputs and handles the dome lik
 }
 
 #endif
+
+TEST_CASE("Per-component getters reject a component index past the end", "[fugacity]") {
+    using namespace CoolProp;
+    // The index went straight into the backends' arrays, so an off-by-one returned
+    // whatever lay past them (ANT-2026-GDUU03PY)
+    std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", "Methane&Ethane"));
+    AS->set_mole_fractions({0.4, 0.6});
+    AS->update(PT_INPUTS, 1e5, 300);
+    for (std::size_t i : {0, 1}) {
+        CAPTURE(i);
+        CHECK(std::isfinite(AS->fugacity_coefficient(i)));
+        CHECK(std::isfinite(AS->fugacity(i)));
+        CHECK(std::isfinite(AS->chemical_potential(i)));
+    }
+    for (std::size_t i : {std::size_t(2), std::size_t(100)}) {
+        CAPTURE(i);
+        CHECK_THROWS_AS(AS->fugacity_coefficient(i), ValueError);
+        CHECK_THROWS_AS(AS->fugacity(i), ValueError);
+        CHECK_THROWS_AS(AS->chemical_potential(i), ValueError);
+    }
+}
+
+TEST_CASE("VTPR keeps its mole fractions when set_mole_fractions rejects a vector", "[VTPR]") {
+    using namespace CoolProp;
+    // The rejected vector used to be stored before the size check, so later
+    // calls indexed a vector of the wrong length (ANT-2026-A62PRS9F)
+    namespace fs = std::filesystem;
+    const fs::path dir =
+      fs::temp_directory_path() / format("coolprop-vtpr-%lld", static_cast<long long>(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(dir);
+    auto write = [&](const char* name, const std::string& contents) { std::ofstream(dir / name) << contents; };
+    write("group_data.json", R"([{"sgi": 1, "mgi": 1, "R_k": 0.9011, "Q_k": 0.848}, {"sgi": 2, "mgi": 2, "R_k": 1.2, "Q_k": 1.1}])");
+    write("interaction_parameters.json",
+          R"([{"a_ij": 476.4, "a_ji": 26.76, "b_ij": 0.0, "b_ji": 0.0, "c_ij": 0.0, "c_ji": 0.0, "mgi1": 1, "mgi2": 2}])");
+    write("decompositions.json", R"([
+      {"inchikey": "A", "registry_number": "999-99-01", "name": "CatchVTPRA", "Tc": 400.0, "pc": 4e6, "acentric": 0.2, "molemass": 0.05,
+       "groups": [{"sgi": 1, "count": 2}]},
+      {"inchikey": "B", "registry_number": "999-99-02", "name": "CatchVTPRB", "Tc": 500.0, "pc": 3e6, "acentric": 0.3, "molemass": 0.08,
+       "groups": [{"sgi": 2, "count": 1}]}])");
+    const std::string old_path = get_config_string(VTPR_UNIFAC_PATH);
+    const bool old_reload = get_config_bool(VTPR_ALWAYS_RELOAD_LIBRARY);
+    set_config_string(VTPR_UNIFAC_PATH, dir.string() + "/");
+    set_config_bool(VTPR_ALWAYS_RELOAD_LIBRARY, true);
+    struct Restore
+    {
+        std::string path;
+        bool reload;
+        fs::path dir;
+        Restore(std::string path, bool reload, fs::path dir) : path(std::move(path)), reload(reload), dir(std::move(dir)) {}
+        Restore(const Restore&) = delete;
+        Restore& operator=(const Restore&) = delete;
+        Restore(Restore&&) = delete;
+        Restore& operator=(Restore&&) = delete;
+        ~Restore() {
+            set_config_string(VTPR_UNIFAC_PATH, path);
+            set_config_bool(VTPR_ALWAYS_RELOAD_LIBRARY, reload);
+            std::error_code ec;
+            fs::remove_all(dir, ec);
+        }
+    } restore{old_path, old_reload, dir};
+
+    // The library itself is process-wide (VTPRBackend.cpp) and keeps the two fake
+    // components after this test; their names are unique, and the only other VTPR
+    // states in the suite (reference-state test) expect a ValueError either way.
+
+    // A pure fluid builds SatL/SatV through get_copy(), which must know N
+    CHECK_NOTHROW(VTPRBackend({"CatchVTPRA"}, get_config_double(R_U_CODATA), true));
+
+    VTPRBackend AS({"CatchVTPRA", "CatchVTPRB"}, get_config_double(R_U_CODATA), false);
+    const std::vector<CoolPropDbl> z{0.4, 0.6};
+    AS.set_mole_fractions(std::vector<double>(z.begin(), z.end()));
+    const double M = AS.molar_mass();
+    CHECK(M == Catch::Approx(0.4 * 0.05 + 0.6 * 0.08));
+    CHECK_THROWS_AS(AS.set_mole_fractions(std::vector<double>{0.2, 0.3, 0.5}), ValueError);
+    CHECK_THROWS_AS(AS.set_mole_fractions(std::vector<double>{1.0}), ValueError);
+    CHECK(AS.get_mole_fractions() == z);
+
+    // So must a copy of the mixture
+    std::unique_ptr<HelmholtzEOSMixtureBackend> copy(AS.get_copy(false));
+    CHECK_NOTHROW(copy->set_mole_fractions(z));
+    CHECK(copy->molar_mass() == Catch::Approx(M));
+}
+
+namespace {
+// A copy of the envelope through the points `idx` of `env`, in that order
+CoolProp::PhaseEnvelopeData envelope_subset(const CoolProp::PhaseEnvelopeData& env, const std::vector<std::size_t>& idx) {
+    CoolProp::PhaseEnvelopeData out;
+    const std::size_t Ncomp = env.x.size();
+    out.resize(Ncomp);
+    for (std::size_t i : idx) {
+        std::vector<CoolPropDbl> x(Ncomp), y(Ncomp);
+        for (std::size_t j = 0; j < Ncomp; ++j) {
+            x[j] = env.x[j][i];
+            y[j] = env.y[j][i];
+        }
+        out.store_variables(env.T[i], env.p[i], env.rhomolar_liq[i], env.rhomolar_vap[i], env.hmolar_liq[i], env.hmolar_vap[i], env.smolar_liq[i],
+                            env.smolar_vap[i], x, y);
+    }
+    out.built = true;
+    return out;
+}
+}  // namespace
+
+TEST_CASE("Phase envelope refine and finalize stay inside short envelopes", "[phase_envelope]") {
+    using namespace CoolProp;
+    std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", "Methane&Ethane"));
+    AS->set_mole_fractions({0.4, 0.6});
+    AS->build_phase_envelope("");
+    auto& HEOS = *dynamic_cast<HelmholtzEOSMixtureBackend*>(AS.get());
+    const PhaseEnvelopeData full = HEOS.PhaseEnvelope;
+    const std::size_t n = full.T.size();
+    REQUIRE(n > 20);
+    const std::size_t iTmax = std::distance(full.T.begin(), std::max_element(full.T.begin(), full.T.end()));
+    const std::size_t ipmax = std::distance(full.p.begin(), std::max_element(full.p.begin(), full.p.end()));
+    CAPTURE(n, iTmax, ipmax);
+    REQUIRE(iTmax < ipmax);  // methane/ethane: the cricondentherm comes before the cricondenbar
+    REQUIRE(ipmax + 3 < n);
+
+    SECTION("finalize with the temperature maximum as the first point") {
+        // T falls from the start, p peaks inside: a Type I envelope whose T maximum
+        // is at index 0.  finalize() read env.T[iTmax - 1] (ANT-2026-REE9BKA9)
+        const std::size_t mid = (iTmax + ipmax) / 2;
+        // The stale reads only show under ASan or libc++ bounds checking (verified with
+        // _LIBCPP_HARDENING_MODE_DEBUG: the old code aborts here).  Functionally, the
+        // T maximum at index 0 is skipped and only the interior p maximum may add a point.
+        HEOS.PhaseEnvelope = envelope_subset(full, {iTmax, mid, ipmax, (ipmax + n - 1) / 2, n - 2, n - 1});
+        REQUIRE(HEOS.PhaseEnvelope.p.back() < HEOS.PhaseEnvelope.p[2]);
+        const std::vector<double> T_before = HEOS.PhaseEnvelope.T;
+        CHECK_NOTHROW(PhaseEnvelopeRoutines::finalize(HEOS));
+        const auto& env = HEOS.PhaseEnvelope;
+        CHECK(env.iTsat_max == 0);
+        CHECK(env.T.front() == T_before.front());
+        CHECK(env.T.size() <= T_before.size() + 1);
+    }
+    SECTION("refine a four-point envelope") {
+        // The first interval is already fine enough, so refine() reaches i = 1 on four
+        // points, where it interpolated through i-3 (ANT-2026-JGJFGC1A).  As above, the
+        // read itself only shows under ASan or libc++ bounds checking.
+        std::size_t k = 0;
+        while (k + 1 < n && std::abs(full.rhomolar_vap[k] / full.rhomolar_vap[k + 1] - 1) >= 0.1) {
+            ++k;
+        }
+        REQUIRE(k + 1 < iTmax);
+        REQUIRE(std::abs(full.p[k] / full.p[k + 1] - 1) < 0.1);
+        HEOS.PhaseEnvelope = envelope_subset(full, {k, k + 1, ipmax, n - 1});
+        CHECK_NOTHROW(PhaseEnvelopeRoutines::refine(HEOS, "veryfine"));
+        const auto& env = HEOS.PhaseEnvelope;
+        CHECK(env.T.size() >= 4);
+        CHECK(std::is_sorted(env.rhomolar_vap.begin(), env.rhomolar_vap.end()));
+    }
+}
+
+TEST_CASE("HAPropsSI with entropy input above the boiling point fails instead of hanging", "[HAPropsSI][humid_air]") {
+    // Above the boiling point at p, an entropy below that of dry air has no humidity
+    // ratio W >= 0.  Brent_HAProps_W got an unusable upper bound for W and pulled it
+    // towards W = 0 forever (ANT-2026-40BBE0VS)
+    const double p = 101325;
+    for (auto [T, s] : std::vector<std::pair<double, double>>{{400, 0}, {400, -500}, {450, 500}, {500, 0}}) {
+        CAPTURE(T, s);
+        const auto t0 = std::chrono::steady_clock::now();
+        // HAPropsSI reports any error by returning _HUGE
+        const double W = HumidAir::HAPropsSI("W", "T", T, "S", s, "P", p);
+        const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        CAPTURE(W, elapsed);
+        CHECK(elapsed < 5.0);
+        CHECK(W == _HUGE);
+    }
+    // A reachable entropy at the same temperature still solves
+    const double W = HumidAir::HAPropsSI("W", "T", 400, "S", 2000, "P", p);
+    CHECK(W == Catch::Approx(0.188).epsilon(0.02));
+    CHECK(HumidAir::HAPropsSI("S", "T", 400, "W", W, "P", p) == Catch::Approx(2000).epsilon(1e-6));
+}

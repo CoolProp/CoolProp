@@ -552,7 +552,13 @@ struct ChebyshevApproximation1D
             cprime = companion_matrix;
 
             detail::balance_matrix(companion_matrix, cprime, D);
-            for (auto& root : companion_matrix.eigenvalues()) {
+            // MatrixBase::eigenvalues() does not report a failed QR iteration, and then
+            // returns eigenvalues that were never computed (ANT-2026-ZBQVDXRL)
+            Eigen::EigenSolver<Eigen::MatrixXd> eigensolver(companion_matrix, /*computeEigenvectors=*/false);
+            if (eigensolver.info() != Eigen::Success) {
+                throw std::invalid_argument("unable to find the extrema of a superancillary expansion: the eigenvalue solver did not converge");
+            }
+            for (auto& root : eigensolver.eigenvalues()) {
                 // re_n11 is in [-1,1], need to rescale back to real units
                 auto re_n11 = root.real(), im = root.imag();
                 if (std::abs(im) < thresh_im) {

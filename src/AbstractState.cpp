@@ -1007,7 +1007,16 @@ double AbstractState::gas_constant() {
     if (!_gas_constant) _gas_constant = calc_gas_constant();
     return _gas_constant;
 }
+void AbstractState::check_component_index(std::size_t i, const char* what) {
+    // The backends index their composition arrays directly; an index past the end
+    // read past them and returned whatever was there instead of an error
+    const std::size_t N = get_mole_fractions().size();
+    if (i >= N) {
+        throw ValueError(format("%s: component index %zu is out of range for %zu component(s)", what, i, N));
+    }
+}
 double AbstractState::fugacity_coefficient(std::size_t i) {
+    check_component_index(i, "fugacity_coefficient");
     // TODO: Cache the fug. coeff for each component
     return calc_fugacity_coefficient(i);
 }
@@ -1016,6 +1025,7 @@ std::vector<double> AbstractState::fugacity_coefficients() {
     return calc_fugacity_coefficients();
 }
 double AbstractState::fugacity(std::size_t i) {
+    check_component_index(i, "fugacity");
     // TODO: Cache the fug. coeff for each component
     return calc_fugacity(i);
 }
@@ -1023,6 +1033,7 @@ std::vector<double> AbstractState::fugacities() {
     return calc_fugacities();
 }
 double AbstractState::chemical_potential(std::size_t i) {
+    check_component_index(i, "chemical_potential");
     // TODO: Cache the chemical potential for each component
     return calc_chemical_potential(i);
 }

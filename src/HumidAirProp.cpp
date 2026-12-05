@@ -415,6 +415,17 @@ static double Brent_HAProps_W(givens OutputKey, double p, givens In1Name, double
         }
     };
 
+    // Above the boiling point at p the saturation humidity ratio the caller passes as
+    // W_max is infinite or negative; the loops below then never found a valid bound
+    // and spun forever (ANT-2026-40BBE0VS)
+    if (!std::isfinite(W_min) || !std::isfinite(W_max) || !(W_max > W_min)) {
+        throw CoolProp::ValueError(format(
+          "Brent_HAProps_W: no usable humidity-ratio bracket [%g, %g]; is the temperature above the boiling point of water at p?", W_min, W_max));
+    }
+    // Pulling a bound 5% of the way towards the other one: 500 steps shrink the gap
+    // by a factor of 7e-12, past which no valid point is coming
+    const int max_bound_steps = 500;
+
     BrentSolverResids BSR = BrentSolverResids(OutputKey, p, In1Name, Input1, TargetVal);
 
     // Now we need to check the bounds and make sure that they are ok (don't yield invalid output)
@@ -426,14 +437,20 @@ static double Brent_HAProps_W(givens OutputKey, double p, givens In1Name, double
     if (!W_min_valid && !W_max_valid) {
         throw CoolProp::ValueError(format("Both W_min [%g] and W_max [%g] yield invalid output values in Brent_HAProps_W", W_min, W_max).c_str());
     } else if (W_min_valid && !W_max_valid) {
-        while (!W_max_valid) {
+        for (int step = 0; !W_max_valid; ++step) {
+            if (step == max_bound_steps) {
+                throw CoolProp::ValueError(format("Brent_HAProps_W: no valid upper bound for W found above W_min [%g]", W_min));
+            }
             // Reduce W_max until it works
             W_max = 0.95 * W_max + 0.05 * W_min;
             r_max = BSR.call(W_max);
             W_max_valid = ValidNumber(r_max);
         }
     } else if (!W_min_valid && W_max_valid) {
-        while (!W_min_valid) {
+        for (int step = 0; !W_min_valid; ++step) {
+            if (step == max_bound_steps) {
+                throw CoolProp::ValueError(format("Brent_HAProps_W: no valid lower bound for W found below W_max [%g]", W_max));
+            }
             // Increase W_min until it works
             W_min = 0.95 * W_min + 0.05 * W_max;
             r_min = BSR.call(W_min);
@@ -504,14 +521,20 @@ static double Brent_HAProps_T(givens OutputKey, double p, givens In1Name, double
     if (!T_min_valid && !T_max_valid) {
         throw CoolProp::ValueError(format("Both T_min [%g] and T_max [%g] yield invalid output values in Brent_HAProps_T", T_min, T_max).c_str());
     } else if (T_min_valid && !T_max_valid) {
-        while (!T_max_valid) {
+        for (int step = 0; !T_max_valid; ++step) {
+            if (step == 500) {  // as in Brent_HAProps_W: the gap has shrunk by 7e-12
+                throw CoolProp::ValueError(format("Brent_HAProps_T: no valid upper bound for T found above T_min [%g]", T_min));
+            }
             // Reduce T_max until it works
             T_max = 0.95 * T_max + 0.05 * T_min;
             r_max = BSR.call(T_max);
             T_max_valid = ValidNumber(r_max);
         }
     } else if (!T_min_valid && T_max_valid) {
-        while (!T_min_valid) {
+        for (int step = 0; !T_min_valid; ++step) {
+            if (step == 500) {  // as in Brent_HAProps_W: the gap has shrunk by 7e-12
+                throw CoolProp::ValueError(format("Brent_HAProps_T: no valid lower bound for T found below T_max [%g]", T_max));
+            }
             // Increase T_min until it works
             T_min = 0.95 * T_min + 0.05 * T_max;
             r_min = BSR.call(T_min);

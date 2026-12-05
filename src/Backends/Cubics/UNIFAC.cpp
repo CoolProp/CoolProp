@@ -57,10 +57,10 @@ void UNIFAC::UNIFACMixture::set_mole_fractions(const std::vector<double>& z) {
     //    if (!mole_fractions.empty() && maxvectordiff(z, mole_fractions) < 1e-15){
     //        return;
     //    }
-    this->mole_fractions = z;
     if (this->N != z.size()) {
         throw CoolProp::ValueError("Size of molar fraction do not match number of components.");
     }
+    this->mole_fractions = z;
 
     std::map<std::size_t, double>&Xg = m_Xg, &thetag = m_thetag;
     Xg.clear();
