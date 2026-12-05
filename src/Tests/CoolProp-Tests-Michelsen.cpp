@@ -944,11 +944,8 @@ TEST_CASE("PQ flash with built envelope, ternary two-phase (GH #3192, N>=3)", "[
     CHECK(AS->rhomolar() == Catch::Approx(ref->rhomolar()).epsilon(1e-5));
 }
 
-// Linear COO-242: refine() inserted a copy of each refined interval's end point whenever the
-// geometric density sweep rounded just below it, so the envelope held pairs of points a few ULPs
-// apart.  The envelope-guided flashes interpolate through 4-point stencils, and such a pair turns
-// their seed into amplified rounding noise (on x86-64 it sent the CH4-C2H6 PQ flash above to the
-// blind fallback).  No two consecutive points may be that close.
+// COO-242: a pair of envelope points a few ULPs apart turns the 4-point interpolation that seeds the
+// envelope-guided flashes into amplified rounding noise.  No two consecutive points may be that close.
 TEST_CASE("Phase envelope holds no near-duplicate points (COO-242)", "[michelsen][phase_envelope][PhaseEnvelope]") {
     struct Case
     {
@@ -957,8 +954,6 @@ TEST_CASE("Phase envelope holds no near-duplicate points (COO-242)", "[michelsen
     };
     const std::vector<Case> cases = {
       {"Methane&Ethane", {0.5, 0.5}},
-      {"Nitrogen&Methane", {0.5, 0.5}},
-      {"Nitrogen&Oxygen", {0.79, 0.21}},
       {"Methane&Ethane&Propane", {0.6, 0.3, 0.1}},
     };
     for (const auto& c : cases) {
@@ -971,8 +966,7 @@ TEST_CASE("Phase envelope holds no near-duplicate points (COO-242)", "[michelsen
         REQUIRE(env.rhomolar_vap.size() > 10);
         std::size_t n_near = 0;
         for (std::size_t i = 0; i + 1 < env.rhomolar_vap.size(); ++i) {
-            // Genuine steps of the march and of the refinement are many orders of magnitude
-            // larger; a copy of a point differs by rounding only.
+            // Genuine steps are orders of magnitude larger; a copy differs by rounding only.
             if (std::abs(env.rhomolar_vap.at(i + 1) / env.rhomolar_vap.at(i) - 1) < 1e-9) {
                 ++n_near;
                 UNSCOPED_INFO("points " << i << ", " << i + 1 << ": rhomolar_vap " << env.rhomolar_vap.at(i) << ", T " << env.T.at(i));

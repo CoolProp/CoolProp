@@ -4962,10 +4962,8 @@ class L0CurveTracer : public FuncWrapper1DWithDeriv
                         try {
                             theta = Brent(this, theta_last - M_PI / 3.5, theta_last + M_PI / 3.5, DBL_EPSILON, 1e-10, 100);
                         } catch (const std::exception& e) {
-                            // No sign change of L1* in the window.  Before any critical point is
-                            // found that is a failure of the search; after one, stop tracing and
-                            // keep what was found rather than discard it (Linear COO-156: R452C
-                            // threw here and had no critical point at all).
+                            // No sign change of L1* in the window.  Once a critical point is found,
+                            // stop tracing and keep it rather than throw it away (COO-156: R452C).
                             if (N_critical_points == 0) {
                                 throw;
                             }
@@ -5002,13 +5000,8 @@ class L0CurveTracer : public FuncWrapper1DWithDeriv
                 try {
                     crit = HEOS.calc_critical_point(rhomolar, T);
                 } catch (const std::exception& e) {
-                    // Same rule as the U-turn above: once a point is in hand, a crossing whose
-                    // critical point cannot be evaluated (the solve, its pressure, or its stability
-                    // test throws) ends the trace.  Such crossings lie far along the contour (R503:
-                    // past 140 K at liquid densities), where whether the solve succeeds depends on
-                    // rounding; before, the throw discarded the stable point.  The trace is then
-                    // incomplete without saying so: a stable point beyond this crossing would not
-                    // be found, where before nothing at all was returned.
+                    // Same rule as the U-turn above (R503 fails here far along the contour).  The
+                    // trace then ends silently: a stable point beyond this crossing is not found.
                     if (N_critical_points == 0) {
                         throw;
                     }
@@ -5017,10 +5010,8 @@ class L0CurveTracer : public FuncWrapper1DWithDeriv
                     }
                     break;
                 }
-                // A failed Newton step above leaves theta unchanged, so the tracer can step off the
-                // contour and back, crossing M1* = 0 twice next to one critical point; both solves
-                // then converge to it.  Record it once (R452C reported its critical point twice,
-                // which p_critical() reads as two stable points).
+                // A failed Newton step leaves theta unchanged, so the trace can cross M1* = 0 twice
+                // next to one critical point (R452C); record it once.
                 const bool already_found = std::any_of(critical_points.begin(), critical_points.end(), [&crit](const CoolProp::CriticalState& c) {
                     return std::abs(c.T - crit.T) <= 1e-8 * crit.T && std::abs(c.rhomolar - crit.rhomolar) <= 1e-8 * crit.rhomolar;
                 });
