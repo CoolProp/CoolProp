@@ -189,35 +189,19 @@ recorded history of finished or abandoned work were dropped (they remain in
 
 ## Thermodynamics and flash routines
 
-- **`ResidualHelmholtzGeneralizedExponential::all()` is a precomputed
-  kernel for every term whose u is at most -c*delta^l - omega*tau^m**
-  (Power, Exponential, Lemmon2005, double-exponential).  `finish()` turns
-  each term's B factors into polynomials in y = c*delta^l and z = omega*tau^m.
-  Gaussian terms (and terms past the 15-distinct-exponent limit) stay per
-  term, with factors from the product rule (`scaled_factors`: exact falling
-  factorials times complete Bell polynomials of x_j = delta^j u^(j)).  Never
-  evaluate the chain B_{k+1} = delta*B_k' + (B_1 - k)*B_k numerically per
-  term again (applying it to polynomial coefficients, as
-  `append_B_polynomials` does, is exact): for d < k it builds a small B_k
-  from O(1) differences, and at delta = 1e-6 it lost all digits of
-  d4alphar_ddelta4 (Hydrogen at tau = 1.377: -38.8 vs the true -3.38; all 137
-  fluids and 32 departure functions now agree with 60-digit mpmath to
-  ~1e-11).  Don't expand Gaussian factors in one polynomial variable either:
-  powers of delta cancel near the peak, powers of delta - epsilon at small
-  delta.  Anything that edits `elements` or the `*_in_u` flags after
-  `finish()` must call it again; `add_*` only clears `finished`, which
-  `all()`/`all_deltaonly()` check.  `finish()` recomputes `l_is_int` but not
-  `l_int`: edit both together (or rebuild the term with `add_*`), or an
-  integer l keeps its old `powInt` power.
+- **`ResidualHelmholtzGeneralizedExponential::all()`: never evaluate the
+  chain B_{k+1} = delta*B_k' + (B_1 - k)*B_k numerically per term.**  For
+  d < k it builds a small B_k from O(1) differences and lost all digits of
+  d4alphar_ddelta4 at delta = 1e-6.  The kernel applies it to polynomial
+  coefficients in `finish()` (exact); Gaussians use `scaled_factors`.  Don't
+  expand Gaussian factors in one polynomial variable either (powers of delta
+  cancel near the peak, powers of delta - epsilon at small delta).  Anything
+  that edits `elements` or the `*_in_u` flags after `finish()` must call it
+  again; `finish()` recomputes `l_is_int` but not `l_int`, so edit both.
 - **Multicomplex derivatives inherit the cancellation of the expression.**
-  No step error, but `exp(d*log(delta))` makes the n-th delta-derivative a
-  sum of O(delta^(d-n)) pieces (4th at delta = 1e-3: ~1e-7 relative off), so
-  `one_mcx` forms integer powers 0..64 by multiplication (`mcx_pow`; other
-  exponents still go through exp/log).  The product
-  rule then cancels where a B factor vanishes (Water's d = l = 6, t = 50
-  term, ~3e18 at tau = 2.5, delta = 1: a few ulps of 2e19).  Compare against
-  multicomplex with a piece-size tolerance (`piece_scale` in
-  CoolProp-Tests-GenExpKernel.cpp); for accuracy use 50-digit mpmath
+  `one_mcx` forms integer powers 0..64 by multiplication (`mcx_pow`), but
+  its product rule still cancels where a B factor vanishes, so compare with
+  a piece-size tolerance (`piece_scale`); for accuracy use 50-digit mpmath
   (`dev/scripts/gen_genexp_reference.py`).  `diff_mcxN` with all orders zero
   segfaults: use `one_mcx(x).real()`.
 - **HS single-phase non-uniqueness is spurious.** A second (h,s)-matching

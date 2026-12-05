@@ -392,28 +392,17 @@ class ResidualHelmholtzGeneralizedExponential : public BaseHelmholtzTerm
     std::vector<ResidualHelmholtzGeneralizedExponentialElement> elements;
 
     /** Precomputed form of the "power-exponential" terms, built by finish(): those whose u is at most
-     * -c*delta^l - omega*tau^m (every Power, Exponential, Lemmon2005 and double-exponential term).
-     * With y = c*delta^l, the delta factors B_k = delta^k (d^k/ddelta^k)[delta^d e^{-y}] / (delta^d e^{-y})
-     * are degree-k polynomials in y whose coefficients depend only on (d, l), from
-     * B_{k+1} = delta*dB_k/ddelta + (B_1 - k)*B_k with delta*d(y^j)/ddelta = j*l*y^j and B_1 = d - l*y.
-     * The tau factors are the same polynomials in z = omega*tau^m with (t, m) in place of (d, l); for
-     * a term with no tau^m in u (m = 0) they are the falling factorials t, t(t-1), ...  The
-     * coefficients are computed once here instead of per term per call, and the polynomial form has
-     * no cancellation: its y^0 coefficients are the exact falling factorials of d.
-     * Structure-of-arrays.  Terms with a tau^m part go in `power_exp_tau`, the rest in `power_exp`
-     * (whose tau factors are then constants, so it skips the z polynomials).
+     * -c*delta^l - omega*tau^m (Power, Exponential, Lemmon2005, double-exponential).  Each term's delta
+     * factors B_k are stored as degree-k polynomials in y = c*delta^l, and its tau factors as the same
+     * polynomials in z = omega*tau^m (append_B_polynomials in Helmholtz.cpp).  Terms with a tau^m part
+     * go in `power_exp_tau`, the rest in `power_exp`.  The remaining terms (Gaussians, and any term past
+     * the distinct-exponent limit) are in `generic_terms` and evaluated per term.
      *
-     * The remaining terms (Gaussian, GERG-2008 Gaussian, and any term past the distinct-exponent
-     * limit) are evaluated by the generic per-term code; their indices into `elements` are in
-     * `generic_terms`.  That code forms its factors by the product rule with exact falling
-     * factorials (scaled_factors in Helmholtz.cpp), which is also free of cancellation at small delta.
-     *
-     * The kernel is a copy of `elements`: if `elements` or the *_in_u flags are changed after
-     * finish(), call finish() again.  The add_* functions clear `finished`, so all() and
-     * all_deltaonly() rebuild lazily; anything else that reads power_exp / generic_terms must check
-     * `finished` itself.  That lazy rebuild reassigns these vectors, so one object must not be used
-     * from several threads (the one-AbstractState-per-thread contract).  All storage and arithmetic
-     * in the kernel is in CoolPropDbl. */
+     * The kernel is a copy of `elements`: after changing `elements` or the *_in_u flags, call finish()
+     * again.  add_* clear `finished`, so all() and all_deltaonly() rebuild lazily; anything else that
+     * reads the kernel must check `finished`.  The lazy rebuild reassigns these vectors, so one object
+     * must not be used from several threads (the one-AbstractState-per-thread contract).  All storage
+     * and arithmetic in the kernel is in CoolPropDbl. */
     struct PowerExpTerms
     {
         /// Slots per exponent table (l, and separately m); slot 0 is exponent 0 (no such part in u),
