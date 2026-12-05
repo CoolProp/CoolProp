@@ -31,30 +31,38 @@ FIELDS = [  # (name, ntau, ndelta), same order as the test's field table
 ]
 
 
+def block_terms(kind, p):
+    """(n, d, t, u(tau, delta)) for one block of terms, as the matching add_* builds them."""
+    M = lambda k: [mpf(v) for v in p[k]]
+    pd = lambda g, delta, l: (-g * delta**l if l > 0 else 0)  # l = 0 (m = 0): the part is absent
+    pt = lambda g, tau, m: (-g * tau**m if m != 0 else 0)
+    if kind == "Power":
+        return [(n, d, t, (lambda l: lambda tau, delta: pd(1, delta, l))(l)) for n, d, t, l in zip(M("n"), M("d"), M("t"), M("l"))]
+    if kind == "Exponential":
+        return [(n, d, t, (lambda g, l: lambda tau, delta: pd(g, delta, l))(g, l)) for n, d, t, g, l in zip(M("n"), M("d"), M("t"), M("g"), M("l"))]
+    if kind == "Lemmon2005":
+        return [(n, d, t, (lambda l, m: lambda tau, delta: pd(1, delta, l) + pt(1, tau, m))(l, m)) for n, d, t, l, m in zip(M("n"), M("d"), M("t"), M("l"), M("m"))]
+    if kind == "DoubleExponential":
+        return [(n, d, t, (lambda gd, ld, gt, lt: lambda tau, delta: pd(gd, delta, ld) + pt(gt, tau, lt))(gd, ld, gt, lt))
+                for n, d, t, gd, ld, gt, lt in zip(M("n"), M("d"), M("t"), M("gd"), M("ld"), M("gt"), M("lt"))]
+    gauss = lambda: zip(M("n"), M("d"), M("t"), M("eta"), M("epsilon"), M("beta"), M("gamma"))
+    if kind == "Gaussian":
+        return [(n, d, t, (lambda e, eps, b, g: lambda tau, delta: -e * (delta - eps)**2 - b * (tau - g)**2)(e, eps, b, g)) for n, d, t, e, eps, b, g in gauss()]
+    if kind == "GERG2008Gaussian":
+        return [(n, d, t, (lambda e, eps, b, g: lambda tau, delta: -e * (delta - eps)**2 - b * (delta - g))(e, eps, b, g)) for n, d, t, e, eps, b, g in gauss()]
+    return None
+
+
+def alphar_of(terms):
+    return lambda tau, delta: sum(n * delta**d * tau**t * exp(u(tau, delta)) for n, d, t, u in terms)
+
+
 def alphar_genexp(fluid):
-    """Return alphar(tau, delta) for the fluid's generalized-exponential terms."""
-    terms = []  # (n, d, t, u(tau, delta))
+    """Return alphar(tau, delta) for the fluid's generalized-exponential terms (other kinds are skipped)."""
     with open(ROOT / "dev" / "fluids" / f"{fluid}.json") as f:
         contributions = json.load(f)["EOS"][0]["alphar"]
-    for c in contributions:
-        ty = c["type"]
-        M = lambda k: [mpf(x) for x in c[k]]
-        if ty == "ResidualHelmholtzPower":
-            for n, d, t, l in zip(M("n"), M("d"), M("t"), M("l")):
-                terms.append((n, d, t, (lambda l: (lambda tau, delta: -delta**l if l > 0 else 0))(l)))
-        elif ty == "ResidualHelmholtzExponential":
-            for n, d, t, g, l in zip(M("n"), M("d"), M("t"), M("g"), M("l")):
-                terms.append((n, d, t, (lambda g, l: (lambda tau, delta: -g * delta**l if l > 0 else 0))(g, l)))
-        elif ty == "ResidualHelmholtzGaussian":
-            for n, d, t, eta, eps, beta, gam in zip(M("n"), M("d"), M("t"), M("eta"), M("epsilon"), M("beta"), M("gamma")):
-                terms.append((n, d, t, (lambda eta, eps, beta, gam: (lambda tau, delta: -eta * (delta - eps)**2 - beta * (tau - gam)**2))(eta, eps, beta, gam)))
-        elif ty == "ResidualHelmholtzLemmon2005":
-            for n, d, t, l, m in zip(M("n"), M("d"), M("t"), M("l"), M("m")):
-                terms.append((n, d, t, (lambda l, m: (lambda tau, delta: (-delta**l if l > 0 else 0) + (-tau**m if m != 0 else 0)))(l, m)))
-        elif ty == "ResidualHelmholtzDoubleExponential":
-            for n, d, t, gd, ld, gt, lt in zip(M("n"), M("d"), M("t"), M("gd"), M("ld"), M("gt"), M("lt")):
-                terms.append((n, d, t, (lambda gd, ld, gt, lt: (lambda tau, delta: (-gd * delta**ld if ld > 0 else 0) + (-gt * tau**lt if lt != 0 else 0)))(gd, ld, gt, lt)))
-    return lambda tau, delta: sum(n * delta**d * tau**t * exp(u(tau, delta)) for n, d, t, u in terms)
+    blocks = [block_terms(c["type"].removeprefix("ResidualHelmholtz"), c) for c in contributions]
+    return alphar_of([term for b in blocks if b is not None for term in b])
 
 
 def alphar_departure(name):
@@ -100,7 +108,6 @@ def print_anchors():
 # slots full and overflowing, non-integer l and m, zero coefficients).  Defined once here; with
 # --synthetic this prints both the C++ builders and their anchors for the test file.
 def synthetic_models():
-    from fractions import Fraction
     models = []
     def power_terms(K):
         n = [(-1) ** k * 0.1 / k for k in range(1, K + 1)] + [0.3, -0.2]
@@ -133,25 +140,7 @@ def synthetic_models():
 
 
 def synthetic_alphar(blocks):
-    terms = []
-    for kind, p in blocks:
-        M = lambda k: [mpf(v) for v in p[k]]
-        if kind == "Power":
-            for n, d, t, l in zip(M("n"), M("d"), M("t"), M("l")):
-                terms.append((n, d, t, (lambda l: (lambda tau, delta: -delta**l if l > 0 else 0))(l)))
-        elif kind == "Exponential":
-            for n, d, t, g, l in zip(M("n"), M("d"), M("t"), M("g"), M("l")):
-                terms.append((n, d, t, (lambda g, l: (lambda tau, delta: -g * delta**l if l > 0 else 0))(g, l)))
-        elif kind == "Lemmon2005":
-            for n, d, t, l, m in zip(M("n"), M("d"), M("t"), M("l"), M("m")):
-                terms.append((n, d, t, (lambda l, m: (lambda tau, delta: (-delta**l if l > 0 else 0) + (-tau**m if m != 0 else 0)))(l, m)))
-        elif kind == "Gaussian":
-            for n, d, t, e, eps, b, g in zip(M("n"), M("d"), M("t"), M("eta"), M("epsilon"), M("beta"), M("gamma")):
-                terms.append((n, d, t, (lambda e, eps, b, g: (lambda tau, delta: -e * (delta - eps)**2 - b * (tau - g)**2))(e, eps, b, g)))
-        elif kind == "GERG2008Gaussian":
-            for n, d, t, e, eps, b, g in zip(M("n"), M("d"), M("t"), M("eta"), M("epsilon"), M("beta"), M("gamma")):
-                terms.append((n, d, t, (lambda e, eps, b, g: (lambda tau, delta: -e * (delta - eps)**2 - b * (delta - g)))(e, eps, b, g)))
-    return lambda tau, delta: sum(n * delta**d * tau**t * exp(u(tau, delta)) for n, d, t, u in terms)
+    return alphar_of([term for kind, p in blocks for term in block_terms(kind, p)])
 
 
 def cpp_list(v):

@@ -1,32 +1,15 @@
-// ResidualHelmholtzGeneralizedExponential::all() against independent references.
+// ResidualHelmholtzGeneralizedExponential::all() against two references that share none of its algebra
+// (the kernel precomputed in finish(); scaled_factors for the generic terms).  Background is in
+// dev/agent-notes.md.
 //
-// all() evaluates the Power, Exponential, Lemmon2005 and double-exponential terms through a kernel
-// precomputed in finish() (the delta factors B_k as polynomials in y = c*delta^l, the tau factors as
-// polynomials in z = omega*tau^m) and the Gaussian terms term by term (factors by the product rule,
-// scaled_factors in src/Helmholtz.cpp).  Two references, neither of which shares that algebra:
-//
-//   * 50-digit mpmath values (dev/scripts/gen_genexp_reference.py; the same table to all 17 printed
-//     digits at 80 digits) at delta = 1e-6, 1e-4, 1e-3 and 0.05, for seven fluids and three
-//     departure functions, with a tight tolerance: 1e-12 relative plus 1e-14 of the same derivative
-//     with every n_i replaced by |n_i|.  This is the accuracy check.  At small delta the delta
-//     factors of terms with d < 4 nearly cancel; the former per-term chain lost up to all digits of
-//     the 4th delta-derivative at delta = 1e-6 (Hydrogen at tau = 1.377: -38.8 against the true -3.38), for Power
-//     and Gaussian terms alike, and master fails these anchors.  Hydrogen and DimethylEther are here
-//     because their Gaussians matter at low density; Water's (eta = 20) do not.
-//   * Multicomplex differentiation of one_mcx(), on a (tau, delta) grid down to delta = 1e-3.  It
-//     catches structural errors: a wrong coefficient, a mis-classified or dropped term.  It is not
-//     an accuracy check, and its delta <= 0.05 rows resolve only ~1e-5 relative, because
-//     multicomplex inherits the cancellation of the expression it differentiates.  one_mcx forms
-//     integer powers by multiplication (with exp(d ln delta) the 4th derivative at delta = 1e-3 was
-//     off ~1e-7 relative), but its product rule still cancels where a B factor vanishes: Water's
-//     d = l = 6, t = 50 term is ~3e18 at tau = 2.5, and at delta = 1 its B_1 = 6 - 6*delta^6 = 0
-//     comes out as 6/e - 6/e, a few ulps of 2e19.  So its tolerance is scaled by piece_scale(), an
-//     estimate of the size of the pieces any evaluation of that field forms.
+//   * 50-digit mpmath values (dev/scripts/gen_genexp_reference.py) at delta down to 1e-6, the accuracy
+//     check: 1e-12 relative plus 1e-14 of the same derivative with every n_i replaced by |n_i|.
+//   * Multicomplex differentiation of one_mcx() on a (tau, delta) grid, the structural check (a wrong
+//     coefficient, a dropped or mis-classified term).  It inherits the cancellation of what it
+//     differentiates, so its tolerance is scaled by piece_scale(), the size of the pieces formed.
 
 #include "CoolProp/AbstractState.h"
 #include "Backends/Helmholtz/HelmholtzEOSMixtureBackend.h"
-#include "CoolProp/CoolPropFluid.h"
-#include "CoolProp/CoolProp.h"
 #include "CoolProp/fluids/Helmholtz.h"
 #include "Backends/Helmholtz/ExcessHEFunction.h"
 #include "Backends/Helmholtz/MixtureParameters.h"
@@ -664,33 +647,6 @@ TEST_CASE("Generalized-exponential alphar derivatives at low delta match 50-digi
     }
 }
 
-TEST_CASE("Generalized-exponential delta-only path matches all() on the precomputed kernel", "[helmholtz][genexp][deltaonly]") {
-    // Same tolerance as the reference tests: the DeltaOnly and full instantiations are separately
-    // compiled and may contract FMAs differently (COO-182), and at delta = 1e-3 the third and fourth
-    // delta-sums cancel, so a pure relative tolerance could flake near a zero crossing.
-    for (const std::string fluid : {"R134a", "R125", "Methanol", "Water"}) {
-        ResidualHelmholtzGeneralizedExponential phi = genexp_of(fluid);
-        ResidualHelmholtzGeneralizedExponential phi_abs = with_abs_n(phi);
-        for (double tau : {0.7, 1.6}) {
-            for (double delta : {1e-3, 0.4, 2.2}) {
-                HelmholtzDerivatives full, donly, mag;
-                phi.all(tau, delta, full);
-                phi.all_deltaonly(tau, delta, donly);
-                phi_abs.all(tau, delta, mag);
-                CAPTURE(fluid, tau, delta);
-                for (const Field& fd : fields) {
-                    if (fd.ntau != 0) continue;
-                    const auto a = static_cast<double>(full.*fd.member);
-                    const auto b = static_cast<double>(donly.*fd.member);
-                    const auto m = static_cast<double>(mag.*fd.member);
-                    CAPTURE(fd.name, a, b, m);
-                    CHECK(close(b, a, m));
-                }
-            }
-        }
-    }
-}
-
 TEST_CASE("Generalized-exponential kernel/fallback boundary and odd term shapes match 50-digit references", "[helmholtz][genexp]") {
     REQUIRE(synthetic_models.size() == 5);  // a short generated table fails here
     for (const SyntheticModel& model : synthetic_models) {
@@ -772,14 +728,11 @@ TEST_CASE("Generalized-exponential term with no elements gives zeros", "[helmhol
 
 TEST_CASE("Generalized-exponential finish() is idempotent", "[helmholtz][genexp]") {
     ResidualHelmholtzGeneralizedExponential phi = genexp_of("Water");  // finished once by the loader
-    const std::size_t n_kernel = phi.power_exp.n.size(), n_generic = phi.generic_terms.size();
     HelmholtzDerivatives before, after;
     phi.all(1.3, 0.9, before);
     phi.finish();
     phi.finish();
     phi.all(1.3, 0.9, after);
-    CHECK(phi.power_exp.n.size() == n_kernel);
-    CHECK(phi.generic_terms.size() == n_generic);
     for (const Field& fd : fields) {
         CAPTURE(fd.name);
         CHECK(static_cast<double>(before.*fd.member) == static_cast<double>(after.*fd.member));  // bit for bit

@@ -166,11 +166,7 @@ CoolPropDbl power_int(CoolPropDbl x, int k) {
 /// x_j = x^j u^(j).  Product rule: B_k = sum_i C(k,i) p(p-1)...(p-i+1) E_{k-i}, where
 /// E_m = x^m (e^u)^(m) / e^u is the complete Bell polynomial Y_m(x_1, ..., x_m).  The falling
 /// factorials are exact (0 for non-negative integer p < i) and E_m is built from products of the x_j, so a small
-/// B_k (x -> 0, or a vanishing x_j) is never formed by subtracting O(1) numbers.  The chain
-/// B_{k+1} = x dB_k/dx + (B_1 - k) B_k used before did that, and lost up to all digits of
-/// d3/d4alphar_ddelta at delta ~ 1e-6 for Gaussian terms with d < 4.  (The same recursion applied to
-/// polynomial coefficients, as append_B_polynomials does, is exact; it is the per-term numerical
-/// evaluation that cancels.)
+/// B_k (x -> 0, or a vanishing x_j) is never formed by subtracting O(1) numbers (see dev/agent-notes.md).
 std::array<CoolPropDbl, 4> scaled_factors(CoolPropDbl p, CoolPropDbl x1, CoolPropDbl x2, CoolPropDbl x3, CoolPropDbl x4) {
     const CoolPropDbl E1 = x1;
     const CoolPropDbl E2 = x1 * x1 + x2;
