@@ -189,6 +189,19 @@ recorded history of finished or abandoned work were dropped (they remain in
 
 ## Thermodynamics and flash routines
 
+- **`ResidualHelmholtzGeneralizedExponential::all()` is a precomputed
+  kernel for every term whose u is at most -c*delta^l - omega*tau^m**
+  (Power, Exponential, Lemmon2005, double-exponential).  `finish()` turns
+  each term's B factors into polynomials in y = c*delta^l and z = omega*tau^m;
+  only Gaussian terms keep the per-term chain.  Anything that edits
+  `elements` or the `*_in_u` flags after `finish()` must call it again (the
+  `add_*` functions clear `finished`).  The old chain lost up to ~8 digits of
+  d3/d4alphar_ddelta at delta ~ 1e-3 by cancellation; the polynomial form
+  does not.
+- **Multicomplex (`one_mcx` + `diff_mcxN`) is no reference at low delta.**
+  At delta = 1e-3 its third/fourth delta-derivatives are off ~1e-7
+  relative; use 50-digit mpmath there (`dev/scripts/gen_genexp_reference.py`).
+  `diff_mcxN` with all orders zero segfaults: use `one_mcx(x).real()`.
 - **HS single-phase non-uniqueness is spurious.** A second (h,s)-matching
   root can be mechanically and adiabatically stable yet thermally unstable
   (cv < 0) — seen on dense supercritical hydrogen.  Accept a root only if it
