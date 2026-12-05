@@ -198,6 +198,20 @@ recorded history of finished or abandoned work were dropped (they remain in
   cancel near the peak, powers of delta - epsilon at small delta).  Anything
   that edits `elements` or the `*_in_u` flags after `finish()` must call it
   again; `finish()` recomputes `l_is_int` but not `l_int`, so edit both.
+- **Virial coefficients are exact zero-density Taylor coefficients** (COO-8,
+  GH #2991): `ResidualHelmholtz::virial_coeffs` sums each term's closed form
+  (`add_virial_coeffs`: GenExp, GaoB, XiangDeiters) or, for terms analytic at
+  delta = 0 (NonAnalytic, SAFT, cubic), its `all()` at exactly delta = 0.
+  Density exponents are not all >= 1: BWR-style EOS (R123, R13, R21, R114,
+  RC318, Propyne, CycloPropane, R152A, R14), Methane (three d = 0 Gaussians,
+  negligible at ~e^-40) and the CO2-Water departure function have d = 0
+  terms that reach c1 and c2 through exp(u); a first port dropped them
+  (R123's C 65x off).  Never go back to evaluating the
+  derivatives at delta = 1e-12: that put C off by up to 8e-5.  SAFT's all()
+  does not fill d4alphar_ddelta2_dtau2, so d2Cvirial_dT2 is NaN for SAFT EOS
+  (no default EOS has one; Methanol's alternate EOS[1] does).  When comparing with REFPROP, its B and C are exact for
+  Nitrogen/Methane/Propane/Water, but its CO2 virials are off (B 1.6e-6, C
+  7.9e-5 against 50-digit mpmath); CoolProp's are the exact ones there.
 - **Multicomplex derivatives inherit the cancellation of the expression.**
   `one_mcx` forms integer powers 0..64 by multiplication (`mcx_pow`), but
   its product rule still cancels where a B factor vanishes, so compare with

@@ -7,6 +7,7 @@
 #include <cassert>
 #include <cstring>  // for std::memset, used below -- libstdc++ does not pull it in transitively
 #include <initializer_list>
+#include <limits>
 #include <string>
 #include <vector>
 #include "CoolProp/detail/tools.h"  // for CoolPropDbl
@@ -147,6 +148,38 @@ struct HelmholtzDerivatives
     }
 };
 #undef LIST_OF_DERIVATIVE_VARIABLES
+
+/// The zero-density Taylor coefficients of the residual Helmholtz energy, used
+/// to compute the exact virial coefficients (GH #2991, CoolProp-dr3).
+///
+/// Because \f$ \alpha^r = c_1\delta + c_2\delta^2 + \mathcal{O}(\delta^3) \f$
+/// near \f$\delta=0\f$, the second and third virial coefficients are the
+/// leading \f$\delta\f$-Taylor coefficients:
+/// \f[ c_1 = \left.\frac{\partial\alpha^r}{\partial\delta}\right|_0, \qquad
+///     c_2 = \frac12\left.\frac{\partial^2\alpha^r}{\partial\delta^2}\right|_0 \f]
+/// with \f$B = c_1/\rho_r\f$ and \f$C = 2c_2/\rho_r^2\f$.  The \c dc?_dtau and
+/// \c d2c?_dtau2 members carry \f$\partial c_i/\partial\tau\f$ and
+/// \f$\partial^2 c_i/\partial\tau^2\f$ for the first and second temperature
+/// derivatives of B and C (the latter feed the effective-hardness n_eff).
+/// Contributions from every residual term sum linearly, so the mixture
+/// (corresponding-states + excess) result is just the composition-weighted sum
+/// of per-term contributions.
+struct VirialCoeffs
+{
+    double c1 = 0, c2 = 0, dc1_dtau = 0, dc2_dtau = 0, d2c1_dtau2 = 0, d2c2_dtau2 = 0;
+    VirialCoeffs& operator+=(const VirialCoeffs& o) {
+        c1 += o.c1;
+        c2 += o.c2;
+        dc1_dtau += o.dc1_dtau;
+        dc2_dtau += o.dc2_dtau;
+        d2c1_dtau2 += o.d2c1_dtau2;
+        d2c2_dtau2 += o.d2c2_dtau2;
+        return *this;
+    }
+    VirialCoeffs operator*(double s) const {
+        return VirialCoeffs{c1 * s, c2 * s, dc1_dtau * s, dc2_dtau * s, d2c1_dtau2 * s, d2c2_dtau2 * s};
+    }
+};
 
 /// The base class class for the Helmholtz energy terms
 /**
@@ -309,6 +342,15 @@ class BaseHelmholtzTerm
     virtual void all_deltaonly(const CoolPropDbl& tau, const CoolPropDbl& delta, HelmholtzDerivatives& derivs) {
         all(tau, delta, derivs);
     }
+
+    /// Add this term's exact zero-density Taylor coefficients (see VirialCoeffs)
+    /// to \a vc and return true.  The default returns false, signalling that no
+    /// closed form is available yet so the container should fall back to a
+    /// per-term delta->0 evaluation for this term.  Overridden by the terms
+    /// that carry a \c 1/delta form in \c all() (GenExp, GaoB).
+    virtual bool add_virial_coeffs(const CoolPropDbl& /*tau*/, VirialCoeffs& /*vc*/) const {
+        return false;
+    }
 #if ENABLE_CATCH
     virtual mcx::MultiComplex<double> one_mcx(const mcx::MultiComplex<double>& tau, const mcx::MultiComplex<double>& delta) const {
         throw CoolProp::NotImplementedError("The mcx derivative function was not implemented");
@@ -328,6 +370,31 @@ inline void check_coefficient_lengths(const char* term, std::initializer_list<st
             throw ValueError(format("%s: coefficient vectors must all have the same length; got [%s]", term, got.c_str()));
         }
     }
+}
+
+/// Zero-density Taylor coefficients of a single residual term: its closed form
+/// via add_virial_coeffs() when available, else a direct delta=0 evaluation.
+/// Shared by the single-component container and the mixture departure terms.
+///
+/// The fallback is reached only by terms that are analytic at delta=0
+/// (NonAnalytic, SAFT, generalized cubic -- none has a 1/delta in source), so
+/// their all() is finite AT delta=0 and the coefficients read straight off it
+/// with no delta=1e-12 approximation.  The 1/delta terms (GenExp, GaoB,
+/// XiangDeiters) always take the closed-form branch and never evaluate all()
+/// here (their all() IS singular at delta=0).
+inline VirialCoeffs virial_coeffs_of(BaseHelmholtzTerm& term, const CoolPropDbl tau) {
+    VirialCoeffs t;
+    if (!term.add_virial_coeffs(tau, t)) {
+        HelmholtzDerivatives d;
+        term.all(tau, 0.0, d);
+        t.c1 = d.dalphar_ddelta;
+        t.c2 = 0.5 * d.d2alphar_ddelta2;
+        t.dc1_dtau = d.d2alphar_ddelta_dtau;
+        t.dc2_dtau = 0.5 * d.d3alphar_ddelta2_dtau;
+        t.d2c1_dtau2 = d.d3alphar_ddelta_dtau2;
+        t.d2c2_dtau2 = 0.5 * d.d4alphar_ddelta2_dtau2;
+    }
+    return t;
 }
 
 struct ResidualHelmholtzGeneralizedExponentialElement
@@ -627,6 +694,8 @@ class ResidualHelmholtzGeneralizedExponential : public BaseHelmholtzTerm
     void all_deltaonly(const CoolPropDbl& tau, const CoolPropDbl& delta, HelmholtzDerivatives& derivs) override;
     //void allEigen(const CoolPropDbl &tau, const CoolPropDbl &delta, HelmholtzDerivatives &derivs) throw();
 
+    bool add_virial_coeffs(const CoolPropDbl& tau, VirialCoeffs& vc) const override;
+
 #if ENABLE_CATCH
     mcx::MultiComplex<double> one_mcx(const mcx::MultiComplex<double>& tau, const mcx::MultiComplex<double>& delta) const override;
 #endif
@@ -725,6 +794,8 @@ class ResidualHelmholtzGaoB : public BaseHelmholtzTerm
 
     void all(const CoolPropDbl& tau, const CoolPropDbl& delta, HelmholtzDerivatives& derivs) override;
 
+    bool add_virial_coeffs(const CoolPropDbl& tau, VirialCoeffs& vc) const override;
+
 #if ENABLE_CATCH
     mcx::MultiComplex<double> one_mcx(const mcx::MultiComplex<double>& tau, const mcx::MultiComplex<double>& delta) const override;
 #endif
@@ -747,6 +818,9 @@ class ResidualHelmholtzXiangDeiters : public BaseHelmholtzTerm
     ResidualHelmholtzXiangDeiters(const CoolPropDbl Tc, const CoolPropDbl pc, const CoolPropDbl rhomolarc, const CoolPropDbl acentric,
                                   const CoolPropDbl R);
     void all(const CoolPropDbl& tau, const CoolPropDbl& delta, HelmholtzDerivatives& derivs) override;
+
+    bool add_virial_coeffs(const CoolPropDbl& tau, VirialCoeffs& vc) const override;
+
 #if ENABLE_CATCH
     mcx::MultiComplex<double> one_mcx(const mcx::MultiComplex<double>& tau, const mcx::MultiComplex<double>& delta) const override;
 #endif
@@ -978,6 +1052,29 @@ class ResidualHelmholtzContainer : public BaseHelmholtzContainer
         GaoB.all_deltaonly(tau, delta, derivs);
         return derivs;
     };
+
+    /// Zero-density Taylor coefficients of this (single-component) residual
+    /// Helmholtz energy, summed over its terms.  Terms that provide a closed
+    /// form via add_virial_coeffs() use it; the rest fall back to a per-term
+    /// delta->0 evaluation.  This is a dedicated path OFF the hot-path all()
+    /// loop, so it carries zero regression risk to flash/property evaluation.
+    VirialCoeffs virial_coeffs(const CoolPropDbl tau) {
+        VirialCoeffs vc;
+        // Terms with a 1/delta form (GenExp, GaoB, and XiangDeiters via its
+        // GenExp sub-terms) supply exact closed forms via add_virial_coeffs();
+        // the terms analytic at delta=0 (NonAnalytic, SAFT, cubic) fall back to
+        // a per-term delta->0 evaluation that is exact to rounding there.
+        BaseHelmholtzTerm* terms[] = {&GenExp, &NonAnalytic, &SAFT, &cubic, &XiangDeiters, &GaoB};
+        for (BaseHelmholtzTerm* term : terms) {
+            vc += virial_coeffs_of(*term, tau);
+        }
+        if (!SAFT.disabled) {
+            // ResidualHelmholtzSAFTAssociating::all() does not fill d4alphar_ddelta2_dtau2, so its
+            // d2c2/dtau2 would silently read 0: say "not available" (d2Cvirial_dT2 gives NaN) instead.
+            vc.d2c2_dtau2 = std::numeric_limits<double>::quiet_NaN();
+        }
+        return vc;
+    }
 };
 
 // #############################################################################

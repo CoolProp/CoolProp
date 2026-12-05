@@ -610,6 +610,101 @@ void ResidualHelmholtzGeneralizedExponential::all_deltaonly(const CoolPropDbl& t
     return;
 };
 
+// Exact zero-density Taylor coefficients of the generalized-exponential term.
+//
+// Each element is ar_elem = n*tau^t*delta^d*exp(u), with
+//   u = -c*delta^l - omega*tau^m - eta1*(delta-eps1) - eta2*(delta-eps2)^2
+//         - beta1*(tau-gam1) - beta2*(tau-gam2)^2.
+// About delta = 0, u = u0 + u1*delta + u2*delta^2 + ..., with
+//   u0 = -omega*tau^m + eta1*eps1 - eta2*eps2^2 - beta1*(tau-gam1) - beta2*(tau-gam2)^2
+//   u1 = -c*[l==1] - eta1 + 2*eta2*eps2        (tau-independent)
+//   u2 = -c*[l==2] - eta2                      (tau-independent)
+// so exp(u) = e^{u0} * (1 + u1*delta + (u2 + u1^2/2)*delta^2 + ...).  With E := n*tau^t*e^{u0}:
+//   d=0 : c1 += u1*E,   c2 += (u2 + u1^2/2)*E     (BWR-style R123, R13, R21, ...; Methane; CO2-Water)
+//   d=1 : c1 += E,      c2 += u1*E
+//   d=2 :               c2 += E
+//   d>=3: nothing.
+// The tau-derivatives carry through E alone, since u1 and u2 do not depend on tau.  The gates mirror
+// all() and one_mcx(), so this is the analytic delta->0 limit of the same ar.  Inputs with no finite
+// limit throw: d < 0; a non-integer d below 2; a non-integer l with d + l < 2.
+// (GH #2991, COO-8, derivations §3.)
+bool ResidualHelmholtzGeneralizedExponential::add_virial_coeffs(const CoolPropDbl& tau, VirialCoeffs& vc) const {
+    for (const ResidualHelmholtzGeneralizedExponentialElement& el : elements) {
+        const CoolPropDbl d_round = std::round(el.d);
+        if (std::abs(el.d - d_round) > 1e-14) {
+            // A non-integer density power is non-analytic at delta = 0: above 2 it reaches neither c1
+            // nor c2 (its first and second delta-derivatives vanish there), below 2 one of them has no
+            // finite limit.  No fluid file has one; refuse rather than round it.
+            if (el.d > 2) continue;
+            throw ValueError(format("exact virial coefficients: density exponent d = %g is not an integer, so B or C has no finite "
+                                    "zero-density limit",
+                                    static_cast<double>(el.d)));
+        }
+        const int di = static_cast<int>(d_round);
+        if (di < 0) {
+            throw ValueError(format("exact virial coefficients: density exponent d = %d < 0 diverges at zero density", di));
+        }
+        if (di >= 3) {
+            continue;  // delta^d with d >= 3 reaches neither c1 nor c2
+        }
+        CoolPropDbl u0 = 0.0, du0_dtau = 0.0, d2u0_dtau2 = 0.0, u1 = 0.0, u2 = 0.0;
+        if (delta_li_in_u && ValidNumber(el.l_double) && el.l_double > 0 && std::abs(el.c) > DBL_EPSILON) {
+            const CoolPropDbl l = el.l_double;
+            if (std::abs(l - std::round(l)) > 1e-14) {
+                // delta^(d+l) with non-integer d + l < 2: its first or second derivative diverges at 0.
+                if (di + l < 2) {
+                    throw ValueError(format("exact virial coefficients: delta^l with non-integer l = %g on a d = %d term has no finite "
+                                            "zero-density limit",
+                                            static_cast<double>(l), di));
+                }
+            } else if (std::round(l) == 1) {
+                u1 += -el.c;
+            } else if (std::round(l) == 2) {
+                u2 += -el.c;
+            }
+        }
+        if (tau_mi_in_u && std::abs(el.m_double) > 0) {
+            u0 += -el.omega * pow(tau, el.m_double);
+            du0_dtau += -el.omega * el.m_double * pow(tau, el.m_double - 1.0);
+            d2u0_dtau2 += -el.omega * el.m_double * (el.m_double - 1.0) * pow(tau, el.m_double - 2.0);
+        }
+        if (eta1_in_u && ValidNumber(el.eta1)) {
+            u0 += el.eta1 * el.epsilon1;  // -eta1*(0 - eps1)
+            u1 += -el.eta1;
+        }
+        if (eta2_in_u && ValidNumber(el.eta2)) {
+            u0 += -el.eta2 * POW2(el.epsilon2);  // -eta2*(0 - eps2)^2
+            u1 += 2.0 * el.eta2 * el.epsilon2;
+            u2 += -el.eta2;
+        }
+        if (beta1_in_u && ValidNumber(el.beta1)) {
+            u0 += -el.beta1 * (tau - el.gamma1);
+            du0_dtau += -el.beta1;
+        }
+        if (beta2_in_u && ValidNumber(el.beta2)) {
+            u0 += -el.beta2 * POW2(tau - el.gamma2);
+            du0_dtau += -2.0 * el.beta2 * (tau - el.gamma2);
+            d2u0_dtau2 += -2.0 * el.beta2;
+        }
+        // E = n*tau^t*e^{u0}; L = d(ln E)/dtau; dL_dtau = d^2(ln E)/dtau^2.
+        const CoolPropDbl E = el.n * pow(tau, el.t) * exp(u0);
+        const CoolPropDbl L = el.t / tau + du0_dtau;
+        const CoolPropDbl dL_dtau = -el.t / POW2(tau) + d2u0_dtau2;
+        const CoolPropDbl dE_dtau = E * L;
+        const CoolPropDbl d2E_dtau2 = E * (L * L + dL_dtau);
+        // Coefficients of delta^1 and delta^2 in delta^d * exp(u - u0).
+        const CoolPropDbl f1 = (di == 0) ? u1 : (di == 1 ? 1.0 : 0.0);
+        const CoolPropDbl f2 = (di == 0) ? u2 + 0.5 * u1 * u1 : (di == 1 ? u1 : 1.0);
+        vc.c1 += f1 * E;
+        vc.dc1_dtau += f1 * dE_dtau;
+        vc.d2c1_dtau2 += f1 * d2E_dtau2;
+        vc.c2 += f2 * E;
+        vc.dc2_dtau += f2 * dE_dtau;
+        vc.d2c2_dtau2 += f2 * d2E_dtau2;
+    }
+    return true;
+}
+
 #if ENABLE_CATCH
 namespace {
 /// True, with k set, if v is an integer in [0, 64]: a power small enough to form by multiplication.
@@ -1162,6 +1257,63 @@ void ResidualHelmholtzGaoB::all(const CoolPropDbl& tau, const CoolPropDbl& delta
     }
 }
 
+// Exact zero-density Taylor coefficients of the Gao-B term (derivations §5).
+//
+// Each element is ar_elem = n*tau^t*exp(1/(b+beta*(tau-gam)^2)) *
+//                           delta^d*exp(eta*(delta-eps)^2).
+// The tau-part is delta-independent; expanding the delta-part about delta=0,
+// delta^d*exp(eta*(delta-eps)^2) = e^{eta*eps^2}*delta^d*(1 - 2*eta*eps*delta +
+// ...).  With E := n*tau^t*exp(w), w := eta*eps^2 + 1/(b+beta*(tau-gam)^2):
+//   d=0 : c1 += u1*E, c2 += (u2 + u1^2/2)*E, with u1 = -2*eta*eps, u2 = eta
+//   d=1 : c1 += E,   c2 += (-2*eta*eps)*E
+//   d=2 : c2 += E
+//   d>=3: nothing.
+// dw/dtau = -2*beta*(tau-gam)/(b+beta*(tau-gam)^2)^2, and -2*eta*eps is
+// tau-independent, so the c2 factor carries straight through to dc2/dtau.
+// (GH #2991, CoolProp-dr3.)
+bool ResidualHelmholtzGaoB::add_virial_coeffs(const CoolPropDbl& tau, VirialCoeffs& vc) const {
+    for (std::size_t i = 0; i < n.size(); ++i) {
+        const CoolPropDbl d_round = std::round(d.at(i));
+        if (std::abs(d.at(i) - d_round) > 1e-14) {
+            // Non-integer density power: see ResidualHelmholtzGeneralizedExponential::add_virial_coeffs.
+            if (d.at(i) > 2) continue;
+            throw ValueError(format("exact virial coefficients: GaoB density exponent d = %g is not an integer", static_cast<double>(d.at(i))));
+        }
+        const int di = static_cast<int>(d_round);
+        if (di < 0) {
+            throw ValueError(format("exact virial coefficients: GaoB density exponent d = %d < 0 diverges at zero density", di));
+        }
+        if (di >= 3) {
+            continue;
+        }
+        const CoolPropDbl q = b.at(i) + beta.at(i) * POW2(tau - gamma.at(i));
+        const CoolPropDbl w = eta.at(i) * POW2(epsilon.at(i)) + 1.0 / q;
+        const CoolPropDbl E = n.at(i) * pow(tau, t.at(i)) * exp(w);
+        // w = eta*eps^2 + 1/q, q = b + beta*(tau-gam)^2:
+        //   dw/dtau  = -2*beta*(tau-gam)/q^2
+        //   d2w/dtau2 = -2*beta/q^2 + 8*beta^2*(tau-gam)^2/q^3
+        const CoolPropDbl dw_dtau = -2.0 * beta.at(i) * (tau - gamma.at(i)) / POW2(q);
+        const CoolPropDbl d2w_dtau2 = -2.0 * beta.at(i) / POW2(q) + 8.0 * POW2(beta.at(i)) * POW2(tau - gamma.at(i)) / POW3(q);
+        const CoolPropDbl L = t.at(i) / tau + dw_dtau;
+        const CoolPropDbl dL_dtau = -t.at(i) / POW2(tau) + d2w_dtau2;
+        const CoolPropDbl dE_dtau = E * L;
+        const CoolPropDbl d2E_dtau2 = E * (L * L + dL_dtau);
+        // delta-part exp(eta*(delta-eps)^2) = e^{eta*eps^2} * exp(u1*delta + u2*delta^2) with
+        // u1 = -2*eta*eps, u2 = eta (both tau-independent); f1, f2 are the delta^1, delta^2
+        // coefficients of delta^d * exp(u1*delta + u2*delta^2), as for the generalized-exponential term.
+        const CoolPropDbl u1 = -2.0 * eta.at(i) * epsilon.at(i), u2 = eta.at(i);
+        const CoolPropDbl f1 = (di == 0) ? u1 : (di == 1 ? 1.0 : 0.0);
+        const CoolPropDbl f2 = (di == 0) ? u2 + 0.5 * u1 * u1 : (di == 1 ? u1 : 1.0);
+        vc.c1 += f1 * E;
+        vc.dc1_dtau += f1 * dE_dtau;
+        vc.d2c1_dtau2 += f1 * d2E_dtau2;
+        vc.c2 += f2 * E;
+        vc.dc2_dtau += f2 * dE_dtau;
+        vc.d2c2_dtau2 += f2 * d2E_dtau2;
+    }
+    return true;
+}
+
 #if ENABLE_CATCH
 mcx::MultiComplex<double> ResidualHelmholtzGaoB::one_mcx(const mcx::MultiComplex<double>& tau, const mcx::MultiComplex<double>& delta) const {
     mcx::MultiComplex<double> sum00 = 0.0;
@@ -1219,6 +1371,24 @@ void ResidualHelmholtzXiangDeiters::all(const CoolPropDbl& tau, const CoolPropDb
 
     // Add up the contributions
     derivs = derivs + derivs0 + derivs1 * acentric + derivs2 * theta;
+}
+// Xiang-Deiters is phi0 + acentric*phi1 + theta*phi2, each phi_k a GenExp, so
+// its virial coefficients are the same linear combination of the (exact)
+// per-sub-term GenExp virial coefficients -- mirrors all() above.  (Routing the
+// sub-terms through GenExp's exact form is what derivations §3/§9 prescribe, so
+// this avoids the delta=1e-12 fudge a whole-term fallback would incur.)
+bool ResidualHelmholtzXiangDeiters::add_virial_coeffs(const CoolPropDbl& tau, VirialCoeffs& vc) const {
+    if (!enabled) {
+        return true;
+    }
+    VirialCoeffs v0, v1, v2;
+    phi0.add_virial_coeffs(tau, v0);
+    phi1.add_virial_coeffs(tau, v1);
+    phi2.add_virial_coeffs(tau, v2);
+    vc += v0;
+    vc += v1 * acentric;
+    vc += v2 * theta;
+    return true;
 }
 #if ENABLE_CATCH
 mcx::MultiComplex<double> ResidualHelmholtzXiangDeiters::one_mcx(const mcx::MultiComplex<double>& tau, const mcx::MultiComplex<double>& delta) const {

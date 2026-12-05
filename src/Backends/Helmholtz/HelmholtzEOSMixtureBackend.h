@@ -533,6 +533,8 @@ class HelmholtzEOSMixtureBackend : public AbstractState
     CoolPropDbl calc_Cvirial() override;
     CoolPropDbl calc_dBvirial_dT() override;
     CoolPropDbl calc_dCvirial_dT() override;
+    CoolPropDbl calc_d2Bvirial_dT2() override;
+    CoolPropDbl calc_d2Cvirial_dT2() override;
 
     CoolPropDbl calc_pressure() override;
     CoolPropDbl calc_cvmolar() override;
@@ -798,6 +800,16 @@ class CorrespondingStatesTerm
         }
         return summer;
     }
+    /// Composition-weighted zero-density Taylor coefficients of the
+    /// corresponding-states contribution: sum_i x_i * (component i virials).
+    /// Mirrors all() above but for the virial coefficients.
+    VirialCoeffs virial_coeffs(HelmholtzEOSMixtureBackend& HEOS, double tau, const std::vector<CoolPropDbl>& x) {
+        VirialCoeffs vc;
+        for (std::size_t i = 0; i < x.size(); ++i) {
+            vc += HEOS.components.at(i).EOS().alphar.virial_coeffs(tau) * x.at(i);
+        }
+        return vc;
+    }
     CoolPropDbl dalphar_dxi(HelmholtzEOSMixtureBackend& HEOS, std::vector<CoolPropDbl>& x, std::size_t i, x_N_dependency_flag xN_flag) {
         if (xN_flag == XN_INDEPENDENT) {
             return HEOS.components[i].EOS().baser(HEOS.tau(), HEOS.delta());
@@ -982,6 +994,15 @@ class ResidualHelmholtz
         a.delta_x_dalphar_ddelta = delta * a.dalphar_ddelta;
         a.delta2_x_d2alphar_ddelta2 = POW2(delta) * a.d2alphar_ddelta2;
         return a;
+    }
+    /// Exact zero-density Taylor coefficients of the full mixture residual:
+    /// corresponding-states plus excess/departure contribution.  Dedicated
+    /// path OFF the hot-path all() loop, used by the virial accessors
+    /// (calc_Bvirial/calc_Cvirial and their T-derivatives, GH #2991).
+    virtual VirialCoeffs virial_coeffs(HelmholtzEOSMixtureBackend& HEOS, const std::vector<CoolPropDbl>& mole_fractions, double tau) {
+        VirialCoeffs vc = CS.virial_coeffs(HEOS, tau, mole_fractions);
+        vc += Excess.virial_coeffs(tau, mole_fractions);
+        return vc;
     }
     virtual CoolPropDbl dalphar_dxi(HelmholtzEOSMixtureBackend& HEOS, std::size_t i, x_N_dependency_flag xN_flag) {
         std::vector<CoolPropDbl>& mole_fractions = HEOS.get_mole_fractions_ref();
