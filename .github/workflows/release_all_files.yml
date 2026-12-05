@@ -302,13 +302,19 @@ jobs:
   # the same tree, and REQUIRE_VENDORED_DEPS=ON means the configure resolves
   # every dependency from externals/cpm/ rather than reaching for the network.
   #
-  # Worth knowing before pointing anyone at it: the runner's glibc sets the
-  # oldest distribution this can run on.  It is a convenience build for current
-  # systems, not a manylinux-style portable artifact.
+  # Built in manylinux_2_28 so it loads on glibc 2.28+ (RHEL 8 and later)
+  # rather than only on systems as new as ubuntu-latest (GH #3611, COO-233).
   prepare_linux_tarball:
     needs: [set_vars, prepare_sources]
     name: Build the relocatable Linux tarball
     runs-on: ubuntu-latest
+    container:
+      image: quay.io/pypa/manylinux_2_28_x86_64@sha256:13fcfc34ebda190dc5781b8abef30bb4ebd41b947cc9e48af93a21ce73492fd4
+    # The steps use mapfile and pipefail; say bash rather than rely on how the
+    # runner picks a default shell inside a container.
+    defaults:
+      run:
+        shell: bash
     # Nothing here writes through the Actions token; download-artifact uses the
     # runtime token rather than GITHUB_TOKEN, so read is enough.  Stated rather
     # than inherited, so the repository default cannot widen it later.
@@ -316,12 +322,20 @@ jobs:
       contents: read
     steps:
 
-    # CMakeLists.txt asks for find_package(Python 3.9 REQUIRED), and pinning it
-    # the way packaging_offline.yml does keeps this job from depending on
-    # whatever python3 the runner image happens to ship.
-    - uses: actions/setup-python@v7
+    # CMakeLists.txt asks for find_package(Python 3.9 REQUIRED); the image's
+    # /usr/bin/python3 is 3.6, so put one of its bundled CPythons first.
+    - name: Select Python
+      run: echo /opt/python/cp312-cp312/bin >> "$GITHUB_PATH"
+
+    # The gate comes from this workflow's own revision, not from the source
+    # tarball: a dispatch may target an older branch or tag whose sources
+    # predate the script.  Fetched, not optional -- a missing gate fails below.
+    - name: Fetch the glibc floor gate
+      uses: actions/checkout@v7
       with:
-        python-version: '3.x'
+        sparse-checkout: dev/ci/check-glibc-floor.sh
+        sparse-checkout-cone-mode: false
+        path: workflow-src
 
     - name: Download the source tarball
       uses: actions/download-artifact@v8
@@ -387,6 +401,13 @@ jobs:
           -DCOOLPROP_NO_EXAMPLES=ON
         cmake --build "${RUNNER_TEMP}/build" -j "$(nproc)"
         DESTDIR="${RUNNER_TEMP}/stage" cmake --install "${RUNNER_TEMP}/build"
+
+        lib=$(find "${RUNNER_TEMP}/stage" -type f -name 'libCoolProp.so*' | head -1)
+        if [ -z "$lib" ]; then
+          echo "::error::libCoolProp.so not found in the staged tree" >&2
+          exit 1
+        fi
+        "${GITHUB_WORKSPACE}/workflow-src/dev/ci/check-glibc-floor.sh" "$lib"
 
     - name: Check the staged tree before packing it
       run: |
@@ -564,10 +585,10 @@ jobs:
           c++ you.cpp ... -Wl,-rpath,/opt/${COOLPROP_PKG_NAME}/lib
           export LD_LIBRARY_PATH=/opt/${COOLPROP_PKG_NAME}/lib
 
-        The library is built against this build machine's glibc, so it needs a
-        reasonably current distribution.  For an older one, or to have your
-        package manager handle it, build from source or use the distribution
-        packages: https://software.opensuse.org//download.html?project=home%3Ajowr&package=coolprop
+        The library needs glibc 2.28 or newer (RHEL/AlmaLinux 8, Debian 10,
+        Ubuntu 18.10 and later).  For an older system, or to have your package
+        manager handle it, build from source or use the distribution packages:
+        https://software.opensuse.org//download.html?project=home%3Ajowr&package=coolprop
         EOF
         cat binaries/linux/README.txt
 
