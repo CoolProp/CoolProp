@@ -190,14 +190,19 @@ recorded history of finished or abandoned work were dropped (they remain in
 - **`ResidualHelmholtzGeneralizedExponential::all()` is a precomputed
   kernel for every term whose u is at most -c*delta^l - omega*tau^m**
   (Power, Exponential, Lemmon2005, double-exponential).  `finish()` turns
-  each term's B factors into polynomials in y = c*delta^l and z = omega*tau^m;
-  only Gaussian terms (and terms past the 15-distinct-exponent limit) keep
-  the per-term chain.  Anything that edits `elements` or the `*_in_u` flags
-  after `finish()` must call it again; `add_*` only clears `finished`, which
-  `all()`/`all_deltaonly()` check, so any other reader of `power_exp` /
-  `generic_terms` must check it too.  The old chain lost up to ~8 digits of
-  d3/d4alphar_ddelta at delta ~ 1e-3 by cancellation; the polynomial form
-  does not.
+  each term's B factors into polynomials in y = c*delta^l and z = omega*tau^m.
+  Gaussian terms (and terms past the 15-distinct-exponent limit) stay per
+  term, with factors from the product rule (`scaled_factors`: exact falling
+  factorials times complete Bell polynomials of x_j = delta^j u^(j)).  Never
+  go back to the chain B_{k+1} = delta*B_k' + (B_1 - k)*B_k: for d < k it
+  builds a small B_k from O(1) differences, and at delta = 1e-6 it lost all
+  digits of d4alphar_ddelta4 (Hydrogen: -38.8 vs the true -3.38; all 137
+  fluids and 32 departure functions now agree with 60-digit mpmath to
+  ~1e-11).  Don't expand Gaussian factors in one polynomial variable either:
+  powers of delta cancel near the peak, powers of delta - epsilon at small
+  delta.  Anything that edits `elements` or the `*_in_u` flags after
+  `finish()` must call it again; `add_*` only clears `finished`, which
+  `all()`/`all_deltaonly()` check.
 - **Multicomplex derivatives inherit the cancellation of the expression.**
   No step error, but `exp(d*log(delta))` makes the n-th delta-derivative a
   sum of O(delta^(d-n)) pieces (4th at delta = 1e-3: ~1e-7 relative off), so

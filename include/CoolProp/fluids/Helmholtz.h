@@ -405,12 +405,15 @@ class ResidualHelmholtzGeneralizedExponential : public BaseHelmholtzTerm
      *
      * The remaining terms (Gaussian, GERG-2008 Gaussian, and any term past the distinct-exponent
      * limit) are evaluated by the generic per-term code; their indices into `elements` are in
-     * `generic_terms`.
+     * `generic_terms`.  That code forms its factors by the product rule with exact falling
+     * factorials (scaled_factors in Helmholtz.cpp), which is also free of cancellation at small delta.
      *
      * The kernel is a copy of `elements`: if `elements` or the *_in_u flags are changed after
      * finish(), call finish() again.  The add_* functions clear `finished`, so all() and
      * all_deltaonly() rebuild lazily; anything else that reads power_exp / generic_terms must check
-     * `finished` itself.  All storage and arithmetic is in CoolPropDbl. */
+     * `finished` itself.  That lazy rebuild reassigns these vectors, so one object must not be used
+     * from several threads (the one-AbstractState-per-thread contract).  All storage and arithmetic
+     * in the kernel is in CoolPropDbl. */
     struct PowerExpTerms
     {
         /// Slots per exponent table (l, and separately m); slot 0 is exponent 0 (no such part in u),
