@@ -9,6 +9,7 @@ to genexp_timing.json.
 """
 import argparse
 import json
+import math
 import os
 import platform
 import subprocess
@@ -34,22 +35,31 @@ def main():
     ap.add_argument("--rounds", type=int, default=5)
     a = ap.parse_args()
 
-    best = {"base": {}, "pr": {}}
+    rounds = {"base": {}, "pr": {}}  # every round's value, per measurement
     for _ in range(a.rounds):
         for which, exe in (("base", a.base), ("pr", a.pr)):
             for key, ns in run(exe).items():
-                best[which][key] = min(ns, best[which].get(key, float("inf")))
+                if not math.isfinite(ns) or ns <= 0:
+                    sys.exit(f"{exe}: bad timing {ns} for {key}")
+                rounds[which].setdefault(key, []).append(ns)
+    best = {w: {k: min(v) for k, v in r.items()} for w, r in rounds.items()}
+    # Spread across rounds (max/min - 1) shows how far apart repeat runs of one build land, so a
+    # speedup within that much of 1 is noise.
+    spread = {w: {k: max(v) / min(v) - 1 for k, v in r.items()} for w, r in rounds.items()}
 
     if set(best["base"]) != set(best["pr"]):
         sys.exit(f"measurement sets differ: {sorted(set(best['base']) ^ set(best['pr']))}")
 
     where = f"{os.environ.get('RUNNER_OS', platform.system())} {platform.machine()}"
     lines = [f"### Generalized-exponential timing, {where}", "",
-             f"Best of {a.rounds} interleaved rounds (each itself best of 7 trials), ns per call.", "",
-             "| fluid | metric | master | this PR | speedup |", "|---|---|---:|---:|---:|"]
+             f"Best of {a.rounds} interleaved rounds (each itself best of 7 trials), ns per call. "
+             "Spread = how far the slowest round sits above the fastest, per build; a speedup within it "
+             "of 1.00x is noise.", "",
+             "| fluid | metric | base | this PR | speedup | spread base / PR |", "|---|---|---:|---:|---:|---:|"]
     for fluid, metric in sorted(best["base"], key=lambda k: (k[0], k[1])):
         b, p = best["base"][(fluid, metric)], best["pr"][(fluid, metric)]
-        lines.append(f"| {fluid} | {metric} | {b:.1f} | {p:.1f} | {b / p:.2f}x |")
+        sb, sp = spread["base"][(fluid, metric)], spread["pr"][(fluid, metric)]
+        lines.append(f"| {fluid} | {metric} | {b:.1f} | {p:.1f} | {b / p:.2f}x | {100 * sb:.0f}% / {100 * sp:.0f}% |")
     table = "\n".join(lines) + "\n"
     print(table)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -58,7 +68,7 @@ def main():
             f.write(table + "\n")
     with open("genexp_timing.json", "w") as f:
         json.dump({"where": where, "rounds": a.rounds,
-                   "results": [{"fluid": k[0], "metric": k[1], "master_ns": best["base"][k], "pr_ns": best["pr"][k]}
+                   "results": [{"fluid": k[0], "metric": k[1], "base_rounds_ns": rounds["base"][k], "pr_rounds_ns": rounds["pr"][k]}
                                for k in sorted(best["base"])]}, f, indent=1)
 
 
