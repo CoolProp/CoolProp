@@ -21,7 +21,7 @@ recorded history of finished or abandoned work were dropped (they remain in
   final `#endif`, and keep `#include <catch2/...>` inside the guard too.
   Preflight's `catch-guard` step compiles changed sources that way, also
   dropping the Catch2/multicomplex include dirs (`dev/ci/check-catch-guard-compile.py`;
-  `--all` checks all 117 `CatchTestRunner` sources in about 35 s on 8 cores).
+  `--all` checks all 117 `CatchTestRunner` sources in about 45 s on 8 cores).
 - **clang-format CI diffs against the live PR base.** `dev/ci/clang-format.sh`
   formats every file differing between `pull_request.base.sha` and HEAD, so a
   branch cut from a stale master inherits failures from misformatted files

@@ -43,12 +43,25 @@ SOURCE_EXT = (".c", ".cc", ".cpp", ".cxx")
 # command" error and for headers that trigger a full check
 CATCH_MENTION = re.compile(
     r"ENABLE_CATCH|catch2/|\bCatch::|^\s*(?:TEST_CASE\w*|TEMPLATE_\w*TEST_CASE\w*|SCENARIO\w*|"
-    r"METHOD_AS_TEST_CASE|REGISTER_TEST_CASE|CATCH_\w+)\s*\(",
+    r"METHOD_AS_TEST_CASE|REGISTER_TEST_CASE|CATCH_\w+|"
+    r"(?:STATIC_)?(?:REQUIRE|CHECK|SECTION|GENERATE|INFO|UNSCOPED_INFO|CAPTURE|WARN|FAIL|SUCCEED|BENCHMARK|SKIP)\w*)\s*\(",
     re.MULTILINE,
 )
 # Include directories only CatchTestRunner gets (CMakeLists.txt: Catch2::Catch2WithMain
-# and the multicomplex target_include_directories)
-CATCH_ONLY_INCLUDE = re.compile(r"catch2|multicomplex", re.IGNORECASE)
+# and the multicomplex target_include_directories), recognised by a whole path
+# segment such as .cpm_cache/catch2/<hash>, src/catch2 or _deps/catch2-build, so a
+# checkout under e.g. ~/catch2-work/ keeps its own include directories
+CATCH_ONLY_SEGMENT = re.compile(r"(?:catch2|multicomplex)(?:-(?:src|build|subbuild))?", re.IGNORECASE)
+
+
+def catch_only_dir(path):
+    return any(CATCH_ONLY_SEGMENT.fullmatch(seg) for seg in re.split(r"[/\\]", path))
+
+
+# Header lines from -H that resolve into a Catch2 directory: catches a Catch2
+# found through the compiler's default paths or CPATH, which no -I removal reaches
+CATCH_HEADER_TRACE = re.compile(r"^\.+ .*[/\\]catch2[/\\]", re.IGNORECASE | re.MULTILINE)
+FORCED_INCLUDE_PREFIXES = ("-include", "--include", "-imacros", "/FI", "/Yu", "-Xclang")
 INCLUDE_FLAGS = ("-I", "-isystem", "-iquote", "-idirafter")
 OUTPUT_FLAGS = ("-o", "-MF", "-MT", "-MQ")
 
@@ -76,8 +89,8 @@ def strip_catch(args):
         nxt = args[i + 1] if i + 1 < len(args) else ""
         if a.startswith("@"):
             return out, saw_catch, "uses a response file, whose contents are not inspected"
-        if a in ("-include-pch", "-include") or "cmake_pch" in a:
-            return out, saw_catch, "uses a forced include or precompiled header, which may carry Catch2"
+        if a.startswith(FORCED_INCLUDE_PREFIXES) or "cmake_pch" in a:
+            return out, saw_catch, f"uses {a!r} (a forced include, precompiled header or frontend option), which may carry Catch2"
         # ENABLE_CATCH define, in any spelling
         if re.fullmatch(r"[-/]DENABLE_CATCH(=.*)?", a):
             saw_catch = True
@@ -89,14 +102,14 @@ def strip_catch(args):
             continue
         # Catch-only include directories, split or joined
         if a in INCLUDE_FLAGS:
-            if CATCH_ONLY_INCLUDE.search(nxt):
+            if catch_only_dir(nxt):
                 i += 2
                 continue
             out += [a, nxt]
             i += 2
             continue
         joined = next((f for f in INCLUDE_FLAGS if a.startswith(f) and len(a) > len(f)), None)
-        if joined and CATCH_ONLY_INCLUDE.search(a[len(joined):]):
+        if joined and catch_only_dir(a[len(joined):]):
             i += 1
             continue
         # Outputs and dependency files: a syntax check writes neither
@@ -108,7 +121,7 @@ def strip_catch(args):
             continue
         out.append(a)
         i += 1
-    return out + ["-fsyntax-only"], saw_catch, None
+    return out + ["-fsyntax-only", "-H"], saw_catch, None
 
 
 def main(argv):
@@ -170,7 +183,12 @@ def main(argv):
             r = subprocess.run(args, cwd=cwd, capture_output=True, text=True, check=False)
         except OSError as e:
             return p, 127, str(e)
-        return p, r.returncode, r.stderr
+        err = r.stderr
+        traced = CATCH_HEADER_TRACE.findall(err)
+        diagnostics = "\n".join(line for line in err.splitlines() if not re.match(r"^\.+ ", line))
+        if r.returncode == 0 and traced:
+            return p, 1, "compiles, but only by reaching Catch2 headers outside the removed include directories:\n" + "\n".join(traced[:5])
+        return p, r.returncode, diagnostics
 
     failed = 0
     with ThreadPoolExecutor(max_workers=max(1, opts.jobs)) as pool:

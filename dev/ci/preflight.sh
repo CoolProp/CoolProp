@@ -480,7 +480,7 @@ fi
 # check-catch-guard-compile.py compiles each changed ENABLE_CATCH source
 # -fsyntax-only with its CatchTestRunner flags minus ENABLE_CATCH and the
 # Catch2/multicomplex include directories; a changed header that mentions
-# Catch2 makes it check every such source (about 35 s on 8 cores).  It
+# Catch2 makes it check every such source (about 45 s on 8 cores).  It
 # fails closed on Catch-related sources it cannot check.
 
 step "Catch2 sources compile without ENABLE_CATCH"
