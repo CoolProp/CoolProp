@@ -19,6 +19,7 @@
 #   ./dev/ci/preflight.sh --skip=install-headers        # subset
 #   ./dev/ci/preflight.sh --skip=incomp-sanity          # subset
 #   ./dev/ci/preflight.sh --skip=shellcheck,actionlint  # subset
+#   ./dev/ci/preflight.sh --skip=catch-guard            # subset
 #   ./dev/ci/preflight.sh --jobs=4       # cap parallelism (default: all cores)
 #
 # Tools resolved at runtime:
@@ -468,6 +469,41 @@ else
         tail -20 "$PF_LOGDIR/build.log"
         fail "build (see $PF_LOGDIR/build.log)"
     fi
+fi
+
+# ---------- check 2a: Catch2 sources compile without ENABLE_CATCH ----
+#
+# Non-Catch targets (the Python module, the docs build) compile the same
+# sources and headers with their Catch2 code hidden behind ENABLE_CATCH.
+# Catch code outside that guard still builds in CatchTestRunner, so the
+# build step above cannot see it: PR #3617 broke master's wheels this way.
+# check-catch-guard-compile.py compiles each changed ENABLE_CATCH source
+# -fsyntax-only with its CatchTestRunner flags minus ENABLE_CATCH and the
+# Catch2/multicomplex include directories; a changed header that mentions
+# Catch2 makes it check every such source (about 45 s on 8 cores).  It
+# fails closed on Catch-related sources it cannot check.
+
+step "Catch2 sources compile without ENABLE_CATCH"
+if skip_check catch-guard; then
+    skip "catch-guard" "--skip=catch-guard"
+elif [ "${#ALL_CPP_ARR[@]}" -eq 0 ]; then
+    skip "catch-guard" "no C/C++ files in diff"
+elif [ ! -f build_catch/compile_commands.json ]; then
+    # CMakeLists.txt forces CMAKE_EXPORT_COMPILE_COMMANDS, so after the build
+    # step this file exists; it can only be missing when the build was skipped
+    if skip_check build; then
+        skip "catch-guard" "--skip=build and build_catch/compile_commands.json missing"
+    else
+        fail "catch-guard (build_catch/compile_commands.json missing after the build step)"
+    fi
+elif ! command -v python3 >/dev/null 2>&1; then
+    fail "catch-guard (python3 not on PATH)"
+elif python3 dev/ci/check-catch-guard-compile.py --jobs "$JOBS" build_catch/compile_commands.json "${ALL_CPP_ARR[@]}" \
+    >"$PF_LOGDIR/catch-guard.log" 2>&1; then
+    ok "catch-guard ($(tail -1 "$PF_LOGDIR/catch-guard.log"))"
+else
+    tail -25 "$PF_LOGDIR/catch-guard.log" || true
+    fail "catch-guard (see $PF_LOGDIR/catch-guard.log)"
 fi
 
 # ---------- check 2b: JSON symbol-leak gate (shared library) ---------
