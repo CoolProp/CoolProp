@@ -19,6 +19,7 @@
 #   ./dev/ci/preflight.sh --skip=install-headers        # subset
 #   ./dev/ci/preflight.sh --skip=incomp-sanity          # subset
 #   ./dev/ci/preflight.sh --skip=shellcheck,actionlint  # subset
+#   ./dev/ci/preflight.sh --skip=catch-guard            # subset
 #   ./dev/ci/preflight.sh --jobs=4       # cap parallelism (default: all cores)
 #
 # Tools resolved at runtime:
@@ -468,6 +469,37 @@ else
         tail -20 "$PF_LOGDIR/build.log"
         fail "build (see $PF_LOGDIR/build.log)"
     fi
+fi
+
+# ---------- check 2a: test sources compile without ENABLE_CATCH -------
+#
+# Non-Catch targets (the Python module, the docs build) compile the test
+# sources too, with their Catch2 code hidden behind ENABLE_CATCH.  A
+# TEST_CASE outside that guard still builds in CatchTestRunner, so the
+# build step above cannot see it: PR #3617 broke master's wheels this way.
+# Each changed source holding Catch2 tests is compiled -fsyntax-only with
+# its CatchTestRunner flags minus -DENABLE_CATCH.  The helper fails closed
+# on a test source it cannot find in compile_commands.json.
+
+step "test sources compile without ENABLE_CATCH"
+CATCH_GUARD_SRC=()
+for _f in ${ALL_CPP_ARR[@]+"${ALL_CPP_ARR[@]}"}; do
+    case "$_f" in *.cpp | *.cxx | *.cc) CATCH_GUARD_SRC+=("$_f") ;; esac
+done
+if skip_check catch-guard; then
+    skip "catch-guard" "--skip=catch-guard"
+elif [ "${#CATCH_GUARD_SRC[@]}" -eq 0 ]; then
+    skip "catch-guard" "no C++ sources in diff"
+elif [ ! -f build_catch/compile_commands.json ]; then
+    skip "catch-guard" "build_catch/compile_commands.json missing (cmake configure with -DCMAKE_EXPORT_COMPILE_COMMANDS=ON)"
+elif ! command -v python3 >/dev/null 2>&1; then
+    fail "catch-guard (python3 not on PATH)"
+elif python3 dev/ci/check-catch-guard-compile.py build_catch/compile_commands.json "${CATCH_GUARD_SRC[@]}" \
+    >"$PF_LOGDIR/catch-guard.log" 2>&1; then
+    ok "catch-guard ($(tail -1 "$PF_LOGDIR/catch-guard.log"))"
+else
+    tail -25 "$PF_LOGDIR/catch-guard.log" || true
+    fail "catch-guard (see $PF_LOGDIR/catch-guard.log)"
 fi
 
 # ---------- check 2b: JSON symbol-leak gate (shared library) ---------
