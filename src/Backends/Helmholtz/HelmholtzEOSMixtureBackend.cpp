@@ -1851,21 +1851,43 @@ void HelmholtzEOSMixtureBackend::post_update(bool optional_checks) {
     }
 }
 
+// The virial coefficients are the zero-density Taylor coefficients of the
+// residual Helmholtz energy: B = c1/rho_r, C = 2*c2/rho_r^2 with
+// c1 = dar/ddelta|_0, c2 = (1/2) d2ar/ddelta2|_0.  These route through the
+// dedicated ResidualHelmholtz::virial_coeffs path (exact closed forms with a
+// per-term delta->0 fallback), NOT the old whole-residual delta=1e-12 fudge
+// (GH #2991, CoolProp-dr3).
 CoolPropDbl HelmholtzEOSMixtureBackend::calc_Bvirial() {
-    return 1 / rhomolar_reducing() * calc_alphar_deriv_nocache(0, 1, mole_fractions, _tau, 1e-12);
+    return residual_helmholtz->virial_coeffs(*this, mole_fractions, _tau).c1 / rhomolar_reducing();
 }
 CoolPropDbl HelmholtzEOSMixtureBackend::calc_dBvirial_dT() {
     SimpleState red = get_reducing_state();
     CoolPropDbl dtau_dT = -red.T / pow(_T, 2);
-    return 1 / red.rhomolar * calc_alphar_deriv_nocache(1, 1, mole_fractions, _tau, 1e-12) * dtau_dT;
+    return residual_helmholtz->virial_coeffs(*this, mole_fractions, _tau).dc1_dtau * dtau_dT / red.rhomolar;
 }
 CoolPropDbl HelmholtzEOSMixtureBackend::calc_Cvirial() {
-    return 1 / pow(rhomolar_reducing(), 2) * calc_alphar_deriv_nocache(0, 2, mole_fractions, _tau, 1e-12);
+    return 2.0 * residual_helmholtz->virial_coeffs(*this, mole_fractions, _tau).c2 / pow(rhomolar_reducing(), 2);
 }
 CoolPropDbl HelmholtzEOSMixtureBackend::calc_dCvirial_dT() {
     SimpleState red = get_reducing_state();
     CoolPropDbl dtau_dT = -red.T / pow(_T, 2);
-    return 1 / pow(red.rhomolar, 2) * calc_alphar_deriv_nocache(1, 2, mole_fractions, _tau, 1e-12) * dtau_dT;
+    return 2.0 * residual_helmholtz->virial_coeffs(*this, mole_fractions, _tau).dc2_dtau * dtau_dT / pow(red.rhomolar, 2);
+}
+// Second temperature derivatives (for the effective-hardness n_eff).  With
+// tau = T_r/T: dtau/dT = -T_r/T^2 and d2tau/dT2 = 2*T_r/T^3, so
+//   d2B/dT2 = [ d2c1/dtau2 * (dtau/dT)^2 + dc1/dtau * d2tau/dT2 ] / rho_r
+//   d2C/dT2 = 2*[ d2c2/dtau2 * (dtau/dT)^2 + dc2/dtau * d2tau/dT2 ] / rho_r^2
+CoolPropDbl HelmholtzEOSMixtureBackend::calc_d2Bvirial_dT2() {
+    SimpleState red = get_reducing_state();
+    CoolPropDbl dtau_dT = -red.T / pow(_T, 2), d2tau_dT2 = 2.0 * red.T / pow(_T, 3);
+    VirialCoeffs vc = residual_helmholtz->virial_coeffs(*this, mole_fractions, _tau);
+    return (vc.d2c1_dtau2 * POW2(dtau_dT) + vc.dc1_dtau * d2tau_dT2) / red.rhomolar;
+}
+CoolPropDbl HelmholtzEOSMixtureBackend::calc_d2Cvirial_dT2() {
+    SimpleState red = get_reducing_state();
+    CoolPropDbl dtau_dT = -red.T / pow(_T, 2), d2tau_dT2 = 2.0 * red.T / pow(_T, 3);
+    VirialCoeffs vc = residual_helmholtz->virial_coeffs(*this, mole_fractions, _tau);
+    return 2.0 * (vc.d2c2_dtau2 * POW2(dtau_dT) + vc.dc2_dtau * d2tau_dT2) / pow(red.rhomolar, 2);
 }
 void HelmholtzEOSMixtureBackend::p_phase_determination_pure_or_pseudopure(int other, CoolPropDbl value, bool& saturation_called) {
     /*
