@@ -408,11 +408,13 @@ class ResidualHelmholtzGeneralizedExponential : public BaseHelmholtzTerm
      * `generic_terms`.
      *
      * The kernel is a copy of `elements`: if `elements` or the *_in_u flags are changed after
-     * finish(), call finish() again (the add_* functions do this by clearing `finished`). */
+     * finish(), call finish() again.  The add_* functions clear `finished`, so all() and
+     * all_deltaonly() rebuild lazily; anything else that reads power_exp / generic_terms must check
+     * `finished` itself.  The kernel accumulates in double even if CoolPropDbl is long double. */
     struct PowerExpTerms
     {
-        /// The most distinct exponents (l, and separately m) that get their own power slot; slot 0 is
-        /// exponent 0 (no such part in u).
+        /// Slots per exponent table (l, and separately m); slot 0 is exponent 0 (no such part in u),
+        /// so up to 15 distinct nonzero exponents per table.
         static constexpr std::size_t max_distinct_exponents = 16;
         struct Exponents
         {
