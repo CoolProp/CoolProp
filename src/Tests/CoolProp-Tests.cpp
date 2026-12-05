@@ -12159,8 +12159,6 @@ TEST_CASE("IF97 fast_evaluate rejects non-finite inputs and handles the dome lik
     }
 }
 
-#endif
-
 TEST_CASE("Per-component getters reject a component index past the end", "[fugacity]") {
     using namespace CoolProp;
     // The index went straight into the backends' arrays, so an off-by-one returned
@@ -12332,3 +12330,5 @@ TEST_CASE("HAPropsSI with entropy input above the boiling point fails instead of
     CHECK(W == Catch::Approx(0.188).epsilon(0.02));
     CHECK(HumidAir::HAPropsSI("S", "T", 400, "W", W, "P", p) == Catch::Approx(2000).epsilon(1e-6));
 }
+
+#endif
