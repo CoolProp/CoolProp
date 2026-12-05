@@ -144,9 +144,22 @@ static bool u_contribution_absent(bool flag, double coeff, double partner) {
 namespace {
 using PowerExpTerms = ResidualHelmholtzGeneralizedExponential::PowerExpTerms;
 
+/// x^k for k >= 0 in CoolPropDbl, by the same left-to-right products as powInt (which takes double),
+/// so a double build gives the bits the generic path's powInt gives.
+CoolPropDbl power_int(CoolPropDbl x, int k) {
+    if (k == 0) {
+        return 1;
+    }
+    CoolPropDbl product = x;
+    for (int i = 1; i < k; ++i) {
+        product = product * x;
+    }
+    return product;
+}
+
 /// Slot of exponent (value, as_int, is_int) in `e`, adding it if new; slot 0 is exponent 0 (the part
 /// is absent from u), which every absent term shares.  Returns max_distinct_exponents if the table is full.
-std::size_t exponent_slot(PowerExpTerms::Exponents& e, double value, int as_int, bool is_int) {
+std::size_t exponent_slot(PowerExpTerms::Exponents& e, CoolPropDbl value, int as_int, bool is_int) {
     if (e.value.empty()) {
         e.value.push_back(0.0);
         e.as_int.push_back(0);
@@ -169,12 +182,12 @@ std::size_t exponent_slot(PowerExpTerms::Exponents& e, double value, int as_int,
 /// Coefficients of B_1..B_4 as polynomials in w = g*x^L for the factor x^D e^{-w}, appended to
 /// coef[0..13] (layout of PowerExpTerms::a).  B_{k+1} = x dB_k/dx + (B_1 - k) B_k, B_1 = D - L w,
 /// x d(w^j)/dx = j L w^j.  L = 0 gives the falling factorials of D.
-void append_B_polynomials(std::array<std::vector<double>, 14>& coef, double D, double L) {
-    double a[5][5] = {};
+void append_B_polynomials(std::array<std::vector<CoolPropDbl>, 14>& coef, CoolPropDbl D, CoolPropDbl L) {
+    CoolPropDbl a[5][5] = {};
     a[0][0] = 1;
     for (int k = 0; k < 4; ++k) {
         for (int j = 0; j <= k + 1; ++j) {
-            const double cur = (j <= k) ? a[k][j] : 0.0, prev = (j >= 1) ? a[k][j - 1] : 0.0;
+            const CoolPropDbl cur = (j <= k) ? a[k][j] : 0.0, prev = (j >= 1) ? a[k][j - 1] : 0.0;
             a[k + 1][j] = (j * L + (D - k)) * cur - L * prev;
         }
     }
@@ -230,38 +243,38 @@ namespace {
 /// delta^-k tau^-j together with the generic terms' contributions.  TauPoly: the terms have a
 /// tau^m part (power_exp_tau), so T_j are polynomials in z; otherwise z = 0 and T_j = b_j0.
 template <bool DeltaOnly, bool TauPoly>
-void accumulate_power_exp(const PowerExpTerms& P, double delta, double log_tau, double log_delta, HelmholtzDerivatives& derivs) {
+void accumulate_power_exp(const PowerExpTerms& P, CoolPropDbl delta, CoolPropDbl log_tau, CoolPropDbl log_delta, HelmholtzDerivatives& derivs) {
     const std::size_t N = P.n.size();
     if (N == 0) {
         return;
     }
     // delta^l and tau^m once per distinct exponent, formed exactly as the generic path forms them.
-    std::array<double, PowerExpTerms::max_distinct_exponents> delta_l{}, tau_m{};
+    std::array<CoolPropDbl, PowerExpTerms::max_distinct_exponents> delta_l{}, tau_m{};
     for (std::size_t k = 0; k < P.l.value.size(); ++k) {
-        delta_l.at(k) = P.l.is_int.at(k) ? powInt(delta, P.l.as_int.at(k)) : exp(P.l.value.at(k) * log_delta);
+        delta_l.at(k) = P.l.is_int.at(k) ? power_int(delta, P.l.as_int.at(k)) : std::exp(P.l.value.at(k) * log_delta);
     }
     if (TauPoly) {
         for (std::size_t k = 0; k < P.m.value.size(); ++k) {
-            tau_m.at(k) = (k == 0) ? 1.0 : exp(P.m.value.at(k) * log_tau);
+            tau_m.at(k) = (k == 0) ? CoolPropDbl(1) : std::exp(P.m.value.at(k) * log_tau);
         }
     }
-    const double *n = P.n.data(), *d = P.d.data(), *t = P.t.data(), *c = P.c.data(), *omega = P.omega.data();
+    const CoolPropDbl *n = P.n.data(), *d = P.d.data(), *t = P.t.data(), *c = P.c.data(), *omega = P.omega.data();
     const std::size_t *lslot = P.l_slot.data(), *mslot = P.m_slot.data();
-    const double *dl = delta_l.data(), *tm = tau_m.data();
-    const double *a10 = P.a.at(0).data(), *a11 = P.a.at(1).data(), *a20 = P.a.at(2).data(), *a21 = P.a.at(3).data(), *a22 = P.a.at(4).data(),
-                 *a30 = P.a.at(5).data(), *a31 = P.a.at(6).data(), *a32 = P.a.at(7).data(), *a33 = P.a.at(8).data(), *a40 = P.a.at(9).data(),
-                 *a41 = P.a.at(10).data(), *a42 = P.a.at(11).data(), *a43 = P.a.at(12).data(), *a44 = P.a.at(13).data();
-    const double *b10 = P.b.at(0).data(), *b11 = P.b.at(1).data(), *b20 = P.b.at(2).data(), *b21 = P.b.at(3).data(), *b22 = P.b.at(4).data(),
-                 *b30 = P.b.at(5).data(), *b31 = P.b.at(6).data(), *b32 = P.b.at(7).data(), *b33 = P.b.at(8).data(), *b40 = P.b.at(9).data(),
-                 *b41 = P.b.at(10).data(), *b42 = P.b.at(11).data(), *b43 = P.b.at(12).data(), *b44 = P.b.at(13).data();
+    const CoolPropDbl *dl = delta_l.data(), *tm = tau_m.data();
+    const CoolPropDbl *a10 = P.a.at(0).data(), *a11 = P.a.at(1).data(), *a20 = P.a.at(2).data(), *a21 = P.a.at(3).data(), *a22 = P.a.at(4).data(),
+                      *a30 = P.a.at(5).data(), *a31 = P.a.at(6).data(), *a32 = P.a.at(7).data(), *a33 = P.a.at(8).data(), *a40 = P.a.at(9).data(),
+                      *a41 = P.a.at(10).data(), *a42 = P.a.at(11).data(), *a43 = P.a.at(12).data(), *a44 = P.a.at(13).data();
+    const CoolPropDbl *b10 = P.b.at(0).data(), *b11 = P.b.at(1).data(), *b20 = P.b.at(2).data(), *b21 = P.b.at(3).data(), *b22 = P.b.at(4).data(),
+                      *b30 = P.b.at(5).data(), *b31 = P.b.at(6).data(), *b32 = P.b.at(7).data(), *b33 = P.b.at(8).data(), *b40 = P.b.at(9).data(),
+                      *b41 = P.b.at(10).data(), *b42 = P.b.at(11).data(), *b43 = P.b.at(12).data(), *b44 = P.b.at(13).data();
 
-    double s00 = 0, s10 = 0, s20 = 0, s30 = 0, s40 = 0;                                               // delta-only fields
-    double s01 = 0, s02 = 0, s03 = 0, s04 = 0, s11 = 0, s21 = 0, s31 = 0, s12 = 0, s22 = 0, s13 = 0;  // tau / mixed
+    CoolPropDbl s00 = 0, s10 = 0, s20 = 0, s30 = 0, s40 = 0;                                               // delta-only fields
+    CoolPropDbl s01 = 0, s02 = 0, s03 = 0, s04 = 0, s11 = 0, s21 = 0, s31 = 0, s12 = 0, s22 = 0, s13 = 0;  // tau / mixed
 
     // Three passes per block -- exponent, exp, accumulate -- so the exp() is isolated in a plain
     // elementwise loop (a vector exp can take it over) and the accumulation is branch-free.
     constexpr std::size_t block = 64;
-    double y[block], z[block], e[block];
+    CoolPropDbl y[block], z[block], e[block];
     for (std::size_t i0 = 0; i0 < N; i0 += block) {
         const std::size_t len = std::min(block, N - i0);
         for (std::size_t j = 0; j < len; ++j) {
@@ -271,30 +284,30 @@ void accumulate_power_exp(const PowerExpTerms& P, double delta, double log_tau, 
             e[j] = t[i] * log_tau + d[i] * log_delta - y[j] - z[j];
         }
         for (std::size_t j = 0; j < len; ++j) {
-            e[j] = n[i0 + j] * exp(e[j]);
+            e[j] = n[i0 + j] * std::exp(e[j]);
         }
         for (std::size_t j = 0; j < len; ++j) {
             const std::size_t i = i0 + j;
-            const double yi = y[j], ei = e[j];
-            const double B1 = a10[i] + yi * a11[i];
-            const double B2 = a20[i] + yi * (a21[i] + yi * a22[i]);
-            const double B3 = a30[i] + yi * (a31[i] + yi * (a32[i] + yi * a33[i]));
-            const double B4 = a40[i] + yi * (a41[i] + yi * (a42[i] + yi * (a43[i] + yi * a44[i])));
+            const CoolPropDbl yi = y[j], ei = e[j];
+            const CoolPropDbl B1 = a10[i] + yi * a11[i];
+            const CoolPropDbl B2 = a20[i] + yi * (a21[i] + yi * a22[i]);
+            const CoolPropDbl B3 = a30[i] + yi * (a31[i] + yi * (a32[i] + yi * a33[i]));
+            const CoolPropDbl B4 = a40[i] + yi * (a41[i] + yi * (a42[i] + yi * (a43[i] + yi * a44[i])));
             s00 += ei;
             s10 += ei * B1;
             s20 += ei * B2;
             s30 += ei * B3;
             s40 += ei * B4;
             if (!DeltaOnly) {
-                double T1 = b10[i], T2 = b20[i], T3 = b30[i], T4 = b40[i];
+                CoolPropDbl T1 = b10[i], T2 = b20[i], T3 = b30[i], T4 = b40[i];
                 if (TauPoly) {
-                    const double zi = z[j];
+                    const CoolPropDbl zi = z[j];
                     T1 += zi * b11[i];
                     T2 += zi * (b21[i] + zi * b22[i]);
                     T3 += zi * (b31[i] + zi * (b32[i] + zi * b33[i]));
                     T4 += zi * (b41[i] + zi * (b42[i] + zi * (b43[i] + zi * b44[i])));
                 }
-                const double eT1 = ei * T1, eT2 = ei * T2, eT3 = ei * T3;
+                const CoolPropDbl eT1 = ei * T1, eT2 = ei * T2, eT3 = ei * T3;
                 s01 += eT1;
                 s02 += eT2;
                 s03 += eT3;
