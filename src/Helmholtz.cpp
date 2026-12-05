@@ -180,14 +180,10 @@ std::array<CoolPropDbl, 4> scaled_factors(CoolPropDbl p, CoolPropDbl x1, CoolPro
     return {F1 + E1, F2 + 2 * F1 * E1 + E2, F3 + 3 * F2 * E1 + 3 * F1 * E2 + E3, F4 + 4 * F3 * E1 + 6 * F2 * E2 + 4 * F1 * E3 + E4};
 }
 
-/// Slot of exponent (value, as_int, is_int) in `e`, adding it if new; slot 0 is exponent 0 (the part
-/// is absent from u), which every absent term shares.  Returns max_distinct_exponents if the table is full.
-std::size_t exponent_slot(PowerExpTerms::Exponents& e, CoolPropDbl value, int as_int, bool is_int) {
-    if (e.value.empty()) {
-        e.value.push_back(0.0);
-        e.as_int.push_back(0);
-        e.is_int.push_back(1);
-    }
+/// Slot of exponent (value, as_int, is_int) in `e`, or max_distinct_exponents if it has none yet.
+/// Slot 0 is exponent 0 (the part is absent from u), which every absent term shares; it exists once
+/// the table is non-empty (the kernel build seeds it).
+std::size_t find_exponent_slot(const PowerExpTerms::Exponents& e, CoolPropDbl value, int as_int, bool is_int) {
     // Exact comparison on purpose: two terms share a slot only if their exponents are the same number.
     // A tolerance would merge distinct exponents and change the result.
     for (std::size_t k = 0; k < e.value.size(); ++k) {
@@ -195,9 +191,10 @@ std::size_t exponent_slot(PowerExpTerms::Exponents& e, CoolPropDbl value, int as
             return k;
         }
     }
-    if (e.value.size() == PowerExpTerms::max_distinct_exponents) {
-        return PowerExpTerms::max_distinct_exponents;
-    }
+    return PowerExpTerms::max_distinct_exponents;
+}
+/// Append exponent (value, as_int, is_int) to `e` and return its slot; the caller checks there is room.
+std::size_t add_exponent_slot(PowerExpTerms::Exponents& e, CoolPropDbl value, int as_int, bool is_int) {
     e.value.push_back(value);
     e.as_int.push_back(as_int);
     e.is_int.push_back(is_int ? 1 : 0);
@@ -243,13 +240,22 @@ void ResidualHelmholtzGeneralizedExponential::build_power_exp_kernel() {
             continue;
         }
         PowerExpTerms& P = has_tau_m ? power_exp_tau : power_exp;
+        for (PowerExpTerms::Exponents* tab : {&P.l, &P.m}) {
+            if (tab->value.empty()) add_exponent_slot(*tab, 0, 0, true);  // slot 0: exponent 0
+        }
         // delta^l is formed from (l_is_int, l_int / l_double) as in the generic path; tau^m always as exp(m ln tau).
-        const std::size_t ls = has_delta_l ? exponent_slot(P.l, el.l_double, el.l_int, el.l_is_int) : exponent_slot(P.l, 0, 0, true);
-        const std::size_t ms = has_tau_m ? exponent_slot(P.m, el.m_double, 0, false) : exponent_slot(P.m, 0, 0, true);
-        if (ls == PowerExpTerms::max_distinct_exponents || ms == PowerExpTerms::max_distinct_exponents) {
+        const CoolPropDbl lval = has_delta_l ? el.l_double : 0, mval = has_tau_m ? el.m_double : 0;
+        const int lint = has_delta_l ? el.l_int : 0;
+        const bool lisint = has_delta_l ? el.l_is_int : true, misint = !has_tau_m;
+        constexpr std::size_t full = PowerExpTerms::max_distinct_exponents;
+        std::size_t ls = find_exponent_slot(P.l, lval, lint, lisint), ms = find_exponent_slot(P.m, mval, 0, misint);
+        // Check both tables before adding to either, so a term that goes generic reserves no slot.
+        if ((ls == full && P.l.value.size() == full) || (ms == full && P.m.value.size() == full)) {
             generic_terms.push_back(i);  // out of exponent slots: still correct, just not precomputed
             continue;
         }
+        if (ls == full) ls = add_exponent_slot(P.l, lval, lint, lisint);
+        if (ms == full) ms = add_exponent_slot(P.m, mval, 0, misint);
         P.n.push_back(el.n);
         P.d.push_back(el.d);
         P.t.push_back(el.t);
@@ -460,11 +466,13 @@ void ResidualHelmholtzGeneralizedExponential::all(const CoolPropDbl& tau, const 
         ndteu = ni * exp(ti * log_tau + di * log_delta + u);
 
         // Scaled factors by the product rule (scaled_factors): no cancellation at small delta.
-        const CoolPropDbl delta2 = delta * delta, tau2 = tau * tau;
+        // x_j = delta^j u^(j), multiplied up from the derivative so a zero derivative stays zero even
+        // where delta^j itself would overflow.
         const auto [B_delta, B_delta2, B_delta3, B_delta4] =
-          scaled_factors(di, delta * du_ddelta, delta2 * d2u_ddelta2, delta2 * delta * d3u_ddelta3, delta2 * delta2 * d4u_ddelta4);
+          scaled_factors(di, delta * du_ddelta, delta * (delta * d2u_ddelta2), delta * (delta * (delta * d3u_ddelta3)),
+                         delta * (delta * (delta * (delta * d4u_ddelta4))));
         const auto [B_tau, B_tau2, B_tau3, B_tau4] =
-          scaled_factors(ti, tau * du_dtau, tau2 * d2u_dtau2, tau2 * tau * d3u_dtau3, tau2 * tau2 * d4u_dtau4);
+          scaled_factors(ti, tau * du_dtau, tau * (tau * d2u_dtau2), tau * (tau * (tau * d3u_dtau3)), tau * (tau * (tau * (tau * d4u_dtau4))));
 
         derivs.alphar += ndteu;
 
@@ -588,9 +596,9 @@ void ResidualHelmholtzGeneralizedExponential::all_deltaonly(const CoolPropDbl& t
         ndteu = ni * exp(ti * log_tau + di * log_delta + u);
 
         // Same product-rule factors as all() (scaled_factors).
-        const CoolPropDbl delta2 = delta * delta;
         const auto [B_delta, B_delta2, B_delta3, B_delta4] =
-          scaled_factors(di, delta * du_ddelta, delta2 * d2u_ddelta2, delta2 * delta * d3u_ddelta3, delta2 * delta2 * d4u_ddelta4);
+          scaled_factors(di, delta * du_ddelta, delta * (delta * d2u_ddelta2), delta * (delta * (delta * d3u_ddelta3)),
+                         delta * (delta * (delta * (delta * d4u_ddelta4))));
 
         derivs.alphar += ndteu;
         derivs.dalphar_ddelta += ndteu * B_delta;
