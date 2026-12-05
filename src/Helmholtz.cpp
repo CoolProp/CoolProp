@@ -188,6 +188,8 @@ std::size_t exponent_slot(PowerExpTerms::Exponents& e, CoolPropDbl value, int as
         e.as_int.push_back(0);
         e.is_int.push_back(1);
     }
+    // Exact comparison on purpose: two terms share a slot only if their exponents are the same number.
+    // A tolerance would merge distinct exponents and change the result.
     for (std::size_t k = 0; k < e.value.size(); ++k) {
         if (e.is_int.at(k) == static_cast<char>(is_int) && (is_int ? e.as_int.at(k) == as_int : e.value.at(k) == value)) {
             return k;
