@@ -342,6 +342,22 @@ recorded history of finished or abandoned work were dropped (they remain in
   a pure-R32/pure-R1234yf "split").  Measure with a sweep over many
   mixtures, not the six blends a fix was tuned on: a threshold rule fitted
   on six blends recovered only half the misses over 203.
+- **A mixture test that fails on one platform only is usually a knife edge
+  that rounding tips, not a wrong value.**  COO-242: the envelope-guided PQ
+  flash failed on CI x86-64 after a change that moved alpha^r by ~1e-13.
+  The cause was near-duplicate phase-envelope points (refine()'s
+  `rho *= factor` sweep overshooting its end by ULPs), which made the
+  4-point `CubicInterp` seed amplified rounding noise.  The same build had
+  passed elsewhere only by luck.  Method that found it: build the branch in
+  `docker run --platform linux/amd64 ubuntu:26.04` (add
+  `-march=x86-64-v3` to match the CI runner, see above).  Dump the Helmholtz
+  values bit for bit on both platforms; they agreed to 6e-15.  Sweep the
+  input by k·1e-13 and count fallbacks (branch: 79/909 on x86, 0/909 on macOS;
+  master: 0/909 on x86).  Then trace the solver: the seed already differed, so the
+  envelope was compared next.  The L1*=0 critical-point tracer had the same
+  class of fragility (COO-156): one late failure discarded every point
+  found, and a stale theta after a failed Newton step could record one
+  critical point twice.
 
 ## Fluid data, superancillaries and transport
 

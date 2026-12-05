@@ -406,10 +406,14 @@ void PhaseEnvelopeRoutines::refine(HelmholtzEOSMixtureBackend& HEOS, const std::
         }
 
         int failure_count = 0;
-        // Geometric density sweep (factor = (end/start)^(1/N)); ~N
-        // iterations, no FP accumulation issue worth converting.
-        for (double rhomolar_vap = rhomolar_vap_start * factor; rhomolar_vap < rhomolar_vap_end; rhomolar_vap *= factor) {  // NOLINT(cert-flp30-c)
-            IO.rhomolar_vap = rhomolar_vap;
+        // Geometric density sweep: the N-1 interior densities start*factor^k, k = 1..N-1, counted
+        // rather than compared against the end.  The loop used to run while rho < end with
+        // rho *= factor; after N products rho is within a few ULPs of end and falls below it
+        // depending on how pow and the products round, which inserted a copy of the end point.
+        // The envelope-guided flashes interpolate through 4-point stencils, and a near-duplicate
+        // node makes those weights amplify rounding noise into the seed (Linear COO-242).
+        for (int k = 1; k < N; ++k) {
+            IO.rhomolar_vap = rhomolar_vap_start * pow(factor, k);
             IO.x.resize(IO.y.size());
             if (i < env.T.size() - 3) {
                 IO.T = CubicInterp(env.rhomolar_vap, env.T, i, i + 1, i + 2, i + 3, IO.rhomolar_vap);
