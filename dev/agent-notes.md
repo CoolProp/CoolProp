@@ -12,6 +12,15 @@ recorded history of finished or abandoned work were dropped (they remain in
 
 ## Build, CI and tooling
 
+- **Catch2 tests go inside the `ENABLE_CATCH` guard.** `src/Tests/CoolProp-Tests.cpp`
+  is one `#if defined(ENABLE_CATCH)` block ending in the file's last `#endif`,
+  and non-Catch targets (the Python nanobind module, the docs build) compile it
+  too.  A `TEST_CASE` appended after that `#endif` builds fine in
+  `CatchTestRunner`, so preflight passes, but breaks every wheel and the docs
+  build: PR #3617 did this and broke master.  Append new tests *before* the
+  final `#endif`.  To check, compile the file with the `CatchTestRunner` flags
+  from `build_catch/compile_commands.json`, minus `-DENABLE_CATCH`, plus
+  `-fsyntax-only`.
 - **clang-format CI diffs against the live PR base.** `dev/ci/clang-format.sh`
   formats every file differing between `pull_request.base.sha` and HEAD, so a
   branch cut from a stale master inherits failures from misformatted files
