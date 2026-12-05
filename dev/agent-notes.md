@@ -206,11 +206,14 @@ recorded history of finished or abandoned work were dropped (they remain in
   powers of delta cancel near the peak, powers of delta - epsilon at small
   delta.  Anything that edits `elements` or the `*_in_u` flags after
   `finish()` must call it again; `add_*` only clears `finished`, which
-  `all()`/`all_deltaonly()` check.
+  `all()`/`all_deltaonly()` check.  `finish()` recomputes `l_is_int` but not
+  `l_int`: edit both together (or rebuild the term with `add_*`), or an
+  integer l keeps its old `powInt` power.
 - **Multicomplex derivatives inherit the cancellation of the expression.**
   No step error, but `exp(d*log(delta))` makes the n-th delta-derivative a
   sum of O(delta^(d-n)) pieces (4th at delta = 1e-3: ~1e-7 relative off), so
-  `one_mcx` forms integer powers by multiplication (`mcx_pow`).  The product
+  `one_mcx` forms integer powers 0..64 by multiplication (`mcx_pow`; other
+  exponents still go through exp/log).  The product
   rule then cancels where a B factor vanishes (Water's d = l = 6, t = 50
   term, ~3e18 at tau = 2.5, delta = 1: a few ulps of 2e19).  Compare against
   multicomplex with a piece-size tolerance (`piece_scale` in

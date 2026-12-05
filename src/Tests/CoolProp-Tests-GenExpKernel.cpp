@@ -735,6 +735,29 @@ TEST_CASE("Generalized-exponential kernel/fallback boundary and odd term shapes 
     }
 }
 
+TEST_CASE("Generalized-exponential term that goes generic reserves no exponent slot", "[helmholtz][genexp]") {
+    // Fill the tau^m table (slot 0 + 15 distinct m), then add a term with a new m AND a new l: it must
+    // go to the generic path without taking a delta^l slot that no kernel term uses.
+    ResidualHelmholtzGeneralizedExponential phi;
+    std::vector<CoolPropDbl> n, d, t, l, m;
+    for (int k = 0; k < 15; ++k) {
+        n.push_back(0.01);
+        d.push_back(1);
+        t.push_back(0.5);
+        l.push_back(1);
+        m.push_back(0.5 + 0.25 * k);
+    }
+    phi.add_Lemmon2005(n, d, t, l, m);
+    phi.add_Lemmon2005({0.01}, {1}, {0.5}, {3}, {9.75});  // new m (table full) and new l = 3
+    phi.finish();
+    REQUIRE(phi.generic_terms.size() == 1);
+    CHECK(phi.power_exp_tau.m.value.size() == ResidualHelmholtzGeneralizedExponential::PowerExpTerms::max_distinct_exponents);
+    for (const CoolPropDbl lv : phi.power_exp_tau.l.value) {
+        CHECK(lv != 3);
+    }
+    CHECK(phi.power_exp_tau.l.value.size() == 2);  // slot 0 and l = 1
+}
+
 TEST_CASE("Generalized-exponential term with no elements gives zeros", "[helmholtz][genexp]") {
     ResidualHelmholtzGeneralizedExponential phi;
     HelmholtzDerivatives full, donly;

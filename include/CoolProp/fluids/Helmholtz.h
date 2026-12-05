@@ -584,6 +584,9 @@ class ResidualHelmholtzGeneralizedExponential : public BaseHelmholtzTerm
     };
 
     void finish() {
+        // Invalidate first: if the rebuild below throws (allocation), the next all() rebuilds rather
+        // than reading a half-built kernel.
+        finished = false;
         n.resize(elements.size());
         d.resize(elements.size());
         t.resize(elements.size());
