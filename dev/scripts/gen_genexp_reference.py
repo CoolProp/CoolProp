@@ -11,7 +11,8 @@ These are the accuracy reference.  The multicomplex check in the same test file 
 errors but inherits the cancellation of the expression it differentiates, so it runs with a
 piece-size tolerance.
 
-    python dev/scripts/gen_genexp_reference.py
+    python dev/scripts/gen_genexp_reference.py               # fluid and departure-function anchors
+    python dev/scripts/gen_genexp_reference.py --synthetic   # synthetic models (C++ builders + anchors)
 """
 import json
 import pathlib
@@ -84,7 +85,98 @@ POINTS = [(1.3, 1e-3), (0.8, 0.05), (1.0, 1e-6), (1.0, 1e-4)]
 FLUIDS = ["R134a", "Water", "R125", "Methanol", "Fluorine", "Hydrogen", "DimethylEther"]
 DEPARTURES = ["Argon-CarbonDioxide", "Methane-Ethane", "CarbonDioxide-Hydrogen-Beckmueller2021"]
 
-for name, departure, ar in [(f, False, alphar_genexp(f)) for f in FLUIDS] + [(dname, True, alphar_departure(dname)) for dname in DEPARTURES]:
+def print_anchors():
+  for name, departure, ar in [(f, False, alphar_genexp(f)) for f in FLUIDS] + [(dname, True, alphar_departure(dname)) for dname in DEPARTURES]:
     for tau, delta in POINTS:
         vals = [diff(ar, (mpf(tau), mpf(delta)), (nt, nd)) for _, nt, nd in FIELDS]
         print(f'  {{"{name}", {str(departure).lower()}, {tau!r}, {delta!r}, {{' + ", ".join(mp.nstr(v, 17, min_fixed=0, max_fixed=0) for v in vals) + "}},")
+
+
+# ---------------------------------------------------------------------------------------------------
+# Synthetic models: the kernel/fallback boundary and the term shapes no shipped fluid has (exponent
+# slots full and overflowing, non-integer l and m, zero coefficients).  Defined once here; with
+# --synthetic this prints both the C++ builders and their anchors for the test file.
+def synthetic_models():
+    from fractions import Fraction
+    models = []
+    def power_terms(K):
+        n = [(-1) ** k * 0.1 / k for k in range(1, K + 1)] + [0.3, -0.2]
+        d = [1 + k % 4 for k in range(1, K + 1)] + [1, 2]
+        t = [0.3 + 0.17 * k for k in range(1, K + 1)] + [0.5, 1.25]
+        l = [float(k) for k in range(1, K + 1)] + [0.0, 0.0]
+        return [("Power", dict(n=n, d=d, t=t, l=l))]
+    # 15 distinct nonzero l: every slot used, nothing generic.  16: one term past the limit.
+    models.append(("l-slots-full-15", 0, power_terms(15)))
+    models.append(("l-slots-overflow-16", 1, power_terms(16)))
+    # Non-integer l (exp(l ln delta) path) and non-integer m, mixed with one Gaussian (generic).
+    models.append(("non-integer-exponents", 1, [
+        ("Exponential", dict(n=[0.4, -0.25], d=[2, 1], t=[1.1, 0.6], g=[0.7, 1.3], l=[1.5, 2.25])),
+        ("Lemmon2005", dict(n=[0.15, -0.35], d=[3, 1], t=[0.4, 2.2], l=[1.0, 2.0], m=[1.3, 0.75])),
+        ("Gaussian", dict(n=[0.05], d=[2], t=[1.5], eta=[1.2], epsilon=[0.8], beta=[1.1], gamma=[1.05])),
+    ]))
+    # 16 distinct non-integer m: the tau table overflows while the delta table does not.
+    models.append(("m-slots-overflow-16", 1, [
+        ("Lemmon2005", dict(n=[(-1) ** k * 0.05 * (1 + k % 3) for k in range(16)], d=[1 + k % 3 for k in range(16)],
+                            t=[0.25 + 0.1 * k for k in range(16)], l=[1.0 + k % 2 for k in range(16)], m=[0.5 + 0.25 * k for k in range(16)])),
+    ]))
+    # Zero coefficients: n = 0, and Gaussian / GERG-2008 parts with eta = beta = 0, which reduce to power
+    # terms and so belong in the kernel.
+    models.append(("zero-coefficients", 0, [
+        ("Power", dict(n=[0.0, 0.2], d=[1, 2], t=[0.5, 1.5], l=[0.0, 1.0])),
+        ("Gaussian", dict(n=[0.1], d=[2], t=[0.75], eta=[0.0], epsilon=[0.7], beta=[0.0], gamma=[1.1])),
+        ("GERG2008Gaussian", dict(n=[-0.3], d=[1], t=[1.2], eta=[0.0], epsilon=[0.4], beta=[0.0], gamma=[0.9])),
+    ]))
+    return models
+
+
+def synthetic_alphar(blocks):
+    terms = []
+    for kind, p in blocks:
+        M = lambda k: [mpf(v) for v in p[k]]
+        if kind == "Power":
+            for n, d, t, l in zip(M("n"), M("d"), M("t"), M("l")):
+                terms.append((n, d, t, (lambda l: (lambda tau, delta: -delta**l if l > 0 else 0))(l)))
+        elif kind == "Exponential":
+            for n, d, t, g, l in zip(M("n"), M("d"), M("t"), M("g"), M("l")):
+                terms.append((n, d, t, (lambda g, l: (lambda tau, delta: -g * delta**l if l > 0 else 0))(g, l)))
+        elif kind == "Lemmon2005":
+            for n, d, t, l, m in zip(M("n"), M("d"), M("t"), M("l"), M("m")):
+                terms.append((n, d, t, (lambda l, m: (lambda tau, delta: (-delta**l if l > 0 else 0) + (-tau**m if m != 0 else 0)))(l, m)))
+        elif kind == "Gaussian":
+            for n, d, t, e, eps, b, g in zip(M("n"), M("d"), M("t"), M("eta"), M("epsilon"), M("beta"), M("gamma")):
+                terms.append((n, d, t, (lambda e, eps, b, g: (lambda tau, delta: -e * (delta - eps)**2 - b * (tau - g)**2))(e, eps, b, g)))
+        elif kind == "GERG2008Gaussian":
+            for n, d, t, e, eps, b, g in zip(M("n"), M("d"), M("t"), M("eta"), M("epsilon"), M("beta"), M("gamma")):
+                terms.append((n, d, t, (lambda e, eps, b, g: (lambda tau, delta: -e * (delta - eps)**2 - b * (delta - g)))(e, eps, b, g)))
+    return lambda tau, delta: sum(n * delta**d * tau**t * exp(u(tau, delta)) for n, d, t, u in terms)
+
+
+def cpp_list(v):
+    return "{" + ", ".join(repr(float(x)) for x in v) + "}"
+
+
+SYNTHETIC_POINTS = [(1.0, 1e-6), (1.3, 1e-3), (0.8, 0.5), (1.1, 1.2)]
+ADDERS = {"Power": ("add_Power", ["n", "d", "t", "l"]), "Exponential": ("add_Exponential", ["n", "d", "t", "g", "l"]),
+          "Lemmon2005": ("add_Lemmon2005", ["n", "d", "t", "l", "m"]),
+          "Gaussian": ("add_Gaussian", ["n", "d", "t", "eta", "epsilon", "beta", "gamma"]),
+          "GERG2008Gaussian": ("add_GERG2008Gaussian", ["n", "d", "t", "eta", "epsilon", "beta", "gamma"])}
+
+
+def print_synthetic():
+    print("// Generated by dev/scripts/gen_genexp_reference.py --synthetic")
+    print("const std::vector<SyntheticModel> synthetic_models = {")
+    for name, expected_generic, blocks in synthetic_models():
+        calls = " ".join(f"p.{ADDERS[k][0]}(" + ", ".join(cpp_list(par[a]) for a in ADDERS[k][1]) + ");" for k, par in blocks)
+        ar = synthetic_alphar(blocks)
+        anchors = []
+        for tau, delta in SYNTHETIC_POINTS:
+            vals = [diff(ar, (mpf(tau), mpf(delta)), (nt, nd)) for _, nt, nd in FIELDS]
+            anchors.append(f"{{{tau!r}, {delta!r}, {{" + ", ".join(mp.nstr(v, 17, min_fixed=0, max_fixed=0) for v in vals) + "}}")
+        print(f'  {{"{name}", {expected_generic}, [](ResidualHelmholtzGeneralizedExponential& p) {{ {calls} }},')
+        print("   {" + ",\n    ".join(anchors) + "}},")
+    print("};")
+
+
+if __name__ == "__main__":
+    import sys
+    print_synthetic() if "--synthetic" in sys.argv else print_anchors()
