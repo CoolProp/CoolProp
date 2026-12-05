@@ -1064,6 +1064,12 @@ double AbstractState::dBvirial_dT() {
 double AbstractState::dCvirial_dT() {
     return calc_dCvirial_dT();
 }
+double AbstractState::d2Bvirial_dT2() {
+    return calc_d2Bvirial_dT2();
+}
+double AbstractState::d2Cvirial_dT2() {
+    return calc_d2Cvirial_dT2();
+}
 double AbstractState::compressibility_factor() {
     return calc_compressibility_factor();
 }

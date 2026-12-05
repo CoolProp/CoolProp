@@ -47,6 +47,13 @@ class DepartureFunction
         phi.all_deltaonly(tau, delta, _derivs);
     }
 
+    /// Zero-density Taylor coefficients of this binary departure function.  The
+    /// departure function is a GenExp, so this routes through GenExp's exact
+    /// closed form (or its delta->0 fallback) -- see virial_coeffs_of().
+    VirialCoeffs virial_coeffs(double tau) {
+        return virial_coeffs_of(phi, tau);
+    }
+
     double alphar() {
         return derivs.alphar;
     };
@@ -334,6 +341,21 @@ class ExcessTerm
     }
     HelmholtzDerivatives all_deltaonly(double tau, double delta, const std::vector<CoolPropDbl>& x) {
         return get_deriv_nocomp_notcached_deltaonly(x, tau, delta);
+    }
+    /// Composition-weighted zero-density Taylor coefficients of the excess
+    /// (departure) contribution: sum_{i<j} x_i x_j F_ij * departure_ij virials.
+    /// Mirrors get_deriv_nocomp_notcached() but for the virial coefficients.
+    VirialCoeffs virial_coeffs(double tau, const std::vector<CoolPropDbl>& x) {
+        VirialCoeffs vc;
+        if (N == 0) {
+            return vc;
+        }
+        for (std::size_t i = 0; i < N - 1; i++) {
+            for (std::size_t j = i + 1; j < N; j++) {
+                vc += DepartureFunctionMatrix.at(i).at(j)->virial_coeffs(tau) * (x.at(i) * x.at(j) * F.at(i).at(j));
+            }
+        }
+        return vc;
     }
     double get_deriv_nocomp_cached(const std::vector<CoolPropDbl>& x, std::size_t itau, std::size_t idelta) {
         // If Excess term is not being used, return zero

@@ -597,6 +597,23 @@ class CubicResidualHelmholtz : public ResidualHelmholtz
         a.d4alphar_ddelta4 = psi_minus[4] - tau_times_a[0] / den * psi_plus[4];
         return a;
     }
+    /// Zero-density Taylor coefficients for a cubic EOS.  CubicResidualHelmholtz
+    /// overrides all() (it does not use the CS/Excess term containers the base
+    /// virial_coeffs() sums over), so it must also override virial_coeffs or
+    /// Bvirial/Cvirial would silently be zero.  Generalized cubics are analytic
+    /// at delta=0 (alphar ~ log-of-linear-in-delta, no 1/delta), so the residual
+    /// derivatives are read directly AT delta=0 -- exact, no delta=1e-12.
+    VirialCoeffs virial_coeffs(HelmholtzEOSMixtureBackend& HEOS, const std::vector<CoolPropDbl>& mole_fractions, double tau) override {
+        HelmholtzDerivatives d = all(HEOS, mole_fractions, tau, 0.0, false);
+        VirialCoeffs vc;
+        vc.c1 = d.dalphar_ddelta;
+        vc.c2 = 0.5 * d.d2alphar_ddelta2;
+        vc.dc1_dtau = d.d2alphar_ddelta_dtau;
+        vc.dc2_dtau = 0.5 * d.d3alphar_ddelta2_dtau;
+        vc.d2c1_dtau2 = d.d3alphar_ddelta_dtau2;
+        vc.d2c2_dtau2 = 0.5 * d.d4alphar_ddelta2_dtau2;
+        return vc;
+    }
     CoolPropDbl dalphar_dxi(HelmholtzEOSMixtureBackend& HEOS, std::size_t i, x_N_dependency_flag xN_flag) override {
         return ACB->get_cubic()->d_alphar_dxi(HEOS.tau(), HEOS.delta(), HEOS.get_mole_fractions_doubleref(), 0, 0, i, xN_flag == XN_INDEPENDENT);
     }
