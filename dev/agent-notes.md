@@ -196,9 +196,11 @@ recorded history of finished or abandoned work were dropped (they remain in
   Gaussian terms (and terms past the 15-distinct-exponent limit) stay per
   term, with factors from the product rule (`scaled_factors`: exact falling
   factorials times complete Bell polynomials of x_j = delta^j u^(j)).  Never
-  go back to the chain B_{k+1} = delta*B_k' + (B_1 - k)*B_k: for d < k it
-  builds a small B_k from O(1) differences, and at delta = 1e-6 it lost all
-  digits of d4alphar_ddelta4 (Hydrogen: -38.8 vs the true -3.38; all 137
+  evaluate the chain B_{k+1} = delta*B_k' + (B_1 - k)*B_k numerically per
+  term again (applying it to polynomial coefficients, as
+  `append_B_polynomials` does, is exact): for d < k it builds a small B_k
+  from O(1) differences, and at delta = 1e-6 it lost all digits of
+  d4alphar_ddelta4 (Hydrogen at tau = 1.377: -38.8 vs the true -3.38; all 137
   fluids and 32 departure functions now agree with 60-digit mpmath to
   ~1e-11).  Don't expand Gaussian factors in one polynomial variable either:
   powers of delta cancel near the peak, powers of delta - epsilon at small

@@ -10,7 +10,7 @@
 //     departure functions, with a tight tolerance: 1e-12 relative plus 1e-14 of the same derivative
 //     with every n_i replaced by |n_i|.  This is the accuracy check.  At small delta the delta
 //     factors of terms with d < 4 nearly cancel; the former per-term chain lost up to all digits of
-//     the 4th delta-derivative at delta = 1e-6 (Hydrogen: -38.8 against the true -3.38), for Power
+//     the 4th delta-derivative at delta = 1e-6 (Hydrogen at tau = 1.377: -38.8 against the true -3.38), for Power
 //     and Gaussian terms alike, and master fails these anchors.  Hydrogen and DimethylEther are here
 //     because their Gaussians matter at low density; Water's (eta = 20) do not.
 //   * Multicomplex differentiation of one_mcx(), on a (tau, delta) grid down to delta = 1e-3.  It
@@ -121,7 +121,9 @@ double piece_scale(const ResidualHelmholtzGeneralizedExponential& phi, double ta
 }
 
 bool close(double got, double ref, double magnitude) {
-    return std::abs(got - ref) <= 1e-12 * std::abs(ref) + 1e-14 * std::abs(magnitude);  // a NaN fails
+    // The magnitude comes from the code under test (with |n|), so a non-finite one must fail, not widen
+    // the tolerance; a NaN anywhere fails the comparison.
+    return std::isfinite(magnitude) && std::abs(got - ref) <= 1e-12 * std::abs(ref) + 1e-14 * std::abs(magnitude);
 }
 
 // One fluid per term kind the kernel has to classify, with how many terms must stay generic.
@@ -642,8 +644,9 @@ TEST_CASE("Generalized-exponential alphar derivatives at low delta match 50-digi
     for (const Anchor& a : anchors) {
         ResidualHelmholtzGeneralizedExponential phi = a.departure ? genexp_of_departure(a.name) : genexp_of(a.name);
         ResidualHelmholtzGeneralizedExponential phi_abs = with_abs_n(phi);
-        HelmholtzDerivatives got, mag;
+        HelmholtzDerivatives got, mag, donly;
         phi.all(a.tau, a.delta, got);
+        phi.all_deltaonly(a.tau, a.delta, donly);  // the density-solver path, checked against the same references
         phi_abs.all(a.tau, a.delta, mag);
         for (std::size_t q = 0; q < fields.size(); ++q) {
             const Field& fd = fields.at(q);
@@ -652,6 +655,11 @@ TEST_CASE("Generalized-exponential alphar derivatives at low delta match 50-digi
             const double ref = a.value.at(q);
             CAPTURE(a.name, a.tau, a.delta, fd.name, g, ref, m);
             CHECK(close(g, ref, m));
+            if (fd.ntau == 0) {
+                const auto gd = static_cast<double>(donly.*fd.member);
+                CAPTURE(gd);
+                CHECK(close(gd, ref, m));
+            }
         }
     }
 }
