@@ -18,9 +18,10 @@ recorded history of finished or abandoned work were dropped (they remain in
   too.  A `TEST_CASE` appended after that `#endif` builds fine in
   `CatchTestRunner`, so preflight passes, but breaks every wheel and the docs
   build: PR #3617 did this and broke master.  Append new tests *before* the
-  final `#endif`.  Preflight's `catch-guard` step now compiles changed test
-  sources that way (`dev/ci/check-catch-guard-compile.py`, which also takes
-  every test source at once: about 20 s on 8 cores).
+  final `#endif`, and keep `#include <catch2/...>` inside the guard too.
+  Preflight's `catch-guard` step compiles changed sources that way, also
+  dropping the Catch2/multicomplex include dirs (`dev/ci/check-catch-guard-compile.py`;
+  `--all` checks all 117 `CatchTestRunner` sources in about 35 s on 8 cores).
 - **clang-format CI diffs against the live PR base.** `dev/ci/clang-format.sh`
   formats every file differing between `pull_request.base.sha` and HEAD, so a
   branch cut from a stale master inherits failures from misformatted files

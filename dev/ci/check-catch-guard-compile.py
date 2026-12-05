@@ -1,24 +1,34 @@
 #!/usr/bin/env python3
-"""Compile Catch2 test sources without ENABLE_CATCH, the way non-Catch targets do.
+"""Compile Catch2-built sources the way non-Catch targets do: without ENABLE_CATCH.
 
-CoolProp's test sources wrap their Catch2 code in ``#if defined(ENABLE_CATCH)``
-because non-Catch targets (the Python module, the docs build) compile them too.
-A TEST_CASE left outside that guard still builds in CatchTestRunner, so the
-Catch build cannot see the mistake (PR #3617 broke master this way).  This
-script takes each given source file that contains a Catch2 test macro, looks up
-its compile command in compile_commands.json, drops -DENABLE_CATCH and the
-output arguments, and runs it with -fsyntax-only.
+CoolProp hides its Catch2 code behind ``#if ENABLE_CATCH`` because non-Catch
+targets (the Python module, the docs build) compile the same sources and
+headers.  Catch code left outside the guard still builds in CatchTestRunner, so
+that build cannot see the mistake (PR #3617 broke master this way).
 
-Usage: check-catch-guard-compile.py <compile_commands.json> <file>...
+For each source to check, this takes its CatchTestRunner command from
+compile_commands.json and removes what only CatchTestRunner has: the
+ENABLE_CATCH define and the Catch2 / multicomplex include directories (both
+CatchTestRunner-only in CMakeLists.txt).  It also drops the output and
+dependency-file arguments, then runs the command with -fsyntax-only.
 
-Fail-closed: a test source with no compile command, a compile command that
-never defined ENABLE_CATCH, or a compiler that cannot be started is an error,
-not a skip.  Files without Catch2 test macros are ignored.
+Which sources:
+  * a changed source whose compile command defines ENABLE_CATCH;
+  * every such source, when a changed header mentions ENABLE_CATCH or catch2
+    (TestObjects.h and fluids/Helmholtz.h have guarded blocks that library
+    sources include), or with --all.
 
-Exit status: 0 if every checked file compiles, 1 if any does not, 2 on usage
-errors.
+Fail-closed: a changed source that mentions Catch2 but has no compile command,
+a command that cannot be checked reliably (response files, precompiled
+headers, no ENABLE_CATCH define), or a compiler that cannot be started is an
+error, not a skip.  Changed files that have nothing to do with Catch2 are
+ignored.
+
+Usage: check-catch-guard-compile.py [--jobs N] [--all] <compile_commands.json> [file...]
+Exit status: 0 all checked sources compile, 1 otherwise, 2 usage error.
 """
 
+import argparse
 import json
 import os
 import re
@@ -27,12 +37,28 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
-TEST_MACRO = re.compile(r"^\s*(TEST_CASE|TEST_CASE_METHOD|TEMPLATE_TEST_CASE|SCENARIO)\s*\(", re.MULTILINE)
+HEADER_EXT = (".h", ".hh", ".hpp", ".hxx", ".ipp", ".inl")
+SOURCE_EXT = (".c", ".cc", ".cpp", ".cxx")
+# Anything that marks a file as Catch-related, for the fail-closed "no compile
+# command" error and for headers that trigger a full check
+CATCH_MENTION = re.compile(
+    r"ENABLE_CATCH|catch2/|\bCatch::|^\s*(?:TEST_CASE\w*|TEMPLATE_\w*TEST_CASE\w*|SCENARIO\w*|"
+    r"METHOD_AS_TEST_CASE|REGISTER_TEST_CASE|CATCH_\w+)\s*\(",
+    re.MULTILINE,
+)
+# Include directories only CatchTestRunner gets (CMakeLists.txt: Catch2::Catch2WithMain
+# and the multicomplex target_include_directories)
+CATCH_ONLY_INCLUDE = re.compile(r"catch2|multicomplex", re.IGNORECASE)
+INCLUDE_FLAGS = ("-I", "-isystem", "-iquote", "-idirafter")
+OUTPUT_FLAGS = ("-o", "-MF", "-MT", "-MQ")
 
 
-def has_tests(path):
-    with open(path, encoding="utf-8", errors="replace") as f:
-        return TEST_MACRO.search(f.read()) is not None
+def mentions_catch(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return CATCH_MENTION.search(f.read()) is not None
+    except OSError:
+        return False
 
 
 def command_args(entry):
@@ -42,72 +68,124 @@ def command_args(entry):
 
 
 def strip_catch(args):
-    """Drop -DENABLE_CATCH, -o <out> and dependency-file output; add -fsyntax-only."""
-    out, saw_catch, skip_next = [], False, False
-    for a in args:
-        if skip_next:
-            skip_next = False
-            continue
-        if a in ("-o", "-MF", "-MT", "-MQ"):
-            skip_next = True
-            continue
-        if a in ("-MD", "-MMD"):
-            continue
-        if a == "-DENABLE_CATCH" or a.startswith("-DENABLE_CATCH="):
+    """Return (args for a non-Catch syntax check, saw ENABLE_CATCH, reason it cannot be checked or None)."""
+    out, saw_catch = [], False
+    i = 0
+    while i < len(args):
+        a = args[i]
+        nxt = args[i + 1] if i + 1 < len(args) else ""
+        if a.startswith("@"):
+            return out, saw_catch, "uses a response file, whose contents are not inspected"
+        if a in ("-include-pch", "-include") or "cmake_pch" in a:
+            return out, saw_catch, "uses a forced include or precompiled header, which may carry Catch2"
+        # ENABLE_CATCH define, in any spelling
+        if re.fullmatch(r"[-/]DENABLE_CATCH(=.*)?", a):
             saw_catch = True
+            i += 1
+            continue
+        if a in ("-D", "/D") and re.fullmatch(r"ENABLE_CATCH(=.*)?", nxt):
+            saw_catch = True
+            i += 2
+            continue
+        # Catch-only include directories, split or joined
+        if a in INCLUDE_FLAGS:
+            if CATCH_ONLY_INCLUDE.search(nxt):
+                i += 2
+                continue
+            out += [a, nxt]
+            i += 2
+            continue
+        joined = next((f for f in INCLUDE_FLAGS if a.startswith(f) and len(a) > len(f)), None)
+        if joined and CATCH_ONLY_INCLUDE.search(a[len(joined):]):
+            i += 1
+            continue
+        # Outputs and dependency files: a syntax check writes neither
+        if a in OUTPUT_FLAGS:
+            i += 2
+            continue
+        if any(a.startswith(f) and len(a) > len(f) for f in OUTPUT_FLAGS) or a in ("-MD", "-MMD") or a.startswith("/Fo"):
+            i += 1
             continue
         out.append(a)
-    return out + ["-fsyntax-only"], saw_catch
+        i += 1
+    return out + ["-fsyntax-only"], saw_catch, None
 
 
 def main(argv):
-    if len(argv) < 2:
-        print(__doc__, file=sys.stderr)
-        return 2
-    db_path, files = argv[0], argv[1:]
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--jobs", type=int, default=os.cpu_count() or 2)
+    ap.add_argument("--all", action="store_true", help="check every ENABLE_CATCH source in the database")
+    ap.add_argument("db")
+    ap.add_argument("files", nargs="*")
+    opts = ap.parse_args(argv)
     try:
-        with open(db_path, encoding="utf-8") as f:
+        with open(opts.db, encoding="utf-8") as f:
             db = json.load(f)
     except (OSError, ValueError) as e:
-        print(f"cannot read {db_path}: {e}", file=sys.stderr)
+        print(f"cannot read {opts.db}: {e}", file=sys.stderr)
         return 2
-    by_file = {}
+
+    entries = {}  # realpath -> (entry, args)
     for entry in db:
         p = os.path.realpath(os.path.join(entry["directory"], entry["file"]))
-        by_file.setdefault(p, entry)
+        entries.setdefault(p, (entry, command_args(entry)))
 
-    jobs, problems = [], []
-    for f in files:
-        if not os.path.isfile(f) or not has_tests(f):
+    def defines_catch(args):
+        return any(re.fullmatch(r"[-/]DENABLE_CATCH(=.*)?", a) for a in args) or any(
+            a in ("-D", "/D") and re.fullmatch(r"ENABLE_CATCH(=.*)?", b) for a, b in zip(args, args[1:])
+        )
+
+    catch_sources = {p for p, (_, args) in entries.items() if defines_catch(args)}
+    problems, selected, full = [], set(), opts.all
+    for f in opts.files:
+        if not os.path.isfile(f):
             continue
-        entry = by_file.get(os.path.realpath(f))
-        if entry is None:
-            problems.append(f"{f}: has Catch2 tests but no entry in {db_path}")
-            continue
-        args, saw_catch = strip_catch(command_args(entry))
-        if not saw_catch:
-            problems.append(f"{f}: its compile command does not define ENABLE_CATCH, so it cannot be checked")
-            continue
-        jobs.append((f, entry["directory"], args))
+        p = os.path.realpath(f)
+        if f.endswith(HEADER_EXT):
+            if mentions_catch(f):
+                full = True
+        elif p in catch_sources:
+            selected.add(p)
+        elif f.endswith(SOURCE_EXT) and mentions_catch(f):
+            problems.append(f"{f}: mentions Catch2 but has no ENABLE_CATCH compile command in {opts.db}")
+    if full:
+        selected = set(catch_sources)
+        if not selected:
+            problems.append(f"no source in {opts.db} defines ENABLE_CATCH")
+
+    jobs = []
+    for p in sorted(selected):
+        entry, args = entries[p]
+        stripped, saw_catch, reason = strip_catch(args)
+        if reason:
+            problems.append(f"{p}: cannot be checked: {reason}")
+        elif not saw_catch:
+            problems.append(f"{p}: its compile command does not define ENABLE_CATCH")
+        else:
+            jobs.append((p, entry["directory"], stripped))
 
     def run(job):
-        f, cwd, args = job
+        p, cwd, args = job
         try:
-            r = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+            r = subprocess.run(args, cwd=cwd, capture_output=True, text=True, check=False)
         except OSError as e:
-            return f, 127, str(e)
-        return f, r.returncode, r.stderr
+            return p, 127, str(e)
+        return p, r.returncode, r.stderr
 
     failed = 0
-    with ThreadPoolExecutor(max_workers=os.cpu_count() or 2) as pool:
-        for f, rc, err in pool.map(run, jobs):
+    with ThreadPoolExecutor(max_workers=max(1, opts.jobs)) as pool:
+        for p, rc, err in pool.map(run, jobs):
             if rc != 0:
                 failed += 1
-                print(f"--- {f} does not compile without ENABLE_CATCH (exit {rc}):")
+                print(f"--- {os.path.relpath(p)} does not compile without ENABLE_CATCH (exit {rc}):")
                 print("\n".join(err.splitlines()[:20]))
-    for p in problems:
-        print(p)
-    print(f"checked {len(jobs)} test source(s) without ENABLE_CATCH: {failed} failed, {len(problems)} could not be checked")
+    for msg in problems:
+        print(msg)
+    if full:
+        scope = "every ENABLE_CATCH source" + ("" if opts.all else ", since a changed header mentions Catch2")
+    else:
+        scope = "changed ENABLE_CATCH sources"
+    print(f"checked {len(jobs)} source(s) without ENABLE_CATCH ({scope}): {failed} failed, {len(problems)} could not be checked")
     return 1 if failed or problems else 0
 
 

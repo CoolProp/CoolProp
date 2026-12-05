@@ -471,30 +471,34 @@ else
     fi
 fi
 
-# ---------- check 2a: test sources compile without ENABLE_CATCH -------
+# ---------- check 2a: Catch2 sources compile without ENABLE_CATCH ----
 #
-# Non-Catch targets (the Python module, the docs build) compile the test
-# sources too, with their Catch2 code hidden behind ENABLE_CATCH.  A
-# TEST_CASE outside that guard still builds in CatchTestRunner, so the
+# Non-Catch targets (the Python module, the docs build) compile the same
+# sources and headers with their Catch2 code hidden behind ENABLE_CATCH.
+# Catch code outside that guard still builds in CatchTestRunner, so the
 # build step above cannot see it: PR #3617 broke master's wheels this way.
-# Each changed source holding Catch2 tests is compiled -fsyntax-only with
-# its CatchTestRunner flags minus -DENABLE_CATCH.  The helper fails closed
-# on a test source it cannot find in compile_commands.json.
+# check-catch-guard-compile.py compiles each changed ENABLE_CATCH source
+# -fsyntax-only with its CatchTestRunner flags minus ENABLE_CATCH and the
+# Catch2/multicomplex include directories; a changed header that mentions
+# Catch2 makes it check every such source (about 35 s on 8 cores).  It
+# fails closed on Catch-related sources it cannot check.
 
-step "test sources compile without ENABLE_CATCH"
-CATCH_GUARD_SRC=()
-for _f in ${ALL_CPP_ARR[@]+"${ALL_CPP_ARR[@]}"}; do
-    case "$_f" in *.cpp | *.cxx | *.cc) CATCH_GUARD_SRC+=("$_f") ;; esac
-done
+step "Catch2 sources compile without ENABLE_CATCH"
 if skip_check catch-guard; then
     skip "catch-guard" "--skip=catch-guard"
-elif [ "${#CATCH_GUARD_SRC[@]}" -eq 0 ]; then
-    skip "catch-guard" "no C++ sources in diff"
+elif [ "${#ALL_CPP_ARR[@]}" -eq 0 ]; then
+    skip "catch-guard" "no C/C++ files in diff"
 elif [ ! -f build_catch/compile_commands.json ]; then
-    skip "catch-guard" "build_catch/compile_commands.json missing (cmake configure with -DCMAKE_EXPORT_COMPILE_COMMANDS=ON)"
+    # CMakeLists.txt forces CMAKE_EXPORT_COMPILE_COMMANDS, so after the build
+    # step this file exists; it can only be missing when the build was skipped
+    if skip_check build; then
+        skip "catch-guard" "--skip=build and build_catch/compile_commands.json missing"
+    else
+        fail "catch-guard (build_catch/compile_commands.json missing after the build step)"
+    fi
 elif ! command -v python3 >/dev/null 2>&1; then
     fail "catch-guard (python3 not on PATH)"
-elif python3 dev/ci/check-catch-guard-compile.py build_catch/compile_commands.json "${CATCH_GUARD_SRC[@]}" \
+elif python3 dev/ci/check-catch-guard-compile.py --jobs "$JOBS" build_catch/compile_commands.json "${ALL_CPP_ARR[@]}" \
     >"$PF_LOGDIR/catch-guard.log" 2>&1; then
     ok "catch-guard ($(tail -1 "$PF_LOGDIR/catch-guard.log"))"
 else
