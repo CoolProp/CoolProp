@@ -698,7 +698,7 @@ TEST_CASE("Generalized-exponential kernel/fallback boundary and odd term shapes 
             for (std::size_t i = 0; i < tab->value.size(); ++i) {
                 for (std::size_t j = i + 1; j < tab->value.size(); ++j) {
                     const bool same = tab->is_int.at(i) == tab->is_int.at(j)
-                                      && (tab->is_int.at(i) ? tab->as_int.at(i) == tab->as_int.at(j) : tab->value.at(i) == tab->value.at(j));
+                                      && (tab->is_int.at(i) != 0 ? tab->as_int.at(i) == tab->as_int.at(j) : tab->value.at(i) == tab->value.at(j));
                     CHECK_FALSE(same);
                 }
             }
