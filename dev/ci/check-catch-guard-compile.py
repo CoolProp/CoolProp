@@ -14,9 +14,16 @@ dependency-file arguments, then runs the command with -fsyntax-only.
 
 Which sources:
   * a changed source whose compile command defines ENABLE_CATCH;
-  * every such source, when a changed header mentions ENABLE_CATCH or catch2
-    (TestObjects.h and fluids/Helmholtz.h have guarded blocks that library
+  * every such source, when a changed header mentions Catch2 (ENABLE_CATCH,
+    catch2/, Catch::, or a Catch2 test, assertion or section macro;
+    TestObjects.h and fluids/Helmholtz.h have guarded blocks that library
     sources include), or with --all.
+
+Catch-only include directories are recognised by a whole path segment
+(catch2, multicomplex, or those with -src/-build/-subbuild).  Each compile
+also runs with -H, and fails if its header trace reaches a catch2 directory:
+that is a Catch2 in the compiler's default paths or CPATH, which removing -I
+directories does not reach.
 
 Fail-closed: a changed source that mentions Catch2 but has no compile command,
 a command that cannot be checked reliably (response files, precompiled
@@ -44,7 +51,9 @@ SOURCE_EXT = (".c", ".cc", ".cpp", ".cxx")
 CATCH_MENTION = re.compile(
     r"ENABLE_CATCH|catch2/|\bCatch::|^\s*(?:TEST_CASE\w*|TEMPLATE_\w*TEST_CASE\w*|SCENARIO\w*|"
     r"METHOD_AS_TEST_CASE|REGISTER_TEST_CASE|CATCH_\w+|"
-    r"(?:STATIC_)?(?:REQUIRE|CHECK|SECTION|GENERATE|INFO|UNSCOPED_INFO|CAPTURE|WARN|FAIL|SUCCEED|BENCHMARK|SKIP)\w*)\s*\(",
+    r"(?:STATIC_)?(?:REQUIRE|CHECK|SECTION|DYNAMIC_SECTION|INFO|UNSCOPED_INFO|CAPTURE|WARN|FAIL|SUCCEED|BENCHMARK|SKIP)\w*|"
+    r"(?:AND_)?(?:GIVEN|WHEN|THEN))\s*\(|"
+    r"\bGENERATE(?:_COPY|_REF)?\s*\(",
     re.MULTILINE,
 )
 # Include directories only CatchTestRunner gets (CMakeLists.txt: Catch2::Catch2WithMain
@@ -60,7 +69,7 @@ def catch_only_dir(path):
 
 # Header lines from -H that resolve into a Catch2 directory: catches a Catch2
 # found through the compiler's default paths or CPATH, which no -I removal reaches
-CATCH_HEADER_TRACE = re.compile(r"^\.+ .*[/\\]catch2[/\\]", re.IGNORECASE | re.MULTILINE)
+CATCH_HEADER_TRACE = re.compile(r"^\.+ (?:.*[/\\])?catch2[/\\].*$", re.IGNORECASE | re.MULTILINE)
 FORCED_INCLUDE_PREFIXES = ("-include", "--include", "-imacros", "/FI", "/Yu", "-Xclang")
 INCLUDE_FLAGS = ("-I", "-isystem", "-iquote", "-idirafter")
 OUTPUT_FLAGS = ("-o", "-MF", "-MT", "-MQ")
