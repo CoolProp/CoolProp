@@ -1,21 +1,24 @@
 // ResidualHelmholtzGeneralizedExponential::all() against independent references.
 //
-// all() evaluates the Power, Exponential, Lemmon2005 and double-exponential terms through a kernel precomputed in finish() (the
-// delta factors B_k as polynomials in y = c*delta^l, the tau factors as polynomials in z = omega*tau^m) and
-// the Gaussian terms term by term.  Two references,
-// neither of which shares that algebra:
+// all() evaluates the Power, Exponential, Lemmon2005 and double-exponential terms through a kernel
+// precomputed in finish() (the delta factors B_k as polynomials in y = c*delta^l, the tau factors as
+// polynomials in z = omega*tau^m) and the Gaussian terms term by term.  Two references, neither of
+// which shares that algebra:
 //
-//   * Multicomplex differentiation of one_mcx() on a (tau, delta) grid with delta >= 0.5.  Below
-//     that it is not a reference: its log() loses precision, and at delta = 1e-3 its third and
-//     fourth delta-derivatives are off by ~1e-7 relative (R134a at tau = 1.397: 5.6651475833
-//     against the true 5.6651487479431).
+//   * Multicomplex differentiation of one_mcx(), on a (tau, delta) grid down to delta = 1e-3.  It
+//     catches structural errors: a wrong coefficient, a mis-classified or dropped term.  It is not
+//     an accuracy reference, because multicomplex inherits the cancellation of the expression it
+//     differentiates.  one_mcx forms integer powers by multiplication (with exp(d ln delta) the 4th
+//     derivative at delta = 1e-3 was off ~1e-7 relative), but its product rule still cancels where
+//     a B factor vanishes: Water's d = l = 6, t = 50 term is ~3e18 at tau = 2.5, and at delta = 1
+//     its B_1 = 6 - 6*delta^6 = 0 comes out as 6/e - 6/e, a few ulps of 2e19.  So its tolerance is
+//     scaled by piece_scale(): the size of the pieces any evaluation of that field forms.
 //   * 50-digit mpmath values at delta = 1e-3 and 0.05 (dev/scripts/gen_genexp_reference.py; the
-//     same table to all 17 printed digits at 80 digits).  There the delta factors of the Power
-//     terms nearly cancel, and the former term-by-term chain lost up to ~8 digits of the third and
-//     fourth delta-derivatives (R134a d4alphar_ddelta4: 2e-8 relative).
-//
-// Tolerance, both: 1e-12 relative plus 1e-14 of a cancellation-free magnitude (the same derivative
-// with every n_i replaced by |n_i|), so a field that crosses zero does not demand the impossible.
+//     same table to all 17 printed digits at 80 digits), with a tight tolerance: 1e-12 relative
+//     plus 1e-14 of the same derivative with every n_i replaced by |n_i|.  This is the accuracy
+//     check.  There the delta factors of the Power terms nearly cancel, and the former
+//     term-by-term chain lost up to ~8 digits of the third and fourth delta-derivatives (R134a
+//     d4alphar_ddelta4: 2e-8 relative); master fails it.
 
 #include "CoolProp/AbstractState.h"
 #include "Backends/Helmholtz/HelmholtzEOSMixtureBackend.h"
@@ -76,6 +79,34 @@ ResidualHelmholtzGeneralizedExponential with_abs_n(ResidualHelmholtzGeneralizedE
     }
     phi.finish();
     return phi;
+}
+
+/// Size of the largest pieces any evaluation of the (ntau, ndelta) field forms, in that field's units:
+/// sum over terms of |term| * (Pd/delta)^ndelta * (Pt/tau)^ntau, where Pd and Pt bound the
+/// delta- and tau-factors' parts (|d| + |l*y|*max(1, l) + the Gaussian parts, and likewise in tau).
+/// Rounding in a correct evaluation is a few eps of this; a structural error is far larger.
+double piece_scale(const ResidualHelmholtzGeneralizedExponential& phi, double tau, double delta, int ntau, int ndelta) {
+    double S = 0;
+    for (const auto& el : phi.elements) {
+        double u = 0, Pd = 1 + std::abs(el.d), Pt = 1 + std::abs(el.t);
+        if (el.l_double > 0) {
+            const double y = el.c * std::pow(delta, el.l_double);
+            u -= y;
+            Pd += std::abs(el.l_double * y) * std::max(1.0, std::abs(el.l_double));
+        }
+        if (el.m_double != 0) {
+            const double z = el.omega * std::pow(tau, el.m_double);
+            u -= z;
+            Pt += std::abs(el.m_double * z) * std::max(1.0, std::abs(el.m_double));
+        }
+        u -= el.eta1 * (delta - el.epsilon1) + el.eta2 * (delta - el.epsilon2) * (delta - el.epsilon2) + el.beta1 * (tau - el.gamma1)
+             + el.beta2 * (tau - el.gamma2) * (tau - el.gamma2);
+        Pd += std::abs(el.eta1) * delta + 2 * std::abs(el.eta2) * delta * (std::abs(delta - el.epsilon2) + delta);
+        Pt += std::abs(el.beta1) * tau + 2 * std::abs(el.beta2) * tau * (std::abs(tau - el.gamma2) + tau);
+        const double term = std::abs(el.n) * std::pow(delta, el.d) * std::pow(tau, el.t) * std::exp(u);
+        S += term * std::pow(Pd / delta, ndelta) * std::pow(Pt / tau, ntau);
+    }
+    return S;
 }
 
 bool close(double got, double ref, double magnitude) {
@@ -172,7 +203,6 @@ TEST_CASE("Generalized-exponential alphar derivatives match multicomplex differe
     for (const auto& gf : genexp_fluids) {
         const std::string& fluid = gf.name;
         ResidualHelmholtzGeneralizedExponential phi = genexp_of(fluid);
-        ResidualHelmholtzGeneralizedExponential phi_abs = with_abs_n(phi);
         CAPTURE(fluid, phi.generic_terms.size(), phi.power_exp.n.size(), phi.power_exp_tau.n.size());
         REQUIRE(phi.generic_terms.size() + phi.power_exp.n.size() + phi.power_exp_tau.n.size() == phi.elements.size());
         // Classification: a term wrongly sent to the kernel gives wrong values (caught below), one
@@ -183,21 +213,22 @@ TEST_CASE("Generalized-exponential alphar derivatives match multicomplex differe
         const fcn_t f = [&phi](const std::vector<mcx::MultiComplex<double>>& x) { return phi.one_mcx(x.at(0), x.at(1)); };
 
         for (double tau : {0.5, 1.0, 1.3974358974358974, 2.5}) {
-            for (double delta : {0.5, 1.0, 2.0, 3.0}) {
-                HelmholtzDerivatives got, mag;
+            for (double delta : {1e-3, 0.05, 0.5, 1.0, 2.0, 3.0}) {
+                HelmholtzDerivatives got;
                 phi.all(tau, delta, got);
-                phi_abs.all(tau, delta, mag);
                 for (const Field& fd : fields) {
                     // diff_mcxN needs at least one derivative (order 0 gives a one-coefficient number it cannot index).
                     const double ref = (fd.ntau + fd.ndelta == 0)
                                          ? phi.one_mcx(tau, delta).real()
                                          : mcx::diff_mcxN(f, std::vector<double>{tau, delta}, std::vector<int>{fd.ntau, fd.ndelta});
                     const auto g = static_cast<double>(got.*fd.member);
-                    const auto m = static_cast<double>(mag.*fd.member);
-                    CAPTURE(tau, delta, fd.name, g, ref, m);
+                    const double S = piece_scale(phi, tau, delta, fd.ntau, fd.ndelta);
+                    CAPTURE(tau, delta, fd.name, g, ref, S);
                     REQUIRE(std::isfinite(g));
                     REQUIRE(std::isfinite(ref));
-                    CHECK(close(g, ref, m));
+                    REQUIRE(std::isfinite(S));
+                    // A few eps of the piece size covers rounding in either evaluation (written so a NaN fails).
+                    CHECK(std::abs(g - ref) <= 1e-12 * std::abs(ref) + 1e-15 * S);
                 }
             }
         }
