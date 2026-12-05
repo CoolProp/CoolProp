@@ -593,12 +593,38 @@ void ResidualHelmholtzGeneralizedExponential::all_deltaonly(const CoolPropDbl& t
 };
 
 #if ENABLE_CATCH
+namespace {
+/// True, with k set, if v is an integer in [0, 64]: a power small enough to form by multiplication.
+bool small_nonneg_int(double v, int& k) {
+    if (v >= 0 && v <= 64 && v == std::floor(v)) {
+        k = static_cast<int>(v);
+        return true;
+    }
+    return false;
+}
+/// x^v.  For a small non-negative integer v by repeated multiplication, which carries the
+/// derivatives exactly; exp(v ln x) would not at small x: its chain rule builds the n-th derivative
+/// from pieces of order x^(v-n) that must cancel, leaving ~eps*x^(v-n) (at x = 1e-3 the 4th
+/// derivative of x^1 comes out 1e-6 instead of 0).
+mcx::MultiComplex<double> mcx_pow(const mcx::MultiComplex<double>& x, double v) {
+    int k = 0;
+    if (!small_nonneg_int(v, k)) {
+        return exp(v * log(x));
+    }
+    mcx::MultiComplex<double> r = 0.0 * x;
+    r += 1.0;
+    for (int i = 0; i < k; ++i) {
+        r = r * x;
+    }
+    return r;
+}
+}  // namespace
+
 mcx::MultiComplex<double> ResidualHelmholtzGeneralizedExponential::one_mcx(const mcx::MultiComplex<double>& tau,
                                                                            const mcx::MultiComplex<double>& delta) const {
-    //throw CoolProp::NotImplementedError("Nope");
+    // Integer powers by multiplication (mcx_pow) so this stays a reference for the derivatives at
+    // small delta; see mcx_pow.
     mcx::MultiComplex<double> sum00 = 0.0 * tau * delta;
-    auto ln_tau = log(tau);
-    auto ln_delta = log(delta);
     const std::size_t N = elements.size();
     for (std::size_t i = 0; i < N; ++i) {
         const ResidualHelmholtzGeneralizedExponentialElement& el = elements[i];
@@ -607,14 +633,14 @@ mcx::MultiComplex<double> ResidualHelmholtzGeneralizedExponential::one_mcx(const
         if (delta_li_in_u) {
             CoolPropDbl ci = el.c, l_double = el.l_double;
             if (ValidNumber(l_double) && l_double > 0 && std::abs(ci) > DBL_EPSILON) {
-                const auto u_increment = -ci * pow(delta, l_double);
+                const auto u_increment = -ci * mcx_pow(delta, l_double);
                 u += u_increment;
             }
         }
         if (tau_mi_in_u) {
             CoolPropDbl omegai = el.omega, m_double = el.m_double;
             if (std::abs(m_double) > 0) {
-                const auto u_increment = -omegai * pow(tau, m_double);
+                const auto u_increment = -omegai * mcx_pow(tau, m_double);
                 u += u_increment;
             }
         }
@@ -642,7 +668,7 @@ mcx::MultiComplex<double> ResidualHelmholtzGeneralizedExponential::one_mcx(const
                 u += -beta2 * POW2(tau - gamma2);
             }
         }
-        sum00 += el.n * exp(el.t * ln_tau + el.d * ln_delta + u);
+        sum00 += el.n * mcx_pow(tau, el.t) * mcx_pow(delta, el.d) * exp(u);
     }
     return sum00;
 }
