@@ -152,12 +152,12 @@ CoolPropDbl power_int(CoolPropDbl x, int k) {
     if (k == 0) {
         return 1;
     }
-    if (k < 0) {
-        return power_int(1 / x, -k);
-    }
-    CoolPropDbl product = x;
-    for (int i = 1; i < k; ++i) {
-        product = product * x;
+    // Magnitude as unsigned, so k = INT_MIN does not overflow on negation.
+    const unsigned int m = (k < 0) ? 0U - static_cast<unsigned int>(k) : static_cast<unsigned int>(k);
+    const CoolPropDbl base = (k < 0) ? 1 / x : x;
+    CoolPropDbl product = base;
+    for (unsigned int i = 1; i < m; ++i) {
+        product = product * base;
     }
     return product;
 }
@@ -165,10 +165,12 @@ CoolPropDbl power_int(CoolPropDbl x, int k) {
 /// Scaled-derivative factors B_1..B_4 of x^p e^{u(x)}, B_k = x^k (x^p e^u)^(k) / (x^p e^u), given
 /// x_j = x^j u^(j).  Product rule: B_k = sum_i C(k,i) p(p-1)...(p-i+1) E_{k-i}, where
 /// E_m = x^m (e^u)^(m) / e^u is the complete Bell polynomial Y_m(x_1, ..., x_m).  The falling
-/// factorials are exact (0 for integer p < i) and E_m is built from products of the x_j, so a small
+/// factorials are exact (0 for non-negative integer p < i) and E_m is built from products of the x_j, so a small
 /// B_k (x -> 0, or a vanishing x_j) is never formed by subtracting O(1) numbers.  The chain
 /// B_{k+1} = x dB_k/dx + (B_1 - k) B_k used before did that, and lost up to all digits of
-/// d3/d4alphar_ddelta at delta ~ 1e-6 for Gaussian terms with d < 4.
+/// d3/d4alphar_ddelta at delta ~ 1e-6 for Gaussian terms with d < 4.  (The same recursion applied to
+/// polynomial coefficients, as append_B_polynomials does, is exact; it is the per-term numerical
+/// evaluation that cancels.)
 std::array<CoolPropDbl, 4> scaled_factors(CoolPropDbl p, CoolPropDbl x1, CoolPropDbl x2, CoolPropDbl x3, CoolPropDbl x4) {
     const CoolPropDbl E1 = x1;
     const CoolPropDbl E2 = x1 * x1 + x2;
@@ -370,7 +372,7 @@ void ResidualHelmholtzGeneralizedExponential::all(const CoolPropDbl& tau, const 
     // forgets.  Cost: one well-predicted branch per call after first.
     if (!finished) finish();
 
-    CoolPropDbl log_tau = log(tau), log_delta = log(delta), ndteu = NAN, one_over_delta = 1 / delta,
+    CoolPropDbl log_tau = std::log(tau), log_delta = std::log(delta), ndteu = NAN, one_over_delta = 1 / delta,
                 one_over_tau = 1 / tau;  // division is much slower than multiplication, so do one division here
 
     // Power-exponential terms (Power, Exponential, Lemmon2005, double-exponential) through the precomputed kernel;
@@ -518,7 +520,7 @@ void ResidualHelmholtzGeneralizedExponential::all(const CoolPropDbl& tau, const 
 void ResidualHelmholtzGeneralizedExponential::all_deltaonly(const CoolPropDbl& tau, const CoolPropDbl& delta, HelmholtzDerivatives& derivs) {
     if (!finished) finish();
 
-    CoolPropDbl log_tau = log(tau), log_delta = log(delta), ndteu = NAN, one_over_delta = 1 / delta;
+    CoolPropDbl log_tau = std::log(tau), log_delta = std::log(delta), ndteu = NAN, one_over_delta = 1 / delta;
 
     accumulate_power_exp<true, false>(power_exp, delta, log_tau, log_delta, derivs);
     accumulate_power_exp<true, true>(power_exp_tau, delta, log_tau, log_delta, derivs);
