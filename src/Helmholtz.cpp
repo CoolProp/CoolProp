@@ -144,16 +144,16 @@ static bool u_contribution_absent(bool flag, double coeff, double partner) {
 namespace {
 using PowerExpTerms = ResidualHelmholtzGeneralizedExponential::PowerExpTerms;
 
-/// Slot of exponent (value, as_int, is_int) in `e`, adding it if new; slot 0 is exponent 0.
-/// Returns max_distinct_exponents if the table is full.
+/// Slot of exponent (value, as_int, is_int) in `e`, adding it if new; slot 0 is exponent 0 (the part
+/// is absent from u), which every absent term shares.  Returns max_distinct_exponents if the table is full.
 std::size_t exponent_slot(PowerExpTerms::Exponents& e, double value, int as_int, bool is_int) {
     if (e.value.empty()) {
         e.value.push_back(0.0);
         e.as_int.push_back(0);
         e.is_int.push_back(1);
     }
-    for (std::size_t k = 1; k < e.value.size(); ++k) {
-        if (e.is_int[k] == static_cast<char>(is_int) && (is_int ? e.as_int[k] == as_int : e.value[k] == value)) {
+    for (std::size_t k = 0; k < e.value.size(); ++k) {
+        if (e.is_int.at(k) == static_cast<char>(is_int) && (is_int ? e.as_int.at(k) == as_int : e.value.at(k) == value)) {
             return k;
         }
     }
@@ -181,7 +181,7 @@ void append_B_polynomials(std::array<std::vector<double>, 14>& coef, double D, d
     std::size_t q = 0;
     for (int k = 1; k <= 4; ++k) {
         for (int j = 0; j <= k; ++j) {
-            coef[q++].push_back(a[k][j]);
+            coef.at(q++).push_back(a[k][j]);
         }
     }
 }
@@ -193,19 +193,23 @@ void ResidualHelmholtzGeneralizedExponential::build_power_exp_kernel() {
     generic_terms.clear();
 
     for (std::size_t i = 0; i < elements.size(); ++i) {
-        const ResidualHelmholtzGeneralizedExponentialElement& el = elements[i];
+        const ResidualHelmholtzGeneralizedExponentialElement& el = elements.at(i);
         // Same gates as the generic path in all(): which parts of u this term really has.
         const bool has_delta_l = delta_li_in_u && ValidNumber(el.l_double) && el.l_double > 0 && std::abs(el.c) > DBL_EPSILON;
         const bool has_tau_m = tau_mi_in_u && std::abs(el.m_double) > 0;
         const bool power_exp_form = u_contribution_absent(eta1_in_u, el.eta1, el.epsilon1) && u_contribution_absent(eta2_in_u, el.eta2, el.epsilon2)
                                     && u_contribution_absent(beta1_in_u, el.beta1, el.gamma1)
                                     && u_contribution_absent(beta2_in_u, el.beta2, el.gamma2);
+        if (!power_exp_form) {
+            generic_terms.push_back(i);
+            continue;
+        }
         PowerExpTerms& P = has_tau_m ? power_exp_tau : power_exp;
         // delta^l is formed from (l_is_int, l_int / l_double) as in the generic path; tau^m always as exp(m ln tau).
         const std::size_t ls = has_delta_l ? exponent_slot(P.l, el.l_double, el.l_int, el.l_is_int) : exponent_slot(P.l, 0, 0, true);
         const std::size_t ms = has_tau_m ? exponent_slot(P.m, el.m_double, 0, false) : exponent_slot(P.m, 0, 0, true);
-        if (!power_exp_form || ls == PowerExpTerms::max_distinct_exponents || ms == PowerExpTerms::max_distinct_exponents) {
-            generic_terms.push_back(i);  // still correct, just not precomputed
+        if (ls == PowerExpTerms::max_distinct_exponents || ms == PowerExpTerms::max_distinct_exponents) {
+            generic_terms.push_back(i);  // out of exponent slots: still correct, just not precomputed
             continue;
         }
         P.n.push_back(el.n);
@@ -232,23 +236,24 @@ void accumulate_power_exp(const PowerExpTerms& P, double delta, double log_tau, 
         return;
     }
     // delta^l and tau^m once per distinct exponent, formed exactly as the generic path forms them.
-    double delta_l[PowerExpTerms::max_distinct_exponents], tau_m[PowerExpTerms::max_distinct_exponents];
+    std::array<double, PowerExpTerms::max_distinct_exponents> delta_l{}, tau_m{};
     for (std::size_t k = 0; k < P.l.value.size(); ++k) {
-        delta_l[k] = P.l.is_int[k] ? powInt(delta, P.l.as_int[k]) : exp(P.l.value[k] * log_delta);
+        delta_l.at(k) = P.l.is_int.at(k) ? powInt(delta, P.l.as_int.at(k)) : exp(P.l.value.at(k) * log_delta);
     }
     if (TauPoly) {
         for (std::size_t k = 0; k < P.m.value.size(); ++k) {
-            tau_m[k] = (k == 0) ? 1.0 : exp(P.m.value[k] * log_tau);
+            tau_m.at(k) = (k == 0) ? 1.0 : exp(P.m.value.at(k) * log_tau);
         }
     }
     const double *n = P.n.data(), *d = P.d.data(), *t = P.t.data(), *c = P.c.data(), *omega = P.omega.data();
     const std::size_t *lslot = P.l_slot.data(), *mslot = P.m_slot.data();
-    const double *a10 = P.a[0].data(), *a11 = P.a[1].data(), *a20 = P.a[2].data(), *a21 = P.a[3].data(), *a22 = P.a[4].data(), *a30 = P.a[5].data(),
-                 *a31 = P.a[6].data(), *a32 = P.a[7].data(), *a33 = P.a[8].data(), *a40 = P.a[9].data(), *a41 = P.a[10].data(), *a42 = P.a[11].data(),
-                 *a43 = P.a[12].data(), *a44 = P.a[13].data();
-    const double *b10 = P.b[0].data(), *b11 = P.b[1].data(), *b20 = P.b[2].data(), *b21 = P.b[3].data(), *b22 = P.b[4].data(), *b30 = P.b[5].data(),
-                 *b31 = P.b[6].data(), *b32 = P.b[7].data(), *b33 = P.b[8].data(), *b40 = P.b[9].data(), *b41 = P.b[10].data(), *b42 = P.b[11].data(),
-                 *b43 = P.b[12].data(), *b44 = P.b[13].data();
+    const double *dl = delta_l.data(), *tm = tau_m.data();
+    const double *a10 = P.a.at(0).data(), *a11 = P.a.at(1).data(), *a20 = P.a.at(2).data(), *a21 = P.a.at(3).data(), *a22 = P.a.at(4).data(),
+                 *a30 = P.a.at(5).data(), *a31 = P.a.at(6).data(), *a32 = P.a.at(7).data(), *a33 = P.a.at(8).data(), *a40 = P.a.at(9).data(),
+                 *a41 = P.a.at(10).data(), *a42 = P.a.at(11).data(), *a43 = P.a.at(12).data(), *a44 = P.a.at(13).data();
+    const double *b10 = P.b.at(0).data(), *b11 = P.b.at(1).data(), *b20 = P.b.at(2).data(), *b21 = P.b.at(3).data(), *b22 = P.b.at(4).data(),
+                 *b30 = P.b.at(5).data(), *b31 = P.b.at(6).data(), *b32 = P.b.at(7).data(), *b33 = P.b.at(8).data(), *b40 = P.b.at(9).data(),
+                 *b41 = P.b.at(10).data(), *b42 = P.b.at(11).data(), *b43 = P.b.at(12).data(), *b44 = P.b.at(13).data();
 
     double s00 = 0, s10 = 0, s20 = 0, s30 = 0, s40 = 0;                                               // delta-only fields
     double s01 = 0, s02 = 0, s03 = 0, s04 = 0, s11 = 0, s21 = 0, s31 = 0, s12 = 0, s22 = 0, s13 = 0;  // tau / mixed
@@ -261,8 +266,8 @@ void accumulate_power_exp(const PowerExpTerms& P, double delta, double log_tau, 
         const std::size_t len = std::min(block, N - i0);
         for (std::size_t j = 0; j < len; ++j) {
             const std::size_t i = i0 + j;
-            y[j] = c[i] * delta_l[lslot[i]];
-            z[j] = TauPoly ? omega[i] * tau_m[mslot[i]] : 0.0;
+            y[j] = c[i] * dl[lslot[i]];
+            z[j] = TauPoly ? omega[i] * tm[mslot[i]] : 0.0;
             e[j] = t[i] * log_tau + d[i] * log_delta - y[j] - z[j];
         }
         for (std::size_t j = 0; j < len; ++j) {
@@ -339,7 +344,7 @@ void ResidualHelmholtzGeneralizedExponential::all(const CoolPropDbl& tau, const 
     accumulate_power_exp<false, false>(power_exp, delta, log_tau, log_delta, derivs);
     accumulate_power_exp<false, true>(power_exp_tau, delta, log_tau, log_delta, derivs);
     for (const std::size_t i : generic_terms) {
-        const ResidualHelmholtzGeneralizedExponentialElement& el = elements[i];
+        const ResidualHelmholtzGeneralizedExponentialElement& el = elements.at(i);
         CoolPropDbl ni = el.n, di = el.d, ti = el.t;
 
         // Set the u part of exp(u) to zero
@@ -501,7 +506,7 @@ void ResidualHelmholtzGeneralizedExponential::all_deltaonly(const CoolPropDbl& t
     accumulate_power_exp<true, false>(power_exp, delta, log_tau, log_delta, derivs);
     accumulate_power_exp<true, true>(power_exp_tau, delta, log_tau, log_delta, derivs);
     for (const std::size_t i : generic_terms) {
-        const ResidualHelmholtzGeneralizedExponentialElement& el = elements[i];
+        const ResidualHelmholtzGeneralizedExponentialElement& el = elements.at(i);
         CoolPropDbl ni = el.n, di = el.d, ti = el.t;
 
         CoolPropDbl u = 0;
