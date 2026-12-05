@@ -191,9 +191,11 @@ recorded history of finished or abandoned work were dropped (they remain in
   kernel for every term whose u is at most -c*delta^l - omega*tau^m**
   (Power, Exponential, Lemmon2005, double-exponential).  `finish()` turns
   each term's B factors into polynomials in y = c*delta^l and z = omega*tau^m;
-  only Gaussian terms keep the per-term chain.  Anything that edits
-  `elements` or the `*_in_u` flags after `finish()` must call it again (the
-  `add_*` functions clear `finished`).  The old chain lost up to ~8 digits of
+  only Gaussian terms (and terms past the 15-distinct-exponent limit) keep
+  the per-term chain.  Anything that edits `elements` or the `*_in_u` flags
+  after `finish()` must call it again; `add_*` only clears `finished`, which
+  `all()`/`all_deltaonly()` check, so any other reader of `power_exp` /
+  `generic_terms` must check it too.  The old chain lost up to ~8 digits of
   d3/d4alphar_ddelta at delta ~ 1e-3 by cancellation; the polynomial form
   does not.
 - **Multicomplex (`one_mcx` + `diff_mcxN`) is no reference at low delta.**

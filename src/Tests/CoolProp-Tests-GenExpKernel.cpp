@@ -1,7 +1,7 @@
 // ResidualHelmholtzGeneralizedExponential::all() against independent references.
 //
 // all() evaluates the Power, Exponential, Lemmon2005 and double-exponential terms through a kernel precomputed in finish() (the
-// delta factors B_k as polynomials in y = c*delta^l, the tau factors as falling factorials of t) and
+// delta factors B_k as polynomials in y = c*delta^l, the tau factors as polynomials in z = omega*tau^m) and
 // the Gaussian terms term by term.  Two references,
 // neither of which shares that algebra:
 //
@@ -43,7 +43,7 @@ ResidualHelmholtzGeneralizedExponential genexp_of(const std::string& fluid) {
     std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", fluid));
     auto* heos = dynamic_cast<HelmholtzEOSMixtureBackend*>(AS.get());
     REQUIRE(heos != nullptr);
-    return heos->get_components()[0].EOS().alphar.GenExp;  // a copy, finished
+    return heos->get_components().at(0).EOS().alphar.GenExp;  // a copy, finished
 }
 
 struct Field
@@ -82,13 +82,18 @@ bool close(double got, double ref, double magnitude) {
     return std::abs(got - ref) <= 1e-12 * std::abs(ref) + 1e-14 * std::abs(magnitude);  // a NaN fails
 }
 
-// One fluid per term kind the kernel has to classify.
-const std::vector<std::string> genexp_fluids = {
-  "R134a",     // Power only (l = 0..3)
-  "Water",     // Power + Gaussian
-  "R125",      // Power + Lemmon2005 (tau^m in u)
-  "Methanol",  // Power + Exponential (c != 1) + double-exponential (tau in u)
-  "Fluorine",  // Power + Exponential
+// One fluid per term kind the kernel has to classify, with how many terms must stay generic.
+struct GenExpFluid
+{
+    std::string name;
+    std::size_t generic_terms;
+};
+const std::vector<GenExpFluid> genexp_fluids = {
+  {"R134a", 0},     // Power only (l = 0..3)
+  {"Water", 3},     // Power + 3 Gaussians (the generic path)
+  {"R125", 0},      // Lemmon2005 only (tau^m in u for some terms)
+  {"Methanol", 0},  // Exponential (g != 1) + double-exponential (tau in u)
+  {"Fluorine", 0},  // Power + Exponential
 };
 
 struct Anchor
@@ -164,14 +169,18 @@ const std::vector<Anchor> anchors = {
 }  // namespace
 
 TEST_CASE("Generalized-exponential alphar derivatives match multicomplex differentiation", "[helmholtz][genexp]") {
-    for (const auto& fluid : genexp_fluids) {
+    for (const auto& gf : genexp_fluids) {
+        const std::string& fluid = gf.name;
         ResidualHelmholtzGeneralizedExponential phi = genexp_of(fluid);
         ResidualHelmholtzGeneralizedExponential phi_abs = with_abs_n(phi);
         CAPTURE(fluid, phi.generic_terms.size(), phi.power_exp.n.size(), phi.power_exp_tau.n.size());
         REQUIRE(phi.generic_terms.size() + phi.power_exp.n.size() + phi.power_exp_tau.n.size() == phi.elements.size());
+        // Classification: a term wrongly sent to the kernel gives wrong values (caught below), one
+        // wrongly left generic only loses speed -- this catches that.
+        CHECK(phi.generic_terms.size() == gf.generic_terms);
 
         using fcn_t = std::function<mcx::MultiComplex<double>(const std::vector<mcx::MultiComplex<double>>&)>;
-        const fcn_t f = [&phi](const std::vector<mcx::MultiComplex<double>>& x) { return phi.one_mcx(x[0], x[1]); };
+        const fcn_t f = [&phi](const std::vector<mcx::MultiComplex<double>>& x) { return phi.one_mcx(x.at(0), x.at(1)); };
 
         for (double tau : {0.5, 1.0, 1.3974358974358974, 2.5}) {
             for (double delta : {0.5, 1.0, 2.0, 3.0}) {
@@ -183,7 +192,8 @@ TEST_CASE("Generalized-exponential alphar derivatives match multicomplex differe
                     const double ref = (fd.ntau + fd.ndelta == 0)
                                          ? phi.one_mcx(tau, delta).real()
                                          : mcx::diff_mcxN(f, std::vector<double>{tau, delta}, std::vector<int>{fd.ntau, fd.ndelta});
-                    const double g = static_cast<double>(got.*fd.member), m = static_cast<double>(mag.*fd.member);
+                    const auto g = static_cast<double>(got.*fd.member);
+                    const auto m = static_cast<double>(mag.*fd.member);
                     CAPTURE(tau, delta, fd.name, g, ref, m);
                     REQUIRE(std::isfinite(g));
                     REQUIRE(std::isfinite(ref));
@@ -196,7 +206,8 @@ TEST_CASE("Generalized-exponential alphar derivatives match multicomplex differe
 
 TEST_CASE("Generalized-exponential alphar derivatives at low delta match 50-digit references", "[helmholtz][genexp]") {
     std::size_t checked = 0;
-    for (const auto& fluid : genexp_fluids) {
+    for (const auto& gf : genexp_fluids) {
+        const std::string& fluid = gf.name;
         ResidualHelmholtzGeneralizedExponential phi = genexp_of(fluid);
         ResidualHelmholtzGeneralizedExponential phi_abs = with_abs_n(phi);
         for (const Anchor& a : anchors) {
@@ -205,9 +216,12 @@ TEST_CASE("Generalized-exponential alphar derivatives at low delta match 50-digi
             phi.all(a.tau, a.delta, got);
             phi_abs.all(a.tau, a.delta, mag);
             for (std::size_t q = 0; q < fields.size(); ++q) {
-                const double g = static_cast<double>(got.*fields[q].member), m = static_cast<double>(mag.*fields[q].member);
-                CAPTURE(fluid, a.tau, a.delta, fields[q].name, g, a.value[q], m);
-                CHECK(close(g, a.value[q], m));
+                const Field& fd = fields.at(q);
+                const auto g = static_cast<double>(got.*fd.member);
+                const auto m = static_cast<double>(mag.*fd.member);
+                const double ref = a.value.at(q);
+                CAPTURE(fluid, a.tau, a.delta, fd.name, g, ref, m);
+                CHECK(close(g, ref, m));
                 ++checked;
             }
         }
@@ -216,19 +230,26 @@ TEST_CASE("Generalized-exponential alphar derivatives at low delta match 50-digi
 }
 
 TEST_CASE("Generalized-exponential delta-only path matches all() on the precomputed kernel", "[helmholtz][genexp][deltaonly]") {
-    for (const std::string fluid : {"R134a", "R125", "Methanol"}) {
+    // Same tolerance as the reference tests: the DeltaOnly and full instantiations are separately
+    // compiled and may contract FMAs differently (COO-182), and at delta = 1e-3 the third and fourth
+    // delta-sums cancel, so a pure relative tolerance could flake near a zero crossing.
+    for (const std::string fluid : {"R134a", "R125", "Methanol", "Water"}) {
         ResidualHelmholtzGeneralizedExponential phi = genexp_of(fluid);
+        ResidualHelmholtzGeneralizedExponential phi_abs = with_abs_n(phi);
         for (double tau : {0.7, 1.6}) {
             for (double delta : {1e-3, 0.4, 2.2}) {
-                HelmholtzDerivatives full, donly;
+                HelmholtzDerivatives full, donly, mag;
                 phi.all(tau, delta, full);
                 phi.all_deltaonly(tau, delta, donly);
+                phi_abs.all(tau, delta, mag);
                 CAPTURE(fluid, tau, delta);
                 for (const Field& fd : fields) {
                     if (fd.ntau != 0) continue;
-                    const double a = static_cast<double>(full.*fd.member), b = static_cast<double>(donly.*fd.member);
-                    CAPTURE(fd.name, a, b);
-                    CHECK(std::abs(a - b) <= 1e-13 * std::abs(a) + 1e-300);
+                    const auto a = static_cast<double>(full.*fd.member);
+                    const auto b = static_cast<double>(donly.*fd.member);
+                    const auto m = static_cast<double>(mag.*fd.member);
+                    CAPTURE(fd.name, a, b, m);
+                    CHECK(close(b, a, m));
                 }
             }
         }
@@ -292,6 +313,7 @@ TEST_CASE("Generalized-exponential all() timing", "[genexp_bench][.]") {
             best_upd = std::min(best_upd, std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t0).count() / n);
         }
         CHECK(std::isfinite(sink));
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg) -- timing report of a hidden test
         std::printf("%-14s N=%2zu  all() %6.1f ns  all_deltaonly() %6.1f ns  update(DmolarT)+p+h+cp %7.1f ns\n", fluid.c_str(), phi.elements.size(),
                     t_all, t_do, best_upd);
     }
