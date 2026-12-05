@@ -34,7 +34,9 @@ FIELDS = [  # (name, ntau, ndelta), same order as the test's field table
 def alphar_genexp(fluid):
     """Return alphar(tau, delta) for the fluid's generalized-exponential terms."""
     terms = []  # (n, d, t, u(tau, delta))
-    for c in json.load(open(ROOT / "dev" / "fluids" / f"{fluid}.json"))["EOS"][0]["alphar"]:
+    with open(ROOT / "dev" / "fluids" / f"{fluid}.json") as f:
+        contributions = json.load(f)["EOS"][0]["alphar"]
+    for c in contributions:
         ty = c["type"]
         M = lambda k: [mpf(x) for x in c[k]]
         if ty == "ResidualHelmholtzPower":
@@ -57,7 +59,8 @@ def alphar_genexp(fluid):
 
 def alphar_departure(name):
     """Return alphar(tau, delta) for a departure function, as ExcessHEFunction.h builds it."""
-    x = next(f for f in json.load(open(ROOT / "dev" / "mixtures" / "mixture_departure_functions.json")) if f["Name"] == name)
+    with open(ROOT / "dev" / "mixtures" / "mixture_departure_functions.json") as fp:
+        x = next(f for f in json.load(fp) if f["Name"] == name)
     M = lambda k: [mpf(v) for v in x[k]]
     n, d, t = M("n"), M("d"), M("t")
     power = lambda l: (lambda tau, delta: -delta**l if l > 0 else 0)
