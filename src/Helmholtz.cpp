@@ -276,7 +276,7 @@ void accumulate_power_exp(const PowerExpTerms& P, CoolPropDbl delta, CoolPropDbl
     }
     if (TauPoly) {
         for (std::size_t k = 0; k < P.m.value.size(); ++k) {
-            tau_m.at(k) = (k == 0) ? CoolPropDbl(1) : std::exp(P.m.value.at(k) * log_tau);
+            tau_m.at(k) = (k == 0) ? static_cast<CoolPropDbl>(1) : std::exp(P.m.value.at(k) * log_tau);
         }
     }
     const CoolPropDbl *n = P.n.data(), *d = P.d.data(), *t = P.t.data(), *c = P.c.data(), *omega = P.omega.data();
@@ -457,11 +457,10 @@ void ResidualHelmholtzGeneralizedExponential::all(const CoolPropDbl& tau, const 
 
         // Scaled factors by the product rule (scaled_factors): no cancellation at small delta.
         const CoolPropDbl delta2 = delta * delta, tau2 = tau * tau;
-        const std::array<CoolPropDbl, 4> Bd =
+        const auto [B_delta, B_delta2, B_delta3, B_delta4] =
           scaled_factors(di, delta * du_ddelta, delta2 * d2u_ddelta2, delta2 * delta * d3u_ddelta3, delta2 * delta2 * d4u_ddelta4);
-        const std::array<CoolPropDbl, 4> Bt = scaled_factors(ti, tau * du_dtau, tau2 * d2u_dtau2, tau2 * tau * d3u_dtau3, tau2 * tau2 * d4u_dtau4);
-        const CoolPropDbl B_delta = Bd[0], B_delta2 = Bd[1], B_delta3 = Bd[2], B_delta4 = Bd[3];
-        const CoolPropDbl B_tau = Bt[0], B_tau2 = Bt[1], B_tau3 = Bt[2], B_tau4 = Bt[3];
+        const auto [B_tau, B_tau2, B_tau3, B_tau4] =
+          scaled_factors(ti, tau * du_dtau, tau2 * d2u_dtau2, tau2 * tau * d3u_dtau3, tau2 * tau2 * d4u_dtau4);
 
         derivs.alphar += ndteu;
 
@@ -586,9 +585,8 @@ void ResidualHelmholtzGeneralizedExponential::all_deltaonly(const CoolPropDbl& t
 
         // Same product-rule factors as all() (scaled_factors).
         const CoolPropDbl delta2 = delta * delta;
-        const std::array<CoolPropDbl, 4> Bd =
+        const auto [B_delta, B_delta2, B_delta3, B_delta4] =
           scaled_factors(di, delta * du_ddelta, delta2 * d2u_ddelta2, delta2 * delta * d3u_ddelta3, delta2 * delta2 * d4u_ddelta4);
-        const CoolPropDbl B_delta = Bd[0], B_delta2 = Bd[1], B_delta3 = Bd[2], B_delta4 = Bd[3];
 
         derivs.alphar += ndteu;
         derivs.dalphar_ddelta += ndteu * B_delta;
@@ -643,39 +641,45 @@ mcx::MultiComplex<double> ResidualHelmholtzGeneralizedExponential::one_mcx(const
 
         mcx::MultiComplex<double> u = 0.0 * tau * delta;
         if (delta_li_in_u) {
-            const double ci = static_cast<double>(el.c), l_double = static_cast<double>(el.l_double);
+            const auto ci = static_cast<double>(el.c);
+            const auto l_double = static_cast<double>(el.l_double);
             if (ValidNumber(l_double) && l_double > 0 && std::abs(ci) > DBL_EPSILON) {
                 const auto u_increment = -ci * mcx_pow(delta, l_double);
                 u += u_increment;
             }
         }
         if (tau_mi_in_u) {
-            const double omegai = static_cast<double>(el.omega), m_double = static_cast<double>(el.m_double);
+            const auto omegai = static_cast<double>(el.omega);
+            const auto m_double = static_cast<double>(el.m_double);
             if (std::abs(m_double) > 0) {
                 const auto u_increment = -omegai * mcx_pow(tau, m_double);
                 u += u_increment;
             }
         }
         if (eta1_in_u) {
-            const double eta1 = static_cast<double>(el.eta1), epsilon1 = static_cast<double>(el.epsilon1);
+            const auto eta1 = static_cast<double>(el.eta1);
+            const auto epsilon1 = static_cast<double>(el.epsilon1);
             if (ValidNumber(eta1)) {
                 u += -eta1 * (delta - epsilon1);
             }
         }
         if (eta2_in_u) {
-            const double eta2 = static_cast<double>(el.eta2), epsilon2 = static_cast<double>(el.epsilon2);
+            const auto eta2 = static_cast<double>(el.eta2);
+            const auto epsilon2 = static_cast<double>(el.epsilon2);
             if (ValidNumber(eta2)) {
                 u += -eta2 * POW2(delta - epsilon2);
             }
         }
         if (beta1_in_u) {
-            const double beta1 = static_cast<double>(el.beta1), gamma1 = static_cast<double>(el.gamma1);
+            const auto beta1 = static_cast<double>(el.beta1);
+            const auto gamma1 = static_cast<double>(el.gamma1);
             if (ValidNumber(beta1)) {
                 u += -beta1 * (tau - gamma1);
             }
         }
         if (beta2_in_u) {
-            const double beta2 = static_cast<double>(el.beta2), gamma2 = static_cast<double>(el.gamma2);
+            const auto beta2 = static_cast<double>(el.beta2);
+            const auto gamma2 = static_cast<double>(el.gamma2);
             if (ValidNumber(beta2)) {
                 u += -beta2 * POW2(tau - gamma2);
             }
