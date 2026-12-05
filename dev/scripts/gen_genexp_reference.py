@@ -5,8 +5,9 @@ The terms are read from dev/fluids/<fluid>.json and summed as CoolProp's FluidLi
 (Power, Exponential, Gaussian, Lemmon2005, DoubleExponential); other alphar contributions
 (NonAnalytic, ...) are not part of ResidualHelmholtzGeneralizedExponential and are skipped.
 
-Multicomplex differentiation is not used as the reference at these points: at delta = 1e-3 it
-is off by ~1e-7 relative in the third and fourth delta-derivatives.
+These are the accuracy reference.  The multicomplex check in the same test file catches structural
+errors but inherits the cancellation of the expression it differentiates, so it runs with a
+piece-size tolerance.
 
     python dev/scripts/gen_genexp_reference.py
 """

@@ -200,10 +200,16 @@ recorded history of finished or abandoned work were dropped (they remain in
   `generic_terms` must check it too.  The old chain lost up to ~8 digits of
   d3/d4alphar_ddelta at delta ~ 1e-3 by cancellation; the polynomial form
   does not.
-- **Multicomplex (`one_mcx` + `diff_mcxN`) is no reference at low delta.**
-  At delta = 1e-3 its third/fourth delta-derivatives are off ~1e-7
-  relative; use 50-digit mpmath there (`dev/scripts/gen_genexp_reference.py`).
-  `diff_mcxN` with all orders zero segfaults: use `one_mcx(x).real()`.
+- **Multicomplex derivatives inherit the cancellation of the expression.**
+  No step error, but `exp(d*log(delta))` makes the n-th delta-derivative a
+  sum of O(delta^(d-n)) pieces (4th at delta = 1e-3: ~1e-7 relative off), so
+  `one_mcx` forms integer powers by multiplication (`mcx_pow`).  The product
+  rule then cancels where a B factor vanishes (Water's d = l = 6, t = 50
+  term, ~3e18 at tau = 2.5, delta = 1: a few ulps of 2e19).  Compare against
+  multicomplex with a piece-size tolerance (`piece_scale` in
+  CoolProp-Tests-GenExpKernel.cpp); for accuracy use 50-digit mpmath
+  (`dev/scripts/gen_genexp_reference.py`).  `diff_mcxN` with all orders zero
+  segfaults: use `one_mcx(x).real()`.
 - **HS single-phase non-uniqueness is spurious.** A second (h,s)-matching
   root can be mechanically and adiabatically stable yet thermally unstable
   (cv < 0) — seen on dense supercritical hydrogen.  Accept a root only if it
