@@ -410,7 +410,7 @@ class ResidualHelmholtzGeneralizedExponential : public BaseHelmholtzTerm
      * The kernel is a copy of `elements`: if `elements` or the *_in_u flags are changed after
      * finish(), call finish() again.  The add_* functions clear `finished`, so all() and
      * all_deltaonly() rebuild lazily; anything else that reads power_exp / generic_terms must check
-     * `finished` itself.  The kernel accumulates in double even if CoolPropDbl is long double. */
+     * `finished` itself.  All storage and arithmetic is in CoolPropDbl. */
     struct PowerExpTerms
     {
         /// Slots per exponent table (l, and separately m); slot 0 is exponent 0 (no such part in u),
@@ -418,15 +418,15 @@ class ResidualHelmholtzGeneralizedExponential : public BaseHelmholtzTerm
         static constexpr std::size_t max_distinct_exponents = 16;
         struct Exponents
         {
-            std::vector<double> value;
+            std::vector<CoolPropDbl> value;
             std::vector<int> as_int;
             std::vector<char> is_int;
         };
-        std::vector<double> n, d, t, c, omega;
-        std::vector<std::size_t> l_slot, m_slot;  ///< per term: index into l / m
-        Exponents l, m;                           ///< per distinct exponent
-        std::array<std::vector<double>, 14> a;    ///< delta polynomials: a10,a11 | a20..a22 | a30..a33 | a40..a44
-        std::array<std::vector<double>, 14> b;    ///< tau polynomials, same layout; constants when m = 0
+        std::vector<CoolPropDbl> n, d, t, c, omega;
+        std::vector<std::size_t> l_slot, m_slot;     ///< per term: index into l / m
+        Exponents l, m;                              ///< per distinct exponent
+        std::array<std::vector<CoolPropDbl>, 14> a;  ///< delta polynomials: a10,a11 | a20..a22 | a30..a33 | a40..a44
+        std::array<std::vector<CoolPropDbl>, 14> b;  ///< tau polynomials, same layout; constants when m = 0
     } power_exp, power_exp_tau;
     std::vector<std::size_t> generic_terms;
 
