@@ -50,11 +50,15 @@ SOURCE_EXT = (".c", ".cc", ".cpp", ".cxx")
 # command" error and for headers that trigger a full check
 CATCH_MENTION = re.compile(
     # A macro counts at the start of a line or a statement: after {, ;, ) or else,
-    # so `inline void f() { REQUIRE(x); }` and `if (a) CHECK(b);` are seen too
-    r"ENABLE_CATCH|catch2/|\bCatch::|(?:^|[{;)]|\belse\b)\s*(?:TEST_CASE\w*|TEMPLATE_\w*TEST_CASE\w*|SCENARIO\w*|"
+    # so `inline void f() { REQUIRE(x); }` and `if (a) CHECK(b);` are seen too.
+    # [ \t]* rather than \s*: ^ already covers a macro on a later line, and \s*
+    # across newlines made long blank runs scan in worse than quadratic time.
+    # Macro names are Catch2's own, so WARNING(), INFOLOG() or FAILED() do not count.
+    r"ENABLE_CATCH|catch2/|\bCatch::|(?:^|[{;)]|\belse\b)[ \t]*(?:TEST_CASE\w*|TEMPLATE_\w*TEST_CASE\w*|SCENARIO\w*|"
     r"METHOD_AS_TEST_CASE|REGISTER_TEST_CASE|CATCH_\w+|"
-    r"(?:STATIC_)?(?:REQUIRE|CHECK|SECTION|DYNAMIC_SECTION|INFO|UNSCOPED_INFO|CAPTURE|WARN|FAIL|SUCCEED|BENCHMARK|SKIP)\w*|"
-    r"(?:AND_)?(?:GIVEN|WHEN|THEN))\s*\(|"
+    r"(?:STATIC_)?(?:REQUIRE|CHECK)(?:_[A-Z_]+)?|CHECKED_(?:IF|ELSE)|FAIL(?:_CHECK)?|SECTION|DYNAMIC_SECTION|"
+    r"(?:UNSCOPED_)?INFO|CAPTURE|WARN|SUCCEED|SKIP|BENCHMARK(?:_ADVANCED)?|"
+    r"(?:AND_)?(?:GIVEN|WHEN|THEN))[ \t]*\(|"
     r"\bGENERATE(?:_COPY|_REF)?\s*\(",
     re.MULTILINE,
 )
