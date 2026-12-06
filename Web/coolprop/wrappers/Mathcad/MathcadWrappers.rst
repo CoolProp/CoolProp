@@ -4,7 +4,8 @@
 CoolProp Function Implementation in Mathcad
 *******************************************
 
-.. contents:: :depth: 3
+.. contents:: :depth: 2
+   :local:
 
 .. role::green
    :class: green-text

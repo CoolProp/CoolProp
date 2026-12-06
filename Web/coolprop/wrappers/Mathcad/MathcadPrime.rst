@@ -8,6 +8,7 @@ CoolProp Wrapper for Mathcad Prime 7.0 or later (64-bit)
 | Updated by Jeff Henning, 2016
 
 .. contents:: :depth: 1
+   :local:
 
 Pre-compiled binaries
 =====================
