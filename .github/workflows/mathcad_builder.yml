@@ -81,6 +81,7 @@ jobs:
 
         cmake -S if97_src -B build_if97_si \
           -DIF97_PRIME_MODULE:BOOL=ON \
+          -DIF97_IAPWS_UNITS:BOOL=OFF \
           -DIF97_PRIME_ROOT:STRING="${{ github.workspace }}" \
           -DIF97_PRIME_DLL_NAME:STRING=IF97-SI
         cmake --build build_if97_si --config Release -j "$JOBS"
