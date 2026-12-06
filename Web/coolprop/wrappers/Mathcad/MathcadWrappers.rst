@@ -4,7 +4,8 @@
 CoolProp Function Implementation in Mathcad
 *******************************************
 
-.. contents:: :depth: 3
+.. contents:: :depth: 2
+   :local:
 
 .. role::green
    :class: green-text
@@ -1129,3 +1130,13 @@ A simple example of a call to ``PropsSI`` using variables with units is,
 
 .. note::
     Technically, if input variables are not "stripped" of units, they will be passed as values in Mathcad's default Base Units, which are SI.  This is compatible with CoolProp's base units of SI and will work.  However, units still have to be applied to the result and units should be stripped explicitely, as shown above since Mathcad allows the Base Units to be changed.  This will guarantee consistency of units between Mathcad and CoolProp.
+
+.. note::
+    For water and steam only, a faster direct IF97 add-in is also available.  See :ref:`mathcadprime` for the download, installation, and a timing comparison with the calls described above.
+
+.. raw:: html
+
+    <div style="width: 100%; height: 2px; background-color: #72727254; margin-top: 2rem; margin-bottom: 0px; display: block; clear: both;"></div>
+    <p style="margin-top: 4px; margin-bottom: 2rem; font-style: italic;">
+        Page Last Updated and verified: 12-06-2026
+    </p>

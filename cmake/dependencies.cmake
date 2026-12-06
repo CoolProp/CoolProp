@@ -163,7 +163,7 @@ CPMAddPackage(
 CPMAddPackage(
   NAME IF97
   GIT_REPOSITORY https://github.com/CoolProp/IF97
-  GIT_TAG        50b6559a7dd91e5b88fd681b86ba52f221ef40c3
+  GIT_TAG        dd880f91f6032a025324438c7404f71b73cffa59
   DOWNLOAD_ONLY  YES
 )
 
