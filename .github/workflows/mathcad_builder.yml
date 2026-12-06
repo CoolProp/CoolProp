@@ -59,7 +59,8 @@ jobs:
 
     # Direct IF97 add-in (no CoolProp), shipped in MathcadPrime/IF97-only.  Built
     # from the same IF97 commit CoolProp itself pins in cmake/dependencies.cmake,
-    # with SI units (Pa, J) like the CoolProp wrapper.
+    # with SI units (Pa, J) like the CoolProp wrapper.  The README, usage
+    # worksheet, and CustFunc XML are taken from that same IF97 checkout.
     - name: Build IF97-only add-ins
       shell: bash
       run: |
@@ -89,11 +90,10 @@ jobs:
         mkdir -p "$DEST"
         cp build_if97_si/Release/IF97-SI.dll "$DEST/"
         cp if97_src/wrapper/Mathcad/Units/if97_Units_SI.mcdx "$DEST/"
-        cp wrappers/MathCAD/Prime/IF97-only/README.md "$DEST/"
-        # Example worksheet(s) kept next to the README in this repository
-        for f in wrappers/MathCAD/Prime/IF97-only/*.mcdx; do
-          [ -e "$f" ] && cp "$f" "$DEST/"
-        done
+        # README, example worksheet, and CustFunc help come from the same IF97 commit
+        cp if97_src/wrapper/Mathcad/worksheets/README.md "$DEST/"
+        cp if97_src/wrapper/Mathcad/worksheets/if97_Usage_SI.mcdx "$DEST/"
+        cp if97_src/wrapper/Mathcad/docs/if97_SI_EN.xml "$DEST/"
         ls -l "$DEST"
 
     - name: Archive artifacts
