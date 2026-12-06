@@ -92,7 +92,10 @@ The ``IF97-only`` sub-folder holds,
 * a function help file ``if97_SI_EN.xml`` for the `CustFunc <https://github.com/henningjp/CustFunc>`_ add-in,
 * and a README with the installation / usage details.
 
-Follow the installation instructions in the README file and restart Mathcad Prime.
+Follow the installation instructions in the README file and restart Mathcad Prime.  
+
+.. attention::
+  The add-in DLL works with Mathcad Prime 7.0 or later, but the support worksheets (``if97_Units_SI.mcdx`` and ``if97_Usage_SI.mcdx``) are saved in Mathcad Prime 10 format and require Prime 10 or later.
 
 Speed
 -----
@@ -129,3 +132,10 @@ The direct add-in is the fastest way to get IF97 properties of Water/Steam into 
       - about 2,400x
 
 The ``SVDSBTL&IF97`` backend is only available in ``PropsSI`` when the configuration key ``ALLOW_SVDSBTL_IN_PROPSSI`` is set to true.  Each ``PropsSI`` call rebuilds the backend, which is why it is slower here; use the low-level calls to get the benefit of the interpolation tables.  The SVDSBTL backend does not provide specific heats, so these were left out of the comparison test.
+
+.. raw:: html
+
+    <div style="width: 100%; height: 2px; background-color: #72727254; margin-top: 2rem; margin-bottom: 0px; display: block; clear: both;"></div>
+    <p style="margin-top: 4px; margin-bottom: 2rem; font-style: italic;">
+        Page Last Updated and verified: 12-06-2026
+    </p>

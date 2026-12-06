@@ -1133,3 +1133,10 @@ A simple example of a call to ``PropsSI`` using variables with units is,
 
 .. note::
     For water and steam only, a faster direct IF97 add-in is also available.  See :ref:`mathcadprime` for the download, installation, and a timing comparison with the calls described above.
+
+.. raw:: html
+
+    <div style="width: 100%; height: 2px; background-color: #72727254; margin-top: 2rem; margin-bottom: 0px; display: block; clear: both;"></div>
+    <p style="margin-top: 4px; margin-bottom: 2rem; font-style: italic;">
+        Page Last Updated and verified: 12-06-2026
+    </p>
