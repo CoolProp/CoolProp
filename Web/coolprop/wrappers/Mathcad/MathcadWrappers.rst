@@ -387,7 +387,15 @@ CoolProp's `Low-Level (AbstractState) API <https://coolprop.github.io/devdocs/co
 Examples of both calling patterns are demonstrated below. 
 
 .. warning::
-    In both usage patterns, Mathcad Prime's multi-threading feature **must** be disabled (this the the default state) or unexpected results can occur. Every ``AS_*`` call that touches a handle is internally serialized by the wrapper (one global lock, held for the whole call), so that Low-Level API calls with Mathcad Prime's Multithreaded Calculations setting enabled will not crash.  However, multi-threading should be disabled to avoid unexpected results that can arise from dependency based re-calculations.  A guard is used to ensure that existing abstract states are reused and not duplicated when ``AS_factory`` calls are recalculated.
+    In both usage patterns, Mathcad Prime's multi-threading feature **must** be disabled (this is the default state) or unexpected results can occur. Every ``AS_*`` call that touches a handle is internally serialized by the wrapper (one global lock, held for the whole call), so that Low-Level API calls with Mathcad Prime's Multithreaded Calculations setting enabled will not crash.  However, multi-threading should be disabled to avoid unexpected results that can arise from dependency based re-calculations.  A guard is used to ensure that existing abstract states are reused and not duplicated when ``AS_factory`` calls are recalculated.
+
+.. warning::
+    **Handles are shared.**  Because ``AS_factory`` reuses existing states, every ``AS_factory`` call with the same ``Backend`` and ``Fluids`` returns the **same** handle.  This holds across the whole worksheet, every program block in it, and every other worksheet open in the same Mathcad Prime instance.  An ``AS_free`` call on that handle releases it for all of them, and any later call that still uses it returns a Custom Error.  Separate Mathcad Prime instances are not affected; each one has its own set of handles.
+
+    * **Pattern 1 (program blocks) is the recommended pattern for all working worksheets.**  Each program block creates its handle, uses it, and frees it before the next region is calculated, so nothing else is still using the handle when ``AS_free`` runs.  Any number of program blocks in one worksheet can use the same ``Backend``/``Fluids`` pair this way.
+    * **Pattern 2 is intended only for testing** a sequence of Low-Level calls one step at a time before moving it into a program block.  Don't use ``AS_free`` with this pattern; the handle is cleaned up when Mathcad Prime closes.
+    * **Don't mix the two patterns** for the same ``Backend``/``Fluids`` pair in one worksheet.  A program block's ``AS_free`` also releases the top-level handle from pattern 2, and every later call that uses that handle returns a Custom Error.
+    * **Don't use the same** ``Backend``/``Fluids`` **pair in two worksheets open in the same Mathcad Prime instance.**  Open worksheets are calculated independently but share one copy of the CoolProp DLL, so one worksheet's ``AS_free`` can release the handle while the other worksheet is still using it.  Open such worksheets in separate Mathcad Prime instances instead.
 
 
 ----
@@ -533,6 +541,9 @@ AS_free
 Releases a Low-Level state handle created by ``AS_factory``.  Calling this function is optional as unreleased handles are automatically cleaned up when Mathcad closes.  It is intended for use as the last statement of a Mathcad program block (see above).::
 
     AS_free(Handle)
+
+.. note::
+    ``AS_free`` should only be used as the last statement of a program block (pattern 1).  The handle is released for every call that shares it, not just the program block that calls ``AS_free``, so a top-level handle from pattern 2 with the same ``Backend``/``Fluids`` is released too.  See the **Handles are shared** warning above.
 
 
 ----
