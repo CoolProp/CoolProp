@@ -59,4 +59,6 @@ The example builds its backend directly, because :cpapi:`AbstractState::factory`
 4. ``backend_name()`` returns ``get_backend_string()`` of the new ``backends`` value, since other code compares backend names.
 5. The backend's sources are placed in a new folder under ``src/Backends/``, and that folder is added to ``COOLPROP_ENABLED_BACKENDS`` in ``CMakeLists.txt``.
 
-``src/Backends/Bollengier/BollengierBackend.h`` is a good, compact model of a full single-fluid backend.
+The example keeps everything in one file for brevity.  In CoolProp, a backend is normally split in two, both in ``src/Backends/<Name>/``: a header (``<Name>Backend.h``) that declares the class and defines only the trivial one-line overrides (``backend_name()``, the ``using_*_fractions()`` methods, and the like), and a source file (``<Name>Backend.cpp``) that holds the constructor, ``update()``, and the ``calc_*`` methods.  Large backends also split their supporting code (fluid libraries, mixing rules, flash routines) into their own header and source pairs, as ``PCSAFTBackend`` and ``HelmholtzEOSMixtureBackend`` do.  A header-only backend is reasonable only when it is a thin wrapper, like ``IF97Backend`` around the header-only IF97 library.
+
+``src/Backends/Bollengier/BollengierBackend.h`` is a good, compact model of the methods a full single-fluid backend implements, though it is header-only.  ``src/Backends/PCSAFT/`` shows the usual split between header and source.
