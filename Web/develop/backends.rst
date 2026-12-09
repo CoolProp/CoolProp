@@ -29,7 +29,7 @@ Example Backend
 The example below is a complete, if tiny, backend: an ideal gas with a constant heat capacity.  It shows the parts every backend needs:
 
 * the pure virtual methods of :cpapi:`AbstractState` that must be overridden (the backend name, the composition methods, and ``update()``),
-* an ``update()`` that calls ``clear()`` first, so that no property cached by the base class survives from the previous state, then rejects input pairs it can't handle and stores the new state in ``_T``, ``_p``, ``_rhomolar``, and ``_phase``,
+* an ``update()`` that calls ``clear()`` first, so that no property cached by the base class survives from the previous state, then rejects input pairs it can't handle and stores the new state in ``_T``, ``_p``, ``_rhomolar``, ``_Q``, and ``_phase``,
 * ``calc_*`` overrides for the properties the model can calculate, including ``calc_phase()``, which returns the ``_phase`` set in ``update()``.
 
 Everything else comes from the base class.  Mass-based properties such as ``hmass()`` are calculated from the molar ones and ``molar_mass()``, and calculated properties that aren't overridden (``viscosity()``, for example) throw a ``NotImplementedError``.  To stay short, the example skips the input checks a real backend needs; ``BollengierBackend`` shows how to refuse bad inputs and refuse to return properties before a successful ``update()``.  The output compares the toy model with the ``HEOS`` backend for nitrogen.
@@ -55,7 +55,7 @@ The example builds its backend directly, because :cpapi:`AbstractState::factory`
 
 1. A new value is appended to the end of the ``backend_families`` and ``backends`` enums in ``include/CoolProp/DataStructures.h``.  The values are stored as numbers in places, so existing entries are never renumbered.
 2. The string names are added to ``backend_family_list`` and ``backend_list`` in ``src/DataStructures.cpp``.
-3. A generator class derived from ``AbstractStateGenerator`` is written, and it is registered with a static ``GeneratorInitializer`` in ``src/AbstractState.cpp``, next to the ``IF97`` and ``Bollengier`` generators, with the backend's header included there.  A generator in a file that nothing else references can be dropped by the linker when CoolProp is built as a static library, and the backend then never registers.
+3. A generator class derived from ``AbstractStateGenerator`` is written, and it is registered with a static ``GeneratorInitializer`` in ``src/AbstractState.cpp``, next to the ``IF97`` and ``Bollengier`` generators, with the backend's header included there.  A generator in a file that nothing else references can be dropped by the linker when CoolProp is built as a static library, and the backend then never registers.  (``HEOS`` and ``REFPROP`` register in their own files only because other CoolProp code references those files.)
 4. ``backend_name()`` returns ``get_backend_string()`` of the new ``backends`` value, since other code compares backend names.
 5. The backend's sources are placed in a new folder under ``src/Backends/``, and that folder is added to ``COOLPROP_ENABLED_BACKENDS`` in ``CMakeLists.txt``.
 
