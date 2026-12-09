@@ -5,9 +5,11 @@
 // methods, so a backend only overrides what it can actually calculate.
 #include "CoolProp/AbstractState.h"
 #include <cmath>
+#include <cstdlib>
 #include <iomanip>
 #include <iostream>
 #include <memory>
+#include <vector>
 
 using namespace CoolProp;
 
@@ -42,16 +44,22 @@ class IdealGasBackend : public AbstractState
 
     void update(input_pairs input_pair, double value1, double value2) override {
         clear();  // FIRST: drop every value the base class cached for the old state
+        // A real backend also checks its inputs (finite, in range) and refuses to
+        // return properties before a successful update; see BollengierBackend.h.
         if (input_pair != PT_INPUTS) {
             throw ValueError("IdealGasBackend only supports PT_INPUTS");
         }
         _p = value1;
         _T = value2;
         _rhomolar = _p / (R * _T);  // p = rho R T
+        _Q = -1;                    // not two-phase
         _phase = iphase_gas;
     }
 
     // ---- Optional: the properties this model can calculate ----
+    phases calc_phase() override {
+        return _phase;
+    }
     CoolPropDbl calc_molar_mass() override {
         return M;
     }
@@ -87,7 +95,7 @@ int main() {
     std::cout << "cpmolar:     " << ideal->cpmolar() << " vs. " << heos->cpmolar() << " J/mol/K\n";
     std::cout << "speed_sound: " << ideal->speed_sound() << " vs. " << heos->speed_sound() << " m/s\n";
 
-    // Mass-based properties come free: the base class divides by molar_mass().
+    // Mass-based properties come free: the base class converts with molar_mass().
     std::cout << "rhomass: " << ideal->rhomass() << " kg/m^3\n";
     std::cout << "hmass:   " << ideal->hmass() << " J/kg\n";
     std::cout << "smass:   " << ideal->smass() << " J/kg/K\n";
