@@ -1,0 +1,9 @@
+IdealGasBackend vs. HEOS for nitrogen at 300 K, 1 atm
+rhomolar:    40.622 vs. 40.6292 mol/m^3
+cpmolar:     29.1006 vs. 29.172 J/mol/K
+speed_sound: 353.068 vs. 353.161 m/s
+rhomass: 1.13796 kg/m^3
+hmass:   1921.8 J/kg
+smass:   6.42583 J/kg/K
+viscosity(): calc_viscosity is not implemented for this backend
+update(HmassP_INPUTS): IdealGasBackend only supports PT_INPUTS
