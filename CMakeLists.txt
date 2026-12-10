@@ -2625,9 +2625,6 @@ if(COOLPROP_SNIPPETS)
         ${snippet_exe} PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE
                                   ${CMAKE_CURRENT_BINARY_DIR}/bin)
       # etc for the other available configuration types (MinSizeRel, RelWithDebInfo)
-      set(BIN_PATH "${CMAKE_CURRENT_BINARY_DIR}/bin")
-    else()
-      set(BIN_PATH "${CMAKE_CURRENT_BINARY_DIR}")
     endif()
 
     set_property(
@@ -2635,12 +2632,14 @@ if(COOLPROP_SNIPPETS)
       APPEND_STRING
       PROPERTY COMPILE_FLAGS " -DEXTERNC")
 
-    # Run it and save the output to a file with .output appended
+    # Run it and save the output to a file with .output appended.  TARGET_FILE
+    # is the executable's real path, wherever the generator put it (bin/ with
+    # MSVC, <build type>/ with MSYS2 UCRT64, the build folder otherwise).
     add_custom_command(
       TARGET ${snippet_exe}
       POST_BUILD
       COMMAND
-        ${BIN_PATH}/${snippet_exe} >
+        $<TARGET_FILE:${snippet_exe}> >
         ${CMAKE_CURRENT_SOURCE_DIR}/Web/coolprop/snippets/${snippet_name}.output
     )
 

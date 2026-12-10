@@ -76,13 +76,13 @@ The ``.output`` files are generated with the ``COOLPROP_SNIPPETS`` CMake option.
     cmake -B build_snippets -S . -DCOOLPROP_SNIPPETS=ON -DCOOLPROP_NO_EXAMPLES=ON -DCMAKE_BUILD_TYPE=Release
     cmake --build build_snippets --config Release --target ExampleBackend
 
-The output is only rewritten when the target relinks.  If the snippet hasn't changed, its executable (``build_snippets/ExampleBackend`` on Linux and macOS, ``build_snippets/bin/ExampleBackend.exe`` with Visual Studio) is deleted first to force a fresh run.
+The output is only rewritten when the target relinks.  If the snippet hasn't changed, its executable (``build_snippets/ExampleBackend`` on Linux and macOS, ``build_snippets/bin/ExampleBackend.exe`` with Visual Studio, ``build_snippets/Release/ExampleBackend.exe`` with MSYS2 UCRT64) is deleted first to force a fresh run.
 
 The snippets are not built or run by CI, and the documentation build does not regenerate them.  Both files are committed by hand, so when a snippet is changed, its output is regenerated and committed with it.  The ``.cxx`` files are formatted with clang-format like any other C++ file in the repo; the pre-commit hook covers them, but the CI format check does not.
 
 A few snippets have special needs:
 
-* ``propssi.cxx`` calls REFPROP, so its output is only complete on a machine with REFPROP installed.
+* ``propssi.cxx`` calls REFPROP, so it is only built on a machine with REFPROP installed.  Without REFPROP, the program can crash after its ``.output`` file has already been emptied.  If that happens, the committed output is restored with ``git restore Web/coolprop/snippets/propssi.cxx.output``.
 * ``HighLevelLowLevel.cxx`` and ``HighLevelLowLevelMulti.cxx`` print timings, so their output changes from run to run and machine to machine.
 * ``mixture_derivative_table.cxx`` is not used by any page.
 
