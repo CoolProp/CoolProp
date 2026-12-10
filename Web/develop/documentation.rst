@@ -76,7 +76,7 @@ The ``.output`` files are generated with the ``COOLPROP_SNIPPETS`` CMake option.
     cmake -B build_snippets -S . -DCOOLPROP_SNIPPETS=ON -DCOOLPROP_NO_EXAMPLES=ON -DCMAKE_BUILD_TYPE=Release
     cmake --build build_snippets --config Release --target ExampleBackend
 
-The output is only rewritten when the target relinks.  If the snippet hasn't changed, its executable (``build_snippets/ExampleBackend`` on Linux and macOS, ``build_snippets/bin/ExampleBackend.exe`` with Visual Studio, ``build_snippets/Release/ExampleBackend.exe`` with MSYS2 UCRT64) is deleted first to force a fresh run.
+The output is only rewritten when the target relinks; if the snippet hasn't changed, the rebuild doesn't happen and the output file doesn't change.  To force a rebuild and get a fresh run, touch the ``.cxx`` file first, either with ``touch Web/coolprop/snippets/ExampleBackend.cxx`` in a Unix-style shell (including Git Bash and MSYS2) or by saving the file in an editor.  This works with any compiler and build tool, wherever the executable ends up.
 
 The snippets are not built or run by CI, and the documentation build does not regenerate them.  Both files are committed by hand, so when a snippet is changed, its output is regenerated and committed with it.  The ``.cxx`` files are formatted with clang-format like any other C++ file in the repo; the pre-commit hook covers them, but the CI format check does not.
 
