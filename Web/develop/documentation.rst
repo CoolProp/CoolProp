@@ -82,7 +82,7 @@ The snippets are not built or run by CI, and the documentation build does not re
 
 A few snippets have special needs:
 
-* ``propssi.cxx`` calls REFPROP, so it is only built on a machine with REFPROP installed.  Without REFPROP, the program can crash after its ``.output`` file has already been emptied.  If that happens, the committed output is restored with ``git restore Web/coolprop/snippets/propssi.cxx.output``.
+* ``propssi.cxx`` calls REFPROP, so it should only be built on a machine with REFPROP installed.  Building all the snippets at once, without ``--target``, builds it too.  Without REFPROP, the program crashes partway through and leaves an incomplete ``.output`` file, so the committed output is restored with ``git restore Web/coolprop/snippets/propssi.cxx.output``.
 * ``HighLevelLowLevel.cxx`` and ``HighLevelLowLevelMulti.cxx`` print timings, so their output changes from run to run and machine to machine.
 * ``mixture_derivative_table.cxx`` is not used by any page.
 
