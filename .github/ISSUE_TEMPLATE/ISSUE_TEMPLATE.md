@@ -40,3 +40,7 @@ Before posting an issue, please:
 ### Additional Information
 
 If possible, please post examples and/or screenshots of the issue.
+
+### Planning to fix it yourself?
+
+Contributions are welcome! If you plan to open a pull request for this issue, please mention it in a comment (for example, "I'm working on this"). A maintainer will assign the issue to you, so others know it's taken and don't start duplicate work. If you already have a local patch, saying so helps too.  If you are a first-time contributor, checkout the [CoolProp Wiki](https://github.com/CoolProp/CoolProp/wiki) pages on [Coding guidelines](https://github.com/CoolProp/CoolProp/wiki/Coding-Guidelines) and [Contributing](https://github.com/CoolProp/CoolProp/wiki/Contributing:-git-development-workflow)
