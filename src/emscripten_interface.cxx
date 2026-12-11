@@ -283,6 +283,8 @@ EMSCRIPTEN_BINDINGS(abstract_state_bindings) {
         "get_mass_fractions", +[](CoolProp::AbstractState& self) { return vec_to_js_array(self.get_mass_fractions()); })
 
       .function("update", &CoolProp::AbstractState::update)
+      .function("specify_phase", &CoolProp::AbstractState::specify_phase)
+      .function("unspecify_phase", &CoolProp::AbstractState::unspecify_phase)
 
       .function("T", &CoolProp::AbstractState::T)
       .function("rhomolar", &CoolProp::AbstractState::rhomolar)

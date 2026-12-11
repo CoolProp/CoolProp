@@ -377,6 +377,45 @@ try {
     process.exit(1);
 }
 
+// specify_phase / unspecify_phase: an imposed single phase skips the phase
+// determination of the flash and must give the same state where it is right.
+console.log("Testing specify_phase / unspecify_phase...");
+try {
+    var AS = coolprop.factory("HEOS", "Propane&Butane");
+    AS.set_mass_fractions([0.8, 0.2]);
+    var PT = coolprop.input_pairs.PT_INPUTS;
+    var cases = [  // [p, T, phase that holds there]
+        [80e5, 250, coolprop.phases.iphase_supercritical],   // above the cricondenbar
+        [80e5, 550, coolprop.phases.iphase_supercritical],
+        [10e5, 250, coolprop.phases.iphase_liquid],          // subcooled liquid
+        [10e5, 400, coolprop.phases.iphase_gas],             // superheated vapour
+    ];
+    for (var c of cases) {
+        AS.update(PT, c[0], c[1]);
+        var h0 = AS.hmass();
+        AS.specify_phase(c[2]);
+        AS.update(PT, c[0], c[1]);
+        var h1 = AS.hmass();
+        AS.unspecify_phase();
+        if (!(Math.abs(h1 - h0) <= 1e-9 * Math.abs(h0))) {
+            console.error("imposed phase changed the state at", c[0], c[1], h0, h1);
+            process.exit(1);
+        }
+    }
+    // after unspecify_phase the flash finds the phase again: two-phase inside the envelope
+    AS.update(PT, 10e5, 310);   // bubble 305.8 K, dew 313.4 K
+    var Q = AS.Q();
+    if (!(Q > 0 && Q < 1)) {
+        console.error("unspecify_phase did not restore the phase determination, Q =", Q);
+        process.exit(1);
+    }
+    AS.delete();
+    console.log("specify_phase test passed!");
+} catch (e) {
+    console.error("specify_phase test failed:", e);
+    process.exit(1);
+}
+
 // The guard must already be in place inside a caller's own onRuntimeInitialized,
 // the older way to wait for the module, not only after `await Module()`.
 console.log("Testing that calls inside onRuntimeInitialized are guarded...");
