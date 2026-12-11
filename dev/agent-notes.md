@@ -198,6 +198,21 @@ recorded history of finished or abandoned work were dropped (they remain in
 
 ## Thermodynamics and flash routines
 
+- **`ResidualHelmholtzGeneralizedExponential::all()`: never evaluate the
+  chain B_{k+1} = delta*B_k' + (B_1 - k)*B_k numerically per term.**  For
+  d < k it builds a small B_k from O(1) differences and lost all digits of
+  d4alphar_ddelta4 at delta = 1e-6.  The kernel applies it to polynomial
+  coefficients in `finish()` (exact); Gaussians use `scaled_factors`.  Don't
+  expand Gaussian factors in one polynomial variable either (powers of delta
+  cancel near the peak, powers of delta - epsilon at small delta).  Anything
+  that edits `elements` or the `*_in_u` flags after `finish()` must call it
+  again; `finish()` recomputes `l_is_int` but not `l_int`, so edit both.
+- **Multicomplex derivatives inherit the cancellation of the expression.**
+  `one_mcx` forms integer powers 0..64 by multiplication (`mcx_pow`), but
+  its product rule still cancels where a B factor vanishes, so compare with
+  a piece-size tolerance (`piece_scale`); for accuracy use 50-digit mpmath
+  (`dev/scripts/gen_genexp_reference.py`).  `diff_mcxN` with all orders zero
+  segfaults: use `one_mcx(x).real()`.
 - **HS single-phase non-uniqueness is spurious.** A second (h,s)-matching
   root can be mechanically and adiabatically stable yet thermally unstable
   (cv < 0) — seen on dense supercritical hydrogen.  Accept a root only if it
@@ -351,6 +366,14 @@ recorded history of finished or abandoned work were dropped (they remain in
   a pure-R32/pure-R1234yf "split").  Measure with a sweep over many
   mixtures, not the six blends a fix was tuned on: a threshold rule fitted
   on six blends recovered only half the misses over 203.
+- **A mixture test that fails on one platform only is usually a knife edge
+  that rounding tips, not a wrong value** (COO-242: near-duplicate envelope
+  points, tipped by a ~1e-13 change in alpha^r).  Reproduce in
+  `docker run --platform linux/amd64 ubuntu:26.04` with `-march=x86-64-v3`
+  (see above), dump the Helmholtz values bit for bit on both platforms, then
+  perturb the input by k·1e-13 and count failures (COO-242: 79/909 on the
+  branch, 0/909 on master, scattered in k).  Trace the solver from the seed
+  backward.
 
 ## Fluid data, superancillaries and transport
 
