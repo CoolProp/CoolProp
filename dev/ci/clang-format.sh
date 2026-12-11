@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# This script compares two branches (eg. pr-bugfix - <> develop )# and finds files of types cpp, hpp, c, h
+# This script compares two branches (eg. pr-bugfix - <> develop )# and finds files of types cpp, cc, cxx, c, hpp, hh, hxx, h
 # that have changed between branches and processes each of these files using clang-format.
 # The default behavior of clang-format is to auto change the file and format according to the style guide (.clang-format). 
 # If these files change the CI will alert fail and alert the user to correct the changes. 
@@ -31,12 +31,17 @@ then
   PR_BRANCH_NAME="--cached "
 fi
 
+# C and C++ extensions to check, matching the common ones the pre-commit
+# hook formats (types_or: [c, c++]).  CPP_GLOBS in dev/ci/preflight.sh
+# covers fewer (no .c, .hh, or .hxx).
+EXT_RE='\.(cpp|cc|cxx|c|hpp|hh|hxx|h)$'
+
 # first find if any files changed
-num=$(git diff $TARGET_BRANCH_NAME $PR_BRANCH_NAME --name-only | grep '.*\.\(cpp\|c\|hpp\|h\)$' | wc -l | tr -d '[:space:]')
+num=$(git diff $TARGET_BRANCH_NAME $PR_BRANCH_NAME --name-only | grep -E "$EXT_RE" | wc -l | tr -d '[:space:]')
 
 if [ $num -eq 0 ]
 then
-    echo "No files of type (cpp, c, hpp, h) changed. Skipping clang-formatting"
+    echo "No files of type (cpp, cc, cxx, c, hpp, hh, hxx, h) changed. Skipping clang-formatting"
   exit 0
 fi
 
@@ -44,7 +49,7 @@ fi
 # so CI and local runs use the same binary. Defaults to whatever `clang-format` is on PATH.
 : "${CLANG_FORMAT:=clang-format}"
 
-git diff $TARGET_BRANCH_NAME $PR_BRANCH_NAME --name-only | grep '.*\.\(cpp\|c\|hpp\|h\)$' | xargs $CLANG_FORMAT -style=file -i -fallback-style=none
+git diff $TARGET_BRANCH_NAME $PR_BRANCH_NAME --name-only | grep -E "$EXT_RE" | xargs $CLANG_FORMAT -style=file -i -fallback-style=none
 
 # clang-format will auto correct files so prepare the diff and use this as artifact
 git diff > clang_format.patch
