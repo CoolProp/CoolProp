@@ -162,9 +162,20 @@ void HelmholtzEOSMixtureBackend::set_mole_fractions(const std::vector<CoolPropDb
     if (mf.size() != N) {
         throw ValueError(format("size of mole fraction vector [%d] does not equal that of component vector [%d]", mf.size(), N));
     }
+    // A one-component state has one valid composition.  Any other value used to be
+    // accepted and evaluated with the fluid's EOS, and the first such state could build
+    // the fluid's process-wide caloric superancillaries from it (COO-249).
+    if (N == 1 && !(std::abs(mf.at(0) - 1) <= 1e-10)) {
+        throw ValueError(format("the mole fraction of a one-component state must be 1; got %.17g", static_cast<double>(mf.at(0))));
+    }
     // Copy values without reallocating memory
-    this->mole_fractions = mf;  // Most effective copy
-    this->resize(N);            // No reallocation of this->mole_fractions happens
+    if (N == 1) {
+        const std::vector<CoolPropDbl> one(1, 1.0);  // exactly 1, within the tolerance above
+        this->mole_fractions = one;
+    } else {
+        this->mole_fractions = mf;  // Most effective copy
+    }
+    this->resize(N);  // No reallocation of this->mole_fractions happens
     clear_comp_change();
 };
 void HelmholtzEOSMixtureBackend::sync_linked_states(const HelmholtzEOSMixtureBackend* const source) {
@@ -573,6 +584,7 @@ void HelmholtzEOSMixtureBackend::calc_change_EOS(const std::size_t i, const std:
             ac->set_Tr(Tc);
             ac->set_rhor(rhomolarc);
             EOS.alphar.cubic = ResidualHelmholtzGeneralizedCubic(ac);
+            EOS.mark_residual_replaced();  // no superancillary, no shared caches (COO-249)
         } else if (EOS_name == "XiangDeiters") {
 
             // Get the parameters for the EOS
@@ -586,6 +598,7 @@ void HelmholtzEOSMixtureBackend::calc_change_EOS(const std::size_t i, const std:
             EOS.alphar.empty_the_EOS();
             // Set the Xiang & Deiters contribution
             EOS.alphar.XiangDeiters = ResidualHelmholtzXiangDeiters(Tc, pc, rhomolarc, acentric, R);
+            EOS.mark_residual_replaced();  // no superancillary, no shared caches (COO-249)
         } else {
             throw ValueError(format("EOS name [%s] is invalid; valid options are SRK, Peng-Robinson, XiangDeiters", EOS_name.c_str()));
         }

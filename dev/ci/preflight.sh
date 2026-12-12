@@ -855,6 +855,9 @@ else
     CLANG_TIDY_NOISE_CHECKS=(
         cppcoreguidelines-avoid-do-while
         cert-err58-cpp
+        # The same check as cert-err58-cpp under its newer name; LLVM 21 lists it
+        # first, so every new Catch2 TEST_CASE registration was reported as signal
+        bugprone-throwing-static-initialization
         modernize-avoid-c-arrays
         cppcoreguidelines-init-variables
         cppcoreguidelines-pro-bounds-pointer-arithmetic

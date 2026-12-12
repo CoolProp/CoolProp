@@ -436,8 +436,23 @@ class EquationOfState
    private:
     std::string superancillaries_str;
     std::shared_ptr<SuperAncillary_t> superancillaries;  ///< The superancillaries
+    /// True once the residual part was replaced (-SRK / -PengRobinson names, change_EOS)
+    bool m_residual_replaced = false;
 
    public:
+    /// Mark the residual Helmholtz energy as replaced by another model, and drop this
+    /// copy's superancillary.  The superancillary (and the caloric curves built into
+    /// it) belongs to the fluid's own EOS and is shared by every copy of the fluid; a
+    /// replaced model must neither read it nor build into it (COO-249).
+    void mark_residual_replaced() {
+        m_residual_replaced = true;
+        superancillaries.reset();
+        superancillaries_str.clear();
+    }
+    /// Whether the residual part is no longer the fluid's own EOS
+    [[nodiscard]] bool residual_replaced() const {
+        return m_residual_replaced;
+    }
     SimpleState reduce,  ///< Reducing state used for the EOS (usually, but not always, the critical point)
       sat_min_liquid,    ///< The saturated liquid state at the minimum saturation temperature
       sat_min_vapor,     ///< The saturated vapor state at the minimum saturation temperature

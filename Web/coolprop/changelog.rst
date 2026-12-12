@@ -325,6 +325,9 @@ Bug fixes:
 * BICUBIC/TTSE mixtures refuse a composition change once their tables are loaded; they kept the first composition's tables and returned its properties (`#3570 <https://github.com/CoolProp/CoolProp/pull/3570>`__).
 
 * Errors instead of garbage or hangs: ``fugacity_coefficient``/``fugacity``/``chemical_potential`` with a component index past the end; VTPR ``set_mole_fractions`` with a wrong-length vector (it kept the rejected vector); phase-envelope refinement and finalization of short envelopes or with a maximum at an end; ``HAPropsSI`` with an entropy below dry air's above the boiling point (it hung); a superancillary whose eigenvalue solve fails.
+
+* HEOS ``-SRK``/``-PengRobinson`` names and ``change_EOS`` drop the fluid's superancillary (their saturation was the original EOS's) and cannot build its shared caloric or melting caches; one-component states refuse mole fractions other than 1.
+
 * HEOS ``DmolarT_INPUTS`` with the phase imposed as two-phase took the density and saturation states from an earlier update, or threw on a fresh state; this also broke the splined two-phase density (``rho_smoothing``) of TTSE and BICUBIC (`#3575 <https://github.com/CoolProp/CoolProp/issues/3575>`__, `#3576 <https://github.com/CoolProp/CoolProp/pull/3576>`__).
 
 * Cubic EOS (SRK/PR): exact Omega constants (`#3515 <https://github.com/CoolProp/CoolProp/pull/3515>`__); P- and T-input flashes, Q,T/P,Q from the superancillary, robust density roots near the critical point and above Tc, T,P phase labels and fresh-state caloric properties (`#3441 <https://github.com/CoolProp/CoolProp/issues/3441>`__).
