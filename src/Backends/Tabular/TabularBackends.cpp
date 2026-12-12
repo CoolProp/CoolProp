@@ -1438,7 +1438,10 @@ void CoolProp::TabularBackend::update(CoolProp::input_pairs input_pair, double v
 
                     throw ValueError(format("vapor quality is not in (0,1) for %s: %g p: %g", get_parameter_information(otherkey, "short").c_str(),
                                             otherval, static_cast<double>(_p)));
-                } else if (!is_mixture) {
+                } else {
+                    // For a mixture these are phase-envelope point numbers, as after P,Q;
+                    // left unset, every output of the state read just before the envelope
+                    // arrays (ANT-2026-GVFC8KK3 review)
                     cached_saturation_iL = iL;
                     cached_saturation_iV = iV;
                 }
@@ -1527,6 +1530,9 @@ void CoolProp::TabularBackend::update(CoolProp::input_pairs input_pair, double v
                     }
                     iV = intersect[0].first;
                     iL = intersect[1].first;
+                    // Phase-envelope point numbers, as after P,Q; see the P-input branch
+                    cached_saturation_iL = iL;
+                    cached_saturation_iV = iV;
                     CoolPropDbl pL = PhaseEnvelopeRoutines::evaluate(phase_envelope, iP, iT, _T, iL);
                     CoolPropDbl pV = PhaseEnvelopeRoutines::evaluate(phase_envelope, iP, iT, _T, iV);
                     _p = _Q * pV + (1 - _Q) * pL;
@@ -2400,13 +2406,21 @@ TEST_CASE("Tabular mixtures refuse two-phase derivatives", "[Tabular]") {
     SECTION("after a two-phase D,T update") {
         // Halfway between the saturated densities at this temperature
         AS->update(QT_INPUTS, 0, 220);
-        const double rhoL = AS->rhomolar();
+        const double rhoL = AS->rhomolar(), pL = AS->p(), hL = AS->hmolar();
         AS->update(QT_INPUTS, 1, 220);
-        const double rhoV = AS->rhomolar();
+        const double rhoV = AS->rhomolar(), pV = AS->p(), hV = AS->hmolar();
         AS->update(DmolarT_INPUTS, 0.5 * (rhoL + rhoV), 220);
         REQUIRE(AS->Q() > 0);
         REQUIRE(AS->Q() < 1);
         check_refused();
+        // The state's own outputs come from the phase envelope through the cached
+        // saturation indices, which this update used to leave unset: they read just
+        // before the envelope arrays.  They lie between the bubble and dew values.
+        CAPTURE(pL, pV, hL, hV);
+        CHECK(AS->p() >= std::min(pL, pV));
+        CHECK(AS->p() <= std::max(pL, pV));
+        CHECK(AS->hmolar() >= std::min(hL, hV));
+        CHECK(AS->hmolar() <= std::max(hL, hV));
     }
 }
 
