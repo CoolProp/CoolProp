@@ -168,7 +168,7 @@ Where,
 * "Input3" = Third state-point property string.
 * Val3 = Third state-point property value (scalar variable)
 
-At least one of the inputs must be "T" (dry bulb temperature), "R" (Relative Humidity between 0.0 and 1.0), "W" (Humidity Ratio), or "Tdp" (dew point).
+One of the inputs must be "P" (pressure), and at least one of the others must be "T" (dry bulb temperature), "R" (Relative Humidity between 0.0 and 1.0), "W" (Humidity Ratio), or "Tdp" (dew point).
 
 **EXAMPLE:**
 
@@ -548,7 +548,7 @@ Where,
 * `Trigger` is unused. Just pass a dummy integer (``0``), or see ``AS_mole_fractions_liquid``'s note on ``Trigger`` for a better choice.
 
 .. note::
-    **Why this is useful:** confirms whether the current point is actually in the two-phase region before calling ``AS_get_sat_liquid``/``AS_get_sat_vapor``/``AS_mole_fractions_liquid``/``AS_mole_fractions_vapor`` rather than relying on those raising a Custom Error (``LOWLEVEL_ERROR``) to find out after the fact.
+    **Why this is useful:** confirms whether the current point is actually in the two-phase region before calling ``AS_get_sat_liquid``/``AS_get_sat_vapor``/``AS_mole_fractions_liquid``/``AS_mole_fractions_vapor``.  Outside that region, ``AS_mole_fractions_liquid``/``AS_mole_fractions_vapor`` raise a Custom Error, but ``AS_get_sat_liquid``/``AS_get_sat_vapor`` may return an invalid value with no error.
 
 
 ----
