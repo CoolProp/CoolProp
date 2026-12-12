@@ -753,6 +753,13 @@ CoolPropDbl CoolProp::TabularBackend::calc_first_saturation_deriv(parameters Of1
 }
 CoolPropDbl CoolProp::TabularBackend::calc_first_two_phase_deriv(parameters Of, parameters Wrt, parameters Constant) {
     check_saturation_state_defined(dataset, _Q);
+    // The pure-fluid saturation table is the only one this reads.  A mixture's
+    // cached saturation indices are phase-envelope point numbers (which can run
+    // past that table's 1000 points) or unset after a two-phase D,T update, so
+    // the derivative came from unrelated memory (ANT-2026-GVFC8KK3)
+    if (is_mixture) {
+        throw ValueError("calc_first_two_phase_deriv is not available for mixtures in the tabular backends");
+    }
     PureFluidSaturationTableData& pure_saturation = dataset->pure_saturation;
     if (Of == iDmolar && Wrt == iHmolar && Constant == iP) {
         CoolPropDbl rhoL = pure_saturation.evaluate(iDmolar, _p, 0, cached_saturation_iL, cached_saturation_iV);
@@ -785,6 +792,10 @@ CoolPropDbl CoolProp::TabularBackend::calc_first_two_phase_deriv(parameters Of, 
 }
 
 CoolPropDbl CoolProp::TabularBackend::calc_first_two_phase_deriv_splined(parameters Of, parameters Wrt, parameters Constant, CoolPropDbl x_end) {
+    // Reads the pure-fluid saturation table, like calc_first_two_phase_deriv
+    if (is_mixture) {
+        throw ValueError("calc_first_two_phase_deriv_splined is not available for mixtures in the tabular backends");
+    }
     // Note: If you need all three values (drho_dh__p, drho_dp__h and rho_spline),
     // you should calculate drho_dp__h first to avoid duplicate calculations.
 
@@ -2361,6 +2372,44 @@ TEST_CASE("fast_evaluate is not implemented for HEOS backend", "[fast_evaluate][
     int status[1] = {0};
     CHECK_THROWS(AS->fast_evaluate(PT_INPUTS, v1, v2, 1, outs, 1, buf, 1, status, 1));
 }
+TEST_CASE("Tabular mixtures refuse two-phase derivatives", "[Tabular]") {
+    using namespace CoolProp;
+    // These read the pure-fluid saturation table through the mixture's cached
+    // saturation indices: phase-envelope point numbers after P,Q / Q,T, unset after
+    // a two-phase D,T.  The result came from unrelated memory (ANT-2026-GVFC8KK3)
+    const testing::ScopedTablesDirectory tables_dir("twophase-deriv");
+    const std::string backend = GENERATE(as<std::string>{}, "TTSE", "BICUBIC");
+    CAPTURE(backend);
+    std::shared_ptr<AbstractState> AS(AbstractState::factory(backend + R"(&HEOS?{"grid":{"Nx":12,"Ny":12}})", "Methane&Ethane"));
+    AS->set_mole_fractions({0.5, 0.5});
+    // Refused up front, by design.  Without the check these inputs often throw
+    // anyway ("rhoV is invalid", once the read lands on the mixture's placeholder
+    // saturation table), but a read that lands elsewhere returns a finite garbage
+    // value; the bad read itself only shows under ASan or libc++ bounds checking.
+    using Catch::Matchers::ContainsSubstring;
+    auto check_refused = [&]() {
+        CHECK_THROWS_WITH(AS->first_two_phase_deriv(iDmolar, iHmolar, iP), ContainsSubstring("not available for mixtures"));
+        CHECK_THROWS_WITH(AS->first_two_phase_deriv(iDmolar, iP, iHmolar), ContainsSubstring("not available for mixtures"));
+        CHECK_THROWS_WITH(AS->first_two_phase_deriv_splined(iDmolar, iHmolar, iP, 0.3), ContainsSubstring("not available for mixtures"));
+        CHECK_THROWS_WITH(AS->first_two_phase_deriv_splined(iDmolar, iP, iHmolar, 0.3), ContainsSubstring("not available for mixtures"));
+    };
+    SECTION("after a P,Q update") {
+        AS->update(PQ_INPUTS, 2e6, 0.5);
+        check_refused();
+    }
+    SECTION("after a two-phase D,T update") {
+        // Halfway between the saturated densities at this temperature
+        AS->update(QT_INPUTS, 0, 220);
+        const double rhoL = AS->rhomolar();
+        AS->update(QT_INPUTS, 1, 220);
+        const double rhoV = AS->rhomolar();
+        AS->update(DmolarT_INPUTS, 0.5 * (rhoL + rhoV), 220);
+        REQUIRE(AS->Q() > 0);
+        REQUIRE(AS->Q() < 1);
+        check_refused();
+    }
+}
+
 #    endif  // ENABLE_CATCH
 
 #endif  // !defined(NO_TABULAR_BACKENDS)
