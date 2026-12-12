@@ -248,9 +248,14 @@ set_reference_state
 
 Enthalpy and entropy are relative properties!  Always compare differences rather than absolute values of the enthalpy or entropy to other sources.  That said, if can be useful to set the reference state values for enthalpy and entropy to one of a few standard values. This is done by the use of the low-level ``set_reference_state`` function.::
 
-    set_reference_state("refState")
+    set_reference_state("Fluid", "refState")
 
-A number of pre-defined reference states ("refSate") can be used:
+Where,
+
+* "Fluid" = Fluid name string (e.g., "Water", "R134a", etc.).
+* "refState" = One of the pre-defined reference state strings below.
+
+A number of pre-defined reference states ("refState") can be used:
 
 * IIR:              h = 200 kJ/kg, s = 1 kJ/kg/K at 0°C
 * ASHRAE:     h = 0, s = 0 @ -40°C saturated liquid
