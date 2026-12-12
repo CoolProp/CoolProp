@@ -67,7 +67,7 @@ PropsSImulti - Multiple State Dependent Fluid Properties
 
 Where,
 
-* "Outputs" = Requested output properties string containing a delimited list of one or more valid output property names from the :ref:`Table of Valid Parameters <parameter_table>`.  For this Mathcad wrapper, the delimiter can be any one of (*comma, <space>, colon, semi-colon, or ampersand*), but must be consistent.
+* "Outputs" = Requested output properties string containing a delimited list of one or more valid output property names from the :ref:`Table of Valid Parameters <parameter_table>`.  For this Mathcad wrapper, the delimiter can be any one of (*<space>, comma, semicolon, ampersand, or pipe*), but only one type can be used in the string.
 * Vec1, Vec2 = State point array pairs corresponding to "Input1" and "Input2".  These are single-column, :math:`m`-element vector arrays and must be the same length or an error will be thrown.
 
 
@@ -252,7 +252,7 @@ Enthalpy and entropy are relative properties!  Always compare differences rather
 
 Where,
 
-* "Fluid" = Fluid name string (e.g., "Water", "R134a", etc.).
+* "Fluid" = Fluid name string (e.g., "R134a", "Propane", etc.).
 * "refState" = One of the pre-defined reference state strings below.
 
 A number of pre-defined reference states ("refState") can be used:

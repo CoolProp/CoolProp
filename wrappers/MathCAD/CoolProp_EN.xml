@@ -20,7 +20,7 @@
         <local_name>PropsSImulti</local_name>
         <params>"Output Names", "Input Name 1", Value Array 1, "Input Name 2", Value Array 2, "Fluid Name"</params>
         <category>CoolProp (High-Level)</category>
-        <description>Calculates one or more state dependent properties for a range of state points.  "Output Names" is a string of one or more property names separated by a consistent delimiter (comma, space, colon, semicolon, or ampersand), i.e. "D H".  Value Array 1 and Value Array 2 are column vectors of the same length, with one state point per row.  Returns a matrix with one row per state point and one column per output property.  For a complete list of valid property names, see the CoolProp documentation at www.coolprop.org.</description>
+        <description>Calculates one or more state dependent properties for a range of state points.  "Output Names" is a string of one or more property names separated by only one type of delimiter (space, comma, semicolon, ampersand, or pipe), i.e. "D H".  Value Array 1 and Value Array 2 are column vectors of the same length, with one state point per row.  Returns a matrix with one row per state point and one column per output property.  For a complete list of valid property names, see the CoolProp documentation at www.coolprop.org.</description>
     </function>
     <function>
         <name>Props1SI</name>
@@ -41,7 +41,7 @@
         <local_name>HAPropsSI</local_name>
         <params>"Output Name", "Input Name 1", Value 1, "Input Name 2", Value 2, "Input Name 3", Value 3</params>
         <category>CoolProp (High-Level)</category>
-        <description>Calculates the state dependent property specified by "Output Name" for Humid Air given the input properties, Value 1, Value 2, and Value 3.  Output and Input Names are strings representing a humid air property, i.e. "T" (dry bulb temperature), "B" (wet bulb temperature), "D" (dew point temperature), "P" (pressure), "R" (relative humidity, 0 to 1), "W" (humidity ratio), "H" (enthalpy), etc.  At least one of the Input Names must be "T", "R", "W", or "D".  For a complete list of valid property names, see the CoolProp documentation at www.coolprop.org.</description>
+        <description>Calculates the state dependent property specified by "Output Name" for Humid Air given the input properties, Value 1, Value 2, and Value 3.  Output and Input Names are strings representing a humid air property, i.e. "T" (dry bulb temperature), "B" (wet bulb temperature), "D" (dew point temperature), "P" (pressure), "R" (relative humidity, 0 to 1), "W" (humidity ratio), "H" (enthalpy), etc.  One of the Input Names must be "P", and at least one of the others must be "T", "R", "W", or "D".  For a complete list of valid property names, see the CoolProp documentation at www.coolprop.org.</description>
     </function>
 
     <!-- **************************************************************************************************** -->
@@ -107,7 +107,7 @@
         <local_name>apply_simple_mixing_rule</local_name>
         <params>"CAS1", "CAS2", "Rule"</params>
         <category>CoolProp (Utility)</category>
-        <description>Sets the binary mixing rule for a specified binary pair.  Fluid names can be either the "CAS" string or one of the fluid alias strings for each of the components.  "Rule" must be either "linear" (to set a linear function of molar composition) or "Lorentz-Berthelot" (all interaction parameters set to 1.0).</description>
+        <description>Sets the binary mixing rule for a specified binary pair.  Fluid names can be either the "CAS" string or one of the fluid alias strings for each of the components.  "Rule" must be either "linear" (to set a linear function of molar composition) or "Lorentz-Berthelot" (all interaction parameters set to 1.0).  If the pair already has parameters, the "OVERWRITE_BINARY_INTERACTION" configuration key must be set to 1 first.</description>
     </function>
 
     <!-- The two PCSAFT functions below are not yet implemented in the Mathcad wrapper, so they are commented out.
@@ -155,7 +155,7 @@
         <local_name>config_set_int</local_name>
         <params>"Key", Value</params>
         <category>CoolProp (Utility)</category>
-        <description>Sets the value of an integer CoolProp configuration key, i.e. "TABULAR_NX".  Value is rounded to the nearest integer.  Each key can be set only once per Mathcad Prime session.  Returns "Set", or "Not Set" if the key was already set to a different value.</description>
+        <description>Sets the value of an integer CoolProp configuration key, i.e. "TABULAR_NX".  Value is rounded to the nearest integer, except "MIXTURE_STABILITY_ALGORITHM", which must be exactly 0 or 1.  Each key can be set only once per Mathcad Prime session.  Returns "Set", or "Not Set" if the key was already set to a different value.</description>
     </function>
     <function>
         <name>config_get_double</name>
@@ -183,7 +183,7 @@
         <local_name>config_set_string</local_name>
         <params>"Key", "Value"</params>
         <category>CoolProp (Utility)</category>
-        <description>Sets the value of a string CoolProp configuration key, i.e. "ALTERNATIVE_REFPROP_PATH".  "Value" must be a string.  Each key can be set only once per Mathcad Prime session.  Returns "Set", or "Not Set" if the key was already set to a different value.</description>
+        <description>Sets the value of a string CoolProp configuration key, i.e. "ALTERNATIVE_REFPROP_PATH".  "Value" must be a string.  "FLOAT_PUNCTUATION" and "LIST_STRING_DELIMITER" cannot be set from Mathcad.  Each key can be set only once per Mathcad Prime session.  Returns "Set", or "Not Set" if the key was already set to a different value.</description>
     </function>
     <function>
         <name>get_config_as_json_string</name>
@@ -354,14 +354,14 @@
         <local_name>AS_get_sat_liquid</local_name>
         <params>Handle, ParamIdx</params>
         <category>CoolProp (Low-Level)</category>
-        <description>Returns one property of the saturated liquid at the current state point of the state Handle.  ParamIdx is an index from AS_param_index.  Use when the state point is in the two-phase region.</description>
+        <description>Returns one property of the saturated liquid at the current state point of the state Handle.  ParamIdx is an index from AS_param_index.  The state point must be in the two-phase region; otherwise the result is not valid and an error may not be shown.</description>
     </function>
     <function>
         <name>AS_get_sat_vapor</name>
         <local_name>AS_get_sat_vapor</local_name>
         <params>Handle, ParamIdx</params>
         <category>CoolProp (Low-Level)</category>
-        <description>Returns one property of the saturated vapor at the current state point of the state Handle.  ParamIdx is an index from AS_param_index.  Use when the state point is in the two-phase region.</description>
+        <description>Returns one property of the saturated vapor at the current state point of the state Handle.  ParamIdx is an index from AS_param_index.  The state point must be in the two-phase region; otherwise the result is not valid and an error may not be shown.</description>
     </function>
     <function>
         <name>AS_props</name>
@@ -391,7 +391,7 @@
         <local_name>AS_get_phase_envelope_data</local_name>
         <params>Handle, Trigger</params>
         <category>CoolProp (Low-Level)</category>
-        <description>Returns the phase envelope as a matrix with one row per point and columns for temperature [K], pressure [Pa], vapor molar density [mol/m³], and liquid molar density [mol/m³].  Requires a prior call to AS_build_phase_envelope.  Trigger is not used in the calculation; set it to 0, or to the value that drives the state so that this equation recalculates when that value changes.</description>
+        <description>Returns the phase envelope as a matrix with one row per point and columns for temperature [K], pressure [Pa], molar density of the mixture (rhomolar_vap) [mol/m³], and molar density of the second phase in equilibrium with it (rhomolar_liq) [mol/m³].  On the bubble point side of the envelope, rhomolar_vap is the liquid density.  Requires a prior call to AS_build_phase_envelope.  Trigger is not used in the calculation; set it to 0, or to the value that drives the state so that this equation recalculates when that value changes.</description>
     </function>
     <function>
         <name>AS_pe_tmax</name>
