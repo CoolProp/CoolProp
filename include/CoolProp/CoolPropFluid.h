@@ -450,7 +450,7 @@ class EquationOfState
         superancillaries_str.clear();
     }
     /// Whether the residual part is no longer the fluid's own EOS
-    bool residual_replaced() const {
+    [[nodiscard]] bool residual_replaced() const {
         return m_residual_replaced;
     }
     SimpleState reduce,  ///< Reducing state used for the EOS (usually, but not always, the critical point)

@@ -12356,11 +12356,14 @@ TEST_CASE("States with a replaced residual model do not share the fluid's supera
     }
     SECTION("Water-SRK saturation is SRK's, not IAPWS-95's") {
         const double p = 1e5;
+        // PropsSI reports an error by returning inf, so every value expected to exist is
+        // checked to be finite first
         const double rhoL_iapws = PropsSI("Dmolar", "P", p, "Q", 0, "Water");
+        REQUIRE(ValidNumber(rhoL_iapws));
         double rhoL_srk = NAN;
         try {
             rhoL_srk = PropsSI("Dmolar", "P", p, "Q", 0, "Water-SRK");
-        } catch (...) {  // NOLINT(bugprone-empty-catch): an error is acceptable, IAPWS-95's value is not
+        } catch (...) {  // NOLINT(bugprone-empty-catch): an error (or inf from PropsSI) is acceptable, IAPWS-95's value is not
         }
         CAPTURE(rhoL_iapws, rhoL_srk, get_global_param_string("errstring"));
         CHECK_FALSE(std::abs(rhoL_srk / rhoL_iapws - 1) < 1e-3);
@@ -12369,18 +12372,29 @@ TEST_CASE("States with a replaced residual model do not share the fluid's supera
         const double rhoL_heos_srk = PropsSI("Dmolar", "T", T, "Q", 0, "Water-SRK");
         const double rhoL_cubic = PropsSI("Dmolar", "T", T, "Q", 0, "SRK::Water");
         CAPTURE(rhoL_heos_srk, rhoL_cubic);
+        REQUIRE(ValidNumber(rhoL_heos_srk));
+        REQUIRE(ValidNumber(rhoL_cubic));
         CHECK(rhoL_heos_srk == Catch::Approx(rhoL_cubic).epsilon(1e-3));
         CHECK_FALSE(std::abs(rhoL_heos_srk / PropsSI("Dmolar", "T", T, "Q", 0, "Water") - 1) < 1e-2);
     }
     SECTION("neither an -SRK state nor a non-unit fraction builds the fluid's caloric curves") {
-        // MD4M is used by no other test, so its caloric curves are unbuilt here.  Q,S
+        // MD4M is rarely used, so its caloric curves are usually unbuilt here.  Q,S
         // requests reach the curve build, which used to evaluate the calling state's model
         // and composition into MD4M's shared curves.  Q,S solves polish with the EOS,
         // which can hide a wrong curve, so the curve itself is compared with MD4M's EOS.
-        // (On master since #3617 the -SRK curve happens to fail the extrema check and is
-        // not stored; the mole-fraction route still poisoned it.)
+        // On master since #3617 the -SRK curve happens to fail the extrema check and is
+        // not stored, so the mole-fraction trigger is what fails without the fix.
         const double T0 = 450;
         std::shared_ptr<AbstractState> ref(AbstractState::factory("HEOS", "MD4M"));
+        {
+            auto sa0 = dynamic_cast<HelmholtzEOSMixtureBackend*>(ref.get())->get_superanc();
+            REQUIRE(sa0 != nullptr);
+            if (sa0->has_variable('S')) {
+                // Another test in this process built MD4M's curves first, from MD4M itself,
+                // so the triggers below cannot reach the build.  Run [COO-249] alone.
+                SKIP("MD4M's caloric curves were already built in this process");
+            }
+        }
         ref->update(QT_INPUTS, 0, T0);  // Q,T needs no caloric curve
         const double s0 = ref->smolar();
         try {
@@ -12416,7 +12430,7 @@ TEST_CASE("States with a replaced residual model do not share the fluid's supera
         CHECK_THROWS_AS(AS->set_mole_fractions({100.0}), ValueError);
         CHECK_THROWS_AS(AS->set_mole_fractions({0.5}), ValueError);
         CHECK_NOTHROW(AS->set_mole_fractions({1.0 + 1e-12}));
-        CHECK(AS->get_mole_fractions()[0] == 1.0);
+        CHECK(AS->get_mole_fractions() == std::vector<CoolPropDbl>{1.0});
     }
 }
 
