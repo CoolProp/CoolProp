@@ -17,6 +17,7 @@
 #include "../Backends/Helmholtz/TransportRoutines.h"
 #include "CoolProp/fluids/IncompressibleFluid.h"
 #include "CoolProp/superancillary/superancillary.h"
+#include "CoolProp/fluids/MeltingCaloric.h"
 #include "CoolProp/detail/json.h"
 #include "TestUtils.h"
 #include <algorithm>
@@ -12329,6 +12330,94 @@ TEST_CASE("HAPropsSI with entropy input above the boiling point fails instead of
     const double W = HumidAir::HAPropsSI("W", "T", 400, "S", 2000, "P", p);
     CHECK(W == Catch::Approx(0.188).epsilon(0.02));
     CHECK(HumidAir::HAPropsSI("S", "T", 400, "W", W, "P", p) == Catch::Approx(2000).epsilon(1e-6));
+}
+
+TEST_CASE("States with a replaced residual model do not share the fluid's superancillary or caches", "[superanc][COO-249]") {
+    using namespace CoolProp;
+    // The superancillary and the caloric / melting-line caches are per fluid and shared
+    // by every state of it.  A -SRK / -PengRobinson / change_EOS state kept the fluid's
+    // name and superancillary: its saturation came from the real fluid, and if it was the
+    // first to need the caloric curves or the melting-line table, it built them from its
+    // own model for every later state of the fluid (ANT-2026-0LLFNZFL, ANT-2026-MPI280UC).
+    SECTION("no superancillary on a cubic-replaced state") {
+        for (const std::string name : {"Water-SRK", "Water-PengRobinson"}) {
+            CAPTURE(name);
+            std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", name));
+            auto* H = dynamic_cast<HelmholtzEOSMixtureBackend*>(AS.get());
+            REQUIRE(H != nullptr);
+            CHECK(H->get_superanc() == nullptr);
+        }
+        std::shared_ptr<AbstractState> W(AbstractState::factory("HEOS", "Water"));
+        W->change_EOS(0, "SRK");
+        CHECK(dynamic_cast<HelmholtzEOSMixtureBackend*>(W.get())->get_superanc() == nullptr);
+        // The fluid's own states keep theirs
+        std::shared_ptr<AbstractState> plain(AbstractState::factory("HEOS", "Water"));
+        CHECK(dynamic_cast<HelmholtzEOSMixtureBackend*>(plain.get())->get_superanc() != nullptr);
+    }
+    SECTION("Water-SRK saturation is SRK's, not IAPWS-95's") {
+        const double p = 1e5;
+        const double rhoL_iapws = PropsSI("Dmolar", "P", p, "Q", 0, "Water");
+        double rhoL_srk = NAN;
+        try {
+            rhoL_srk = PropsSI("Dmolar", "P", p, "Q", 0, "Water-SRK");
+        } catch (...) {  // NOLINT(bugprone-empty-catch): an error is acceptable, IAPWS-95's value is not
+        }
+        CAPTURE(rhoL_iapws, rhoL_srk, get_global_param_string("errstring"));
+        CHECK_FALSE(std::abs(rhoL_srk / rhoL_iapws - 1) < 1e-3);
+        // Q,T solves without the superancillary, and agrees with the SRK backend
+        const double T = 375;
+        const double rhoL_heos_srk = PropsSI("Dmolar", "T", T, "Q", 0, "Water-SRK");
+        const double rhoL_cubic = PropsSI("Dmolar", "T", T, "Q", 0, "SRK::Water");
+        CAPTURE(rhoL_heos_srk, rhoL_cubic);
+        CHECK(rhoL_heos_srk == Catch::Approx(rhoL_cubic).epsilon(1e-3));
+        CHECK_FALSE(std::abs(rhoL_heos_srk / PropsSI("Dmolar", "T", T, "Q", 0, "Water") - 1) < 1e-2);
+    }
+    SECTION("neither an -SRK state nor a non-unit fraction builds the fluid's caloric curves") {
+        // MD4M is used by no other test, so its caloric curves are unbuilt here.  Q,S
+        // requests reach the curve build, which used to evaluate the calling state's model
+        // and composition into MD4M's shared curves.  Q,S solves polish with the EOS,
+        // which can hide a wrong curve, so the curve itself is compared with MD4M's EOS.
+        // (On master since #3617 the -SRK curve happens to fail the extrema check and is
+        // not stored; the mole-fraction route still poisoned it.)
+        const double T0 = 450;
+        std::shared_ptr<AbstractState> ref(AbstractState::factory("HEOS", "MD4M"));
+        ref->update(QT_INPUTS, 0, T0);  // Q,T needs no caloric curve
+        const double s0 = ref->smolar();
+        try {
+            std::shared_ptr<AbstractState> srk(AbstractState::factory("HEOS", "MD4M-SRK"));
+            srk->update(QSmolar_INPUTS, 0, s0);
+        } catch (...) {  // NOLINT(bugprone-empty-catch): only the side effect matters
+        }
+        try {
+            std::shared_ptr<AbstractState> x100(AbstractState::factory("HEOS", "MD4M"));
+            x100->set_mole_fractions({100.0});
+            x100->update(QSmolar_INPUTS, 0, s0);
+        } catch (...) {  // NOLINT(bugprone-empty-catch): only the side effect matters
+        }
+        std::shared_ptr<AbstractState> real(AbstractState::factory("HEOS", "MD4M"));
+        auto& H = *dynamic_cast<HelmholtzEOSMixtureBackend*>(real.get());
+        H.ensure_caloric_superancillaries();
+        auto sa = H.get_superanc();
+        REQUIRE(sa != nullptr);
+        REQUIRE(sa->has_variable('S'));
+        CAPTURE(s0);
+        CHECK(sa->eval_sat(T0, 'S', 0) == Catch::Approx(s0).margin(1e-3));
+        real->update(QSmolar_INPUTS, 0, s0);
+        CHECK(real->T() == Catch::Approx(T0).epsilon(1e-8));
+    }
+    SECTION("the melting-line table is never built from or given to a replaced model") {
+        std::shared_ptr<AbstractState> srk(AbstractState::factory("HEOS", "HeavyWater-SRK"));
+        CHECK(get_melting_caloric_cached(*dynamic_cast<HelmholtzEOSMixtureBackend*>(srk.get())) == nullptr);
+        std::shared_ptr<AbstractState> plain(AbstractState::factory("HEOS", "HeavyWater"));
+        CHECK(get_melting_caloric_cached(*dynamic_cast<HelmholtzEOSMixtureBackend*>(plain.get())) != nullptr);
+    }
+    SECTION("a one-component state only takes a mole fraction of 1") {
+        std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", "Water"));
+        CHECK_THROWS_AS(AS->set_mole_fractions({100.0}), ValueError);
+        CHECK_THROWS_AS(AS->set_mole_fractions({0.5}), ValueError);
+        CHECK_NOTHROW(AS->set_mole_fractions({1.0 + 1e-12}));
+        CHECK(AS->get_mole_fractions()[0] == 1.0);
+    }
 }
 
 #endif
