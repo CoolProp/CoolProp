@@ -165,12 +165,13 @@ void HelmholtzEOSMixtureBackend::set_mole_fractions(const std::vector<CoolPropDb
     // A one-component state has one valid composition.  Any other value used to be
     // accepted and evaluated with the fluid's EOS, and the first such state could build
     // the fluid's process-wide caloric superancillaries from it (COO-249).
-    if (N == 1 && !(std::abs(mf[0] - 1) <= 1e-10)) {
-        throw ValueError(format("the mole fraction of a one-component state must be 1; got %.17g", static_cast<double>(mf[0])));
+    if (N == 1 && !(std::abs(mf.at(0) - 1) <= 1e-10)) {
+        throw ValueError(format("the mole fraction of a one-component state must be 1; got %.17g", static_cast<double>(mf.at(0))));
     }
     // Copy values without reallocating memory
     if (N == 1) {
-        this->mole_fractions = std::vector<CoolPropDbl>(1, 1.0);  // exactly 1, within the tolerance above
+        const std::vector<CoolPropDbl> one(1, 1.0);  // exactly 1, within the tolerance above
+        this->mole_fractions = one;
     } else {
         this->mole_fractions = mf;  // Most effective copy
     }

@@ -249,7 +249,7 @@ std::shared_ptr<MeltingCaloric> get_melting_caloric_cached(HelmholtzEOSMixtureBa
     // The table is shared by every state of this fluid name, so only the fluid's own EOS
     // may build or use it: a -SRK / -PengRobinson / change_EOS state has the same name
     // but another model (COO-249)
-    if (H.get_components()[0].EOS().residual_replaced()) return nullptr;
+    if (H.get_components().at(0).EOS().residual_replaced()) return nullptr;
     static std::map<std::string, std::shared_ptr<MeltingCaloric>> cache;
     static std::mutex mtx;
     const std::string key = H.fluid_names()[0];  // pure fluid: single name
