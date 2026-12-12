@@ -1441,7 +1441,7 @@ void CoolProp::TabularBackend::update(CoolProp::input_pairs input_pair, double v
                 } else {
                     // For a mixture these are phase-envelope point numbers, as after P,Q;
                     // left unset, every output of the state read just before the envelope
-                    // arrays (ANT-2026-GVFC8KK3 review)
+                    // arrays (COO-250)
                     cached_saturation_iL = iL;
                     cached_saturation_iV = iV;
                 }
@@ -2406,19 +2406,20 @@ TEST_CASE("Tabular mixtures refuse two-phase derivatives", "[Tabular]") {
     SECTION("after a two-phase D,T update") {
         // Halfway between the saturated densities at this temperature
         AS->update(QT_INPUTS, 0, 220);
-        const double rhoL = AS->rhomolar(), pL = AS->p(), hL = AS->hmolar();
+        const double rhoL = AS->rhomolar(), hL = AS->hmolar();
         AS->update(QT_INPUTS, 1, 220);
-        const double rhoV = AS->rhomolar(), pV = AS->p(), hV = AS->hmolar();
+        const double rhoV = AS->rhomolar(), hV = AS->hmolar();
         AS->update(DmolarT_INPUTS, 0.5 * (rhoL + rhoV), 220);
         REQUIRE(AS->Q() > 0);
         REQUIRE(AS->Q() < 1);
         check_refused();
-        // The state's own outputs come from the phase envelope through the cached
-        // saturation indices, which this update used to leave unset: they read just
-        // before the envelope arrays.  They lie between the bubble and dew values.
-        CAPTURE(pL, pV, hL, hV);
-        CHECK(AS->p() >= std::min(pL, pV));
-        CHECK(AS->p() <= std::max(pL, pV));
+        // hmolar() of the state comes from the phase envelope through the cached
+        // saturation indices, which this update used to leave unset, reading just
+        // before the envelope arrays (COO-250).  The bad read itself shows only under
+        // ASan or libc++ bounds checking; here the value is checked to lie between the
+        // bubble and dew enthalpies.  (p() returns the stored pressure, so it cannot
+        // show the bug.)
+        CAPTURE(hL, hV);
         CHECK(AS->hmolar() >= std::min(hL, hV));
         CHECK(AS->hmolar() <= std::max(hL, hV));
     }
