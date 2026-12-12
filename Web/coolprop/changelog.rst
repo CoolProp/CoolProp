@@ -328,6 +328,8 @@ Bug fixes:
 
 * BICUBIC/TTSE mixtures: outputs after a two-phase P,S / D,P / D,T / S,T update no longer read outside the phase-envelope arrays; ``first_two_phase_deriv`` and ``first_two_phase_deriv_splined`` are refused (they read the pure-fluid saturation table through the mixture's indices). Both could return a value from unrelated memory.
 
+* HEOS ``-SRK`` / ``-PengRobinson`` fluid names and ``change_EOS`` no longer use the fluid's own superancillary, so their saturation is no longer IAPWS-95's (or the original EOS's); neither they nor a one-component state with a mole fraction other than 1 (now refused) can build the fluid's shared caloric or melting-line caches for later states.
+
 * HEOS ``DmolarT_INPUTS`` with the phase imposed as two-phase took the density and saturation states from an earlier update, or threw on a fresh state; this also broke the splined two-phase density (``rho_smoothing``) of TTSE and BICUBIC (`#3575 <https://github.com/CoolProp/CoolProp/issues/3575>`__, `#3576 <https://github.com/CoolProp/CoolProp/pull/3576>`__).
 
 * Cubic EOS (SRK/PR): exact Omega constants (`#3515 <https://github.com/CoolProp/CoolProp/pull/3515>`__); P- and T-input flashes, Q,T/P,Q from the superancillary, robust density roots near the critical point and above Tc, T,P phase labels and fresh-state caloric properties (`#3441 <https://github.com/CoolProp/CoolProp/issues/3441>`__).
