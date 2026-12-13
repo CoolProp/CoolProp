@@ -73,6 +73,7 @@ Projects Using CoolProp
 * `Thermoprops <https://luisbedoia.github.io/thermoprops/>`_ - web calculator for fluid states and p-h, T-s and other thermodynamic diagrams
 * `TESPy <https://tespy.readthedocs.io/en/main/>`_ - thermodynamic process simulator for heat pumps, ORCs etc.
 * `HP Calculation tools <https://oleksandrhlushchenko-spec.github.io/hp-calculation-tools/>`_ - browser calculators for transcritical CO2 refrigeration plants, high-temperature heat pump cycles (pure fluids and mixtures) and heat exchangers
+* `thermo-props.com <https://thermo-props.com/fluids/>`_ - free browser calculators and interactive p-T, p-h, T-s and h-s diagrams for 21 fluids, with equations of state exported from CoolProp
 
 Main Developers
 ---------------
