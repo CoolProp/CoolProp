@@ -1,84 +1,411 @@
 ﻿<?xml version="1.0" encoding="UTF-8"?>
+<!-- Custom Function file for the CoolProp wrapper Add-in to Mathcad Prime found at https://github.com/CoolProp/CoolProp -->
+<!-- To use, place this XML file in the Mathcad Prime installation directory under "Custom Functions/docs/".              -->
 <FUNCTIONS>
 
-	<!-- Below are the entries for the CoolProp High-Level functions -->
+    <!-- **************************************************************************************************** -->
+    <!-- ** CoolProp (High-Level)                                                                          ** -->
+    <!-- ** Single calls that return fluid, mixture, or humid air properties directly from the inputs.     ** -->
+    <!-- ** No handle or setup is needed.                                                                  ** -->
+    <!-- **************************************************************************************************** -->
     <function>
         <name>PropsSI</name>
         <local_name>PropsSI</local_name>
         <params>"Output Name", "Input Name 1", Value 1, "Input Name 2", Value 2, "Fluid Name"</params>
-        <category>CoolProp</category>
+        <category>CoolProp (High-Level)</category>
         <description>Calculates the state dependent property specified by "Output Name" given the input property pair, Value 1 and Value 2, for the specified "Fluid".  Output and Input Names are strings representing a thermodynamic property, i.e. "T", "P", "D", "H", "C", "V", "L", "Q", etc.  For a complete list of valid property names, see the CoolProp documentation at www.coolprop.org.</description>
+    </function>
+    <function>
+        <name>PropsSImulti</name>
+        <local_name>PropsSImulti</local_name>
+        <params>"Output Names", "Input Name 1", Value Array 1, "Input Name 2", Value Array 2, "Fluid Name"</params>
+        <category>CoolProp (High-Level)</category>
+        <description>Calculates one or more state dependent properties for a range of state points.  "Output Names" is a string of one or more property names separated by only one type of delimiter (space, comma, semicolon, ampersand, or pipe), i.e. "D H".  Value Array 1 and Value Array 2 are column vectors of the same length, with one state point per row.  Returns a matrix with one row per state point and one column per output property.  For a complete list of valid property names, see the CoolProp documentation at www.coolprop.org.</description>
     </function>
     <function>
         <name>Props1SI</name>
         <local_name>Props1SI</local_name>
         <params>"Fluid Name", "Property Name"</params>
-        <category>CoolProp</category>
-        <description>Returns the non-state dependent fluid property specified by "Property Name" for the specified "Fluid Name".  Property Names are strings representing a trivial fluid property, i.e. "Tcrit", "Ptriple", "GAS_CONSTANT", etc.  For a complete list of valid property names, see the CoolProp documentation at www.coolprop.org.</description>
+        <category>CoolProp (High-Level)</category>
+        <description>Returns the non-state dependent fluid property specified by "Property Name" for the specified "Fluid Name".  Property Names are strings representing a trivial fluid property, i.e. "Tcrit", "ptriple", "GAS_CONSTANT", etc.  For a complete list of valid property names, see the CoolProp documentation at www.coolprop.org.</description>
+    </function>
+    <function>
+        <name>PhaseSI</name>
+        <local_name>PhaseSI</local_name>
+        <params>"Input Name 1", Value 1, "Input Name 2", Value 2, "Fluid Name"</params>
+        <category>CoolProp (High-Level)</category>
+        <description>Returns the phase of the specified "Fluid Name" as a string, i.e. "liquid", "gas", "twophase", etc., given the input property pair, Value 1 and Value 2.  Input Names are the same strings used by PropsSI.</description>
     </function>
     <function>
         <name>HAPropsSI</name>
         <local_name>HAPropsSI</local_name>
         <params>"Output Name", "Input Name 1", Value 1, "Input Name 2", Value 2, "Input Name 3", Value 3</params>
-        <category>CoolProp</category>
-        <description>Calculates the state dependent property specified by "Output Name" for Humid Air given the input properties, Value 1, Value 2, and Value 3.  Output and Input Names are strings representing a thermodynamic property, i.e. "T", "P", "D", "H", "C", "V", "L", "Q", etc.  One of these Input Names and values is typically "R" specifying a relative humidity.  For a complete list of valid property names, see the CoolProp documentation at www.coolprop.org.</description>
+        <category>CoolProp (High-Level)</category>
+        <description>Calculates the state dependent property specified by "Output Name" for Humid Air given the input properties, Value 1, Value 2, and Value 3.  Output and Input Names are strings representing a humid air property, i.e. "T" (dry bulb temperature), "B" (wet bulb temperature), "D" (dew point temperature), "P" (pressure), "R" (relative humidity, 0 to 1), "W" (humidity ratio), "H" (enthalpy), etc.  One of the Input Names must be "P", and at least one of the others must be "T", "R", "W", or "D".  For a complete list of valid property names, see the CoolProp documentation at www.coolprop.org.</description>
     </function>
-    <!-- Below are the entries for the CoolProp Low-Level functions -->
+
+    <!-- **************************************************************************************************** -->
+    <!-- ** CoolProp (Utility)                                                                             ** -->
+    <!-- ** Functions that get or set CoolProp information, reference states, mixture parameters, and      ** -->
+    <!-- ** configuration values.  None of these functions use a Low-Level handle.                         ** -->
+    <!-- **************************************************************************************************** -->
+
+    <!-- Information and reference state functions -->
     <function>
         <name>get_global_param_string</name>
         <local_name>get_global_param_string</local_name>
         <params>"Parameter Name String"</params>
-        <category>CoolProp</category>
-        <description>Returns the value of the requested CoolProps parameter.  Useful parameter strings are "FluidList", to return a comma separated list of all valid fluid name strings, and "version", which returns the installed version of CoolProp.</description>
+        <category>CoolProp (Utility)</category>
+        <description>Returns the value of the requested CoolProp parameter.  Useful parameter strings are "FluidsList", to return a comma separated list of all valid fluid name strings, and "version", which returns the installed version of CoolProp.</description>
     </function>
     <function>
         <name>get_fluid_param_string</name>
         <local_name>get_fluid_param_string</local_name>
         <params>"Fluid Name", "Parameter String"</params>
-        <category>CoolProp</category>
+        <category>CoolProp (Utility)</category>
         <description>Returns the value of the requested fluid parameter.  Useful parameter strings are "aliases", to return a comma separated list of valid fluid name strings, and "CAS", which returns the fluids Chemical Abstract Service registration number.</description>
     </function>
     <function>
         <name>set_reference_state</name>
         <local_name>set_reference_state</local_name>
         <params>"Fluid Name", "Reference State String"</params>
-        <category>CoolProp</category>
-        <description>Sets the reference state for a specific fluid one of the standard reference states: "IIR", "ASHRAE", "NBP", or "DEF" (CoolProp default).</description>
+        <category>CoolProp (Utility)</category>
+        <description>Sets the reference state for a specific fluid to one of the standard reference states: "IIR", "ASHRAE", "NBP", or "DEF" (CoolProp default).</description>
+    </function>
+
+    <!-- Mixture and binary pair functions -->
+    <function>
+        <name>get_predefined_mixture_fluids</name>
+        <local_name>get_predefined_mixture_fluids</local_name>
+        <params>"Mixture Name"</params>
+        <category>CoolProp (Utility)</category>
+        <description>Returns a semicolon delimited string of the component fluid names in a predefined mixture, i.e. "Air.mix".  Mixture names are case sensitive.  Use get_global_param_string("predefined_mixtures") for a list of valid mixture names.</description>
+    </function>
+    <function>
+        <name>get_predefined_mixture_fractions</name>
+        <local_name>get_predefined_mixture_fractions</local_name>
+        <params>"Mixture Name"</params>
+        <category>CoolProp (Utility)</category>
+        <description>Returns a column vector of the component mole fractions in a predefined mixture, i.e. "Air.mix", in the same order as the names from get_predefined_mixture_fluids.  Mixture names are case sensitive.  Use get_global_param_string("predefined_mixtures") for a list of valid mixture names.</description>
     </function>
     <function>
         <name>get_mixture_binary_pair_data</name>
         <local_name>get_mixture_binary_pair_data</local_name>
         <params>"CAS1", "CAS2", "Parameter"</params>
-        <category>CoolProp</category>
-        <description>Gets the binary mixing parameter for a specified binary pair.  Fluid names MUST be the "CAS" string for each of the components.  Parameter must be one of ["name1", "name2", "function", "type", "F", "xi", "zeta", "gammaT", "gammaV", "betaT", "betaV"].</description>
+        <category>CoolProp (Utility)</category>
+        <description>Gets the binary mixing parameter for a specified binary pair.  Fluid names MUST be the "CAS" string for each of the components.  Parameter must be one of ["name1", "name2", "BibTeX", "function", "type", "F", "xi", "zeta", "gammaT", "gammaV", "betaT", "betaV"].</description>
     </function>
     <function>
         <name>set_mixture_binary_pair_data</name>
         <local_name>set_mixture_binary_pair_data</local_name>
         <params>"CAS1", "CAS2", "Parameter", Value</params>
-        <category>CoolProp</category>
+        <category>CoolProp (Utility)</category>
         <description>Sets the binary mixing parameter for a specified binary pair.  Fluid names MUST be the "CAS" string for each of the components.  "Parameter" must be one of ["F", "xi", "zeta", "gammaT", "gammaV", "betaT", "betaV"].  Value, is the numeric value of the parameter being set.</description>
     </function>
+    <function>
+        <name>apply_simple_mixing_rule</name>
+        <local_name>apply_simple_mixing_rule</local_name>
+        <params>"CAS1", "CAS2", "Rule"</params>
+        <category>CoolProp (Utility)</category>
+        <description>Sets the binary mixing rule for a specified binary pair.  Fluid names can be either the "CAS" string or one of the fluid alias strings for each of the components.  "Rule" must be either "linear" (to set a linear function of molar composition) or "Lorentz-Berthelot" (all interaction parameters set to 1.0).  If the pair already has parameters, the "OVERWRITE_BINARY_INTERACTION" configuration key must be set to 1 first.</description>
+    </function>
+
+    <!-- The two PCSAFT functions below are not yet implemented in the Mathcad wrapper, so they are commented out.
+         Restore them if the wrapper functions are added.
     <function>
         <name>get_mixture_binary_pair_pcsaft</name>
         <local_name>get_mixture_binary_pair_pcsaft</local_name>
         <params>"CAS1", "CAS2", "Parameter"</params>
-        <category>CoolProp</category>
+        <category>CoolProp (Utility)</category>
         <description>Gets the PCSAFT binary mixing parameter for a specified binary pair.  Fluid names MUST be the "CAS" string for each of the components.</description>
     </function>
     <function>
         <name>set_mixture_binary_pair_pcsaft</name>
         <local_name>set_mixture_binary_pair_pcsaft</local_name>
         <params>"CAS1", "CAS2", "Parameter", Value</params>
-        <category>CoolProp</category>
+        <category>CoolProp (Utility)</category>
         <description>Sets the PCSAFT binary mixing parameter for a specified binary pair.  Fluid names MUST be the "CAS" string for each of the components. Value, is the numeric value of the parameter being set.</description>
     </function>
+    -->
+
+    <!-- Configuration functions.  These settings are shared by every worksheet open in the same Mathcad Prime instance. -->
     <function>
-        <name>apply_simple_mixing_rule</name>
-        <local_name>apply_simple_mixing_rule</local_name>
-        <params>"CAS1", "CAS2", "Parameter", Value</params>
-        <category>CoolProp</category>
-        <description>Sets the binary mixing rule for a specified binary pair.  Fluid names can be either the "CAS" string or one of the fluid alias strings for each of the components.  "Rule" must be either "linear" (to set a linear function of molar composition) or "Lorentz-Berthelot" (all interaction parameters set to 1.0).</description>
+        <name>config_get_bool</name>
+        <local_name>config_get_bool</local_name>
+        <params>"Key"</params>
+        <category>CoolProp (Utility)</category>
+        <description>Returns the value of a boolean CoolProp configuration key, i.e. "NORMALIZE_GAS_CONSTANTS".  The value is returned as 1 or 0.  For a complete list of configuration keys and types, see the CoolProp documentation at www.coolprop.org.</description>
+    </function>
+    <function>
+        <name>config_set_bool</name>
+        <local_name>config_set_bool</local_name>
+        <params>"Key", Value</params>
+        <category>CoolProp (Utility)</category>
+        <description>Sets the value of a boolean CoolProp configuration key, i.e. "NORMALIZE_GAS_CONSTANTS".  Value must be 1 or 0.  Each key can be set only once per Mathcad Prime session.  Returns "Set", or "Not Set" if the key was already set to a different value.</description>
+    </function>
+    <function>
+        <name>config_get_int</name>
+        <local_name>config_get_int</local_name>
+        <params>"Key"</params>
+        <category>CoolProp (Utility)</category>
+        <description>Returns the value of an integer CoolProp configuration key, i.e. "TABULAR_NX".  For a complete list of configuration keys and types, see the CoolProp documentation at www.coolprop.org.</description>
+    </function>
+    <function>
+        <name>config_set_int</name>
+        <local_name>config_set_int</local_name>
+        <params>"Key", Value</params>
+        <category>CoolProp (Utility)</category>
+        <description>Sets the value of an integer CoolProp configuration key, i.e. "TABULAR_NX".  Value is rounded to the nearest integer, except "MIXTURE_STABILITY_ALGORITHM", which must be exactly 0 or 1.  Each key can be set only once per Mathcad Prime session.  Returns "Set", or "Not Set" if the key was already set to a different value.</description>
+    </function>
+    <function>
+        <name>config_get_double</name>
+        <local_name>config_get_double</local_name>
+        <params>"Key"</params>
+        <category>CoolProp (Utility)</category>
+        <description>Returns the value of a double (real number) CoolProp configuration key, i.e. "PHASE_ENVELOPE_STARTING_PRESSURE_PA".  For a complete list of configuration keys and types, see the CoolProp documentation at www.coolprop.org.</description>
+    </function>
+    <function>
+        <name>config_set_double</name>
+        <local_name>config_set_double</local_name>
+        <params>"Key", Value</params>
+        <category>CoolProp (Utility)</category>
+        <description>Sets the value of a double (real number) CoolProp configuration key, i.e. "PHASE_ENVELOPE_STARTING_PRESSURE_PA".  Value must be a finite real number.  Each key can be set only once per Mathcad Prime session.  Returns "Set", or "Not Set" if the key was already set to a different value.</description>
+    </function>
+    <function>
+        <name>config_get_string</name>
+        <local_name>config_get_string</local_name>
+        <params>"Key"</params>
+        <category>CoolProp (Utility)</category>
+        <description>Returns the value of a string CoolProp configuration key, i.e. "ALTERNATIVE_REFPROP_PATH".  For a complete list of configuration keys and types, see the CoolProp documentation at www.coolprop.org.</description>
+    </function>
+    <function>
+        <name>config_set_string</name>
+        <local_name>config_set_string</local_name>
+        <params>"Key", "Value"</params>
+        <category>CoolProp (Utility)</category>
+        <description>Sets the value of a string CoolProp configuration key, i.e. "ALTERNATIVE_REFPROP_PATH".  "Value" must be a string.  "FLOAT_PUNCTUATION" and "LIST_STRING_DELIMITER" cannot be set from Mathcad.  Each key can be set only once per Mathcad Prime session.  Returns "Set", or "Not Set" if the key was already set to a different value.</description>
+    </function>
+    <function>
+        <name>get_config_as_json_string</name>
+        <local_name>get_config_as_json_string</local_name>
+        <params>Trigger</params>
+        <category>CoolProp (Utility)</category>
+        <description>Returns all of the CoolProp configuration keys and values as one JSON string.  Trigger is not used; set it to 0.</description>
+    </function>
+
+    <!-- **************************************************************************************************** -->
+    <!-- ** CoolProp (Low-Level)                                                                           ** -->
+    <!-- ** Functions that use the CoolProp AbstractState API; all begin with the prefix AS_.  AS_factory  ** -->
+    <!-- ** creates a fluid or mixture state and returns a numeric handle, which is then passed to the other** -->
+    <!-- ** functions.  Best for evaluating many properties or state points for the same fluid.            ** -->
+    <!-- **************************************************************************************************** -->
+
+    <!-- Create, release, and list states -->
+    <function>
+        <name>AS_factory</name>
+        <local_name>AS_factory</local_name>
+        <params>"Backend", "Fluids"</params>
+        <category>CoolProp (Low-Level)</category>
+        <description>Creates a Low-Level fluid or mixture state and returns its numeric handle.  "Backend" is the CoolProp backend to use, i.e. "HEOS", "REFPROP", "BICUBIC&amp;HEOS", etc.  "Fluids" is a fluid name or a list of fluid names separated by "&amp;", i.e. "Water" or "Methane&amp;Ethane".  Calls with the same "Backend" and "Fluids" strings return the same handle unless it is subsequently freed with "AS_free".</description>
+    </function>
+    <function>
+        <name>AS_free</name>
+        <local_name>AS_free</local_name>
+        <params>Handle</params>
+        <category>CoolProp (Low-Level)</category>
+        <description>Releases a Low-Level state Handle created by AS_factory.  Use only as the last call in a program block, just before the return value.  Returns 0.</description>
+    </function>
+    <function>
+        <name>AS_backend_name</name>
+        <local_name>AS_backend_name</local_name>
+        <params>Handle, Trigger</params>
+        <category>CoolProp (Low-Level)</category>
+        <description>Returns the backend name in use (i.e. "HEOS", "IF97", etc.) that was passed to AS_factory to create the state Handle.  Trigger is not used in the calculation; set it to 0, or to the value that drives the state so that this equation recalculates when that value changes.</description>
+    </function>
+    <function>
+        <name>AS_list_handles</name>
+        <local_name>AS_list_handles</local_name>
+        <params>Trigger</params>
+        <category>CoolProp (Low-Level)</category>
+        <description>Returns a column vector of all the Low-Level state handles currently open in this Mathcad Prime instance.  Trigger is not used in the calculation; set it to 0, or to an existing handle so that this equation recalculates with it.</description>
+    </function>
+    <function>
+        <name>AS_list_states</name>
+        <local_name>AS_list_states</local_name>
+        <params>Trigger</params>
+        <category>CoolProp (Low-Level)</category>
+        <description>Returns a semicolon delimited string of "Backend|Fluids" names for all the Low-Level states currently open in this Mathcad Prime instance, in the same order as AS_list_handles.  Trigger is not used in the calculation; set it to 0, or to an existing handle so that this equation recalculates with it.</description>
+    </function>
+
+    <!-- Look up parameter and input pair indices -->
+    <function>
+        <name>AS_param_index</name>
+        <local_name>AS_param_index</local_name>
+        <params>"Parameter Name"</params>
+        <category>CoolProp (Low-Level)</category>
+        <description>Returns the integer index of an output parameter name, i.e. "T", "Dmolar", "Hmass", etc., for use as the ParamIdx argument of the other Low-Level functions.  This only needs to be called once per parameter in a worksheet.</description>
+    </function>
+    <function>
+        <name>AS_input_pair_index</name>
+        <local_name>AS_input_pair_index</local_name>
+        <params>"Input Pair Name"</params>
+        <category>CoolProp (Low-Level)</category>
+        <description>Returns the integer index of an input pair name, i.e. "PT_INPUTS", "PQ_INPUTS", "HmassP_INPUTS", etc., for use as the InputPairIdx argument of the other Low-Level functions.  This only needs to be called once per input pair in a worksheet.</description>
+    </function>
+    <function>
+        <name>AS_generate_update_pair</name>
+        <local_name>AS_generate_update_pair</local_name>
+        <params>ParamIdx1, ParamIdx2</params>
+        <category>CoolProp (Low-Level)</category>
+        <description>Returns the name of the input pair formed by two parameter indices from AS_param_index, i.e. "PT_INPUTS".  The two indices can be in either order.  The order of the names in the input pair gives the order of Value1 and Value2 in AS_update and AS_props.</description>
+    </function>
+
+    <!-- Set, get, and convert mixture fractions -->
+    <function>
+        <name>AS_set_mole_fractions</name>
+        <local_name>AS_set_mole_fractions</local_name>
+        <params>Handle, Fractions</params>
+        <category>CoolProp (Low-Level)</category>
+        <description>Sets the mole fractions for a mixture Handle.  Fractions is a column vector with one value per fluid, in the same order as the fluids in AS_factory, and must sum to 1.  Returns Handle.</description>
+    </function>
+    <function>
+        <name>AS_set_mass_fractions</name>
+        <local_name>AS_set_mass_fractions</local_name>
+        <params>Handle, Fractions</params>
+        <category>CoolProp (Low-Level)</category>
+        <description>Sets the mass fractions for a mixture Handle.  Fractions is a column vector with one value per fluid, in the same order as the fluids in AS_factory, and must sum to 1.  Returns Handle.</description>
+    </function>
+    <function>
+        <name>AS_get_mole_fractions</name>
+        <local_name>AS_get_mole_fractions</local_name>
+        <params>Handle, Trigger</params>
+        <category>CoolProp (Low-Level)</category>
+        <description>Returns a column vector of the overall (bulk) mole fractions currently set for the state Handle.  Trigger is not used in the calculation; set it to 0, or to the value that drives the state so that this equation recalculates when that value changes.</description>
+    </function>
+    <function>
+        <name>AS_mole_fractions_liquid</name>
+        <local_name>AS_mole_fractions_liquid</local_name>
+        <params>Handle, Trigger</params>
+        <category>CoolProp (Low-Level)</category>
+        <description>Returns a column vector of the saturated liquid mole fractions at the current state point.  The state point must be in the two-phase region.  Trigger is not used in the calculation; set it to 0, or to the value that drives the state so that this equation recalculates when that value changes.</description>
+    </function>
+    <function>
+        <name>AS_mole_fractions_vapor</name>
+        <local_name>AS_mole_fractions_vapor</local_name>
+        <params>Handle, Trigger</params>
+        <category>CoolProp (Low-Level)</category>
+        <description>Returns a column vector of the saturated vapor mole fractions at the current state point.  The state point must be in the two-phase region.  Trigger is not used in the calculation; set it to 0, or to the value that drives the state so that this equation recalculates when that value changes.</description>
+    </function>
+    <function>
+        <name>AS_mole_to_mass_fractions</name>
+        <local_name>AS_mole_to_mass_fractions</local_name>
+        <params>Handle, MoleFractions</params>
+        <category>CoolProp (Low-Level)</category>
+        <description>Converts a column vector of mole fractions to mass fractions, using the fluids in the mixture Handle.  The fractions set for the Handle are not used or changed.</description>
+    </function>
+    <function>
+        <name>AS_mass_to_mole_fractions</name>
+        <local_name>AS_mass_to_mole_fractions</local_name>
+        <params>Handle, MassFractions</params>
+        <category>CoolProp (Low-Level)</category>
+        <description>Converts a column vector of mass fractions to mole fractions, using the fluids in the mixture Handle.  The fractions set for the Handle are not used or changed.</description>
+    </function>
+
+    <!-- Set and get the phase -->
+    <function>
+        <name>AS_specify_phase</name>
+        <local_name>AS_specify_phase</local_name>
+        <params>Handle, "Phase"</params>
+        <category>CoolProp (Low-Level)</category>
+        <description>Imposes a phase on the state Handle for all later updates.  "Phase" must be one of ["phase_liquid", "phase_gas", "phase_twophase", "phase_supercritical", "phase_supercritical_gas", "phase_supercritical_liquid", "phase_critical_point", "phase_unknown", "phase_not_imposed"].  Returns Handle.</description>
+    </function>
+    <function>
+        <name>AS_unspecify_phase</name>
+        <local_name>AS_unspecify_phase</local_name>
+        <params>Handle</params>
+        <category>CoolProp (Low-Level)</category>
+        <description>Removes the phase imposed on the state Handle by AS_specify_phase.  Returns Handle.</description>
+    </function>
+    <function>
+        <name>AS_get_phase</name>
+        <local_name>AS_get_phase</local_name>
+        <params>Handle, Trigger</params>
+        <category>CoolProp (Low-Level)</category>
+        <description>Returns the phase of the current state point as a string, i.e. "phase_liquid", "phase_gas", "phase_twophase", etc.  Trigger is not used in the calculation; set it to 0, or to the value that drives the state so that this equation recalculates when that value changes.</description>
+    </function>
+
+    <!-- Update the state point and get properties -->
+    <function>
+        <name>AS_update</name>
+        <local_name>AS_update</local_name>
+        <params>Handle, InputPairIdx, Value1, Value2</params>
+        <category>CoolProp (Low-Level)</category>
+        <description>Updates the state Handle to a new state point without returning a property.  InputPairIdx is an index from AS_input_pair_index, and Value1 and Value2 are the two input values in the order given by the input pair name.  Use AS_get to retrieve properties at the new state point.  Returns Handle.</description>
+    </function>
+    <function>
+        <name>AS_get</name>
+        <local_name>AS_get</local_name>
+        <params>Handle, ParamIdx</params>
+        <category>CoolProp (Low-Level)</category>
+        <description>Returns one property at the current state point of the state Handle.  ParamIdx is an index from AS_param_index.</description>
+    </function>
+    <function>
+        <name>AS_get_sat_liquid</name>
+        <local_name>AS_get_sat_liquid</local_name>
+        <params>Handle, ParamIdx</params>
+        <category>CoolProp (Low-Level)</category>
+        <description>Returns one property of the saturated liquid at the current state point of the state Handle.  ParamIdx is an index from AS_param_index.  The state point must be in the two-phase region; otherwise the result is not valid and an error may not be shown.</description>
+    </function>
+    <function>
+        <name>AS_get_sat_vapor</name>
+        <local_name>AS_get_sat_vapor</local_name>
+        <params>Handle, ParamIdx</params>
+        <category>CoolProp (Low-Level)</category>
+        <description>Returns one property of the saturated vapor at the current state point of the state Handle.  ParamIdx is an index from AS_param_index.  The state point must be in the two-phase region; otherwise the result is not valid and an error may not be shown.</description>
+    </function>
+    <function>
+        <name>AS_props</name>
+        <local_name>AS_props</local_name>
+        <params>Handle, InputPairIdx, Value1, Value2, ParamIdx</params>
+        <category>CoolProp (Low-Level)</category>
+        <description>Updates the state Handle to a new state point and returns one property.  InputPairIdx is an index from AS_input_pair_index, Value1 and Value2 are the two input values in the order given by the input pair name, and ParamIdx is an index from AS_param_index.</description>
+    </function>
+    <function>
+        <name>AS_props_multi</name>
+        <local_name>AS_props_multi</local_name>
+        <params>Handle, InputPairIdx, Value1Array, Value2Array, ParamIdxArray</params>
+        <category>CoolProp (Low-Level)</category>
+        <description>Calculates up to 5 properties for a range of state points in one call.  InputPairIdx is an index from AS_input_pair_index.  Value1Array and Value2Array are column vectors of the same length, with one state point per row.  ParamIdxArray is a column vector of 1 to 5 indices from AS_param_index.  Returns a matrix with one row per state point and one column per property.</description>
+    </function>
+
+    <!-- Build and read phase envelopes -->
+    <function>
+        <name>AS_build_phase_envelope</name>
+        <local_name>AS_build_phase_envelope</local_name>
+        <params>Handle, "Level"</params>
+        <category>CoolProp (Low-Level)</category>
+        <description>Builds the phase envelope for a mixture Handle.  "Level" sets the amount of refinement between points and must be one of ["none", "fine", "veryfine"]; "none" is recommended.  Call this again after any change to the mixture fractions.  Returns Handle.</description>
+    </function>
+    <function>
+        <name>AS_get_phase_envelope_data</name>
+        <local_name>AS_get_phase_envelope_data</local_name>
+        <params>Handle, Trigger</params>
+        <category>CoolProp (Low-Level)</category>
+        <description>Returns the phase envelope as a matrix with one row per point and columns for temperature [K], pressure [Pa], molar density of the mixture (rhomolar_vap) [mol/m³], and molar density of the second phase in equilibrium with it (rhomolar_liq) [mol/m³].  On the bubble point side of the envelope, rhomolar_vap is the liquid density.  Requires a prior call to AS_build_phase_envelope.  Trigger is not used in the calculation; set it to 0, or to the value that drives the state so that this equation recalculates when that value changes.</description>
+    </function>
+    <function>
+        <name>AS_pe_tmax</name>
+        <local_name>AS_pe_tmax</local_name>
+        <params>Handle, Trigger</params>
+        <category>CoolProp (Low-Level)</category>
+        <description>Returns the cricondentherm (highest temperature point on the phase envelope) as a column vector of temperature [K] and pressure [Pa].  Requires a prior call to AS_build_phase_envelope.  Trigger is not used in the calculation; set it to 0, or to the value that drives the state so that this equation recalculates when that value changes.</description>
+    </function>
+    <function>
+        <name>AS_pe_pmax</name>
+        <local_name>AS_pe_pmax</local_name>
+        <params>Handle, Trigger</params>
+        <category>CoolProp (Low-Level)</category>
+        <description>Returns the cricondenbar (highest pressure point on the phase envelope) as a column vector of temperature [K] and pressure [Pa].  Requires a prior call to AS_build_phase_envelope.  Trigger is not used in the calculation; set it to 0, or to the value that drives the state so that this equation recalculates when that value changes.</description>
     </function>
 
 </FUNCTIONS>

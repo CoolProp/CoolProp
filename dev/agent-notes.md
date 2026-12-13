@@ -161,6 +161,15 @@ recorded history of finished or abandoned work were dropped (they remain in
   empty on Windows/macOS); 7z and mono come from EPEL via `dnf`.  In a
   container job use a relative `.cpm_cache` path (`github.workspace` is the
   host path) and add `safe.directory`, or gitrevision silently becomes `???`.
+- **Never hand-build a target's executable path in CMake; use
+  `$<TARGET_FILE:tgt>`.**  Where an executable lands depends on the setup:
+  `bin/` for the snippets with MSVC, `<build type>/` under MSYS2
+  (`CMAKE_RUNTIME_OUTPUT_DIRECTORY`, set when `MINGW` and `MSYSTEM` are
+  defined), `<Config>/` with any multi-config generator, and the build folder
+  otherwise.  The `COOLPROP_SNIPPETS` post-build step once built the path by
+  hand, so under MSYS2 it ran a file that didn't exist, failed the build, and
+  left the committed `.cxx.output` empty, because the shell redirect truncates
+  it before the program starts (PR #3626, COO-169).
 
 ## REFPROP
 
