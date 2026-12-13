@@ -20,7 +20,7 @@
         <local_name>PropsSImulti</local_name>
         <params>"Output Names", "Input Name 1", Value Array 1, "Input Name 2", Value Array 2, "Fluid Name"</params>
         <category>CoolProp (High-Level)</category>
-        <description>Calculates one or more state dependent properties for a range of state points.  "Output Names" is a string of one or more property names separated by only one type of delimiter (space, comma, semicolon, ampersand, or pipe), i.e. "D H".  Value Array 1 and Value Array 2 are column vectors of the same length, with one state point per row.  Returns a matrix with one row per state point and one column per output property.  For a complete list of valid property names, see the CoolProp documentation at www.coolprop.org.</description>
+        <description>Calculates one or more state dependent properties for a range of state points.  "Output Names" is a string of one or more property names separated by only one type of delimiter (space, comma, semicolon, ampersand, or pipe), i.e. "D H".  Partial derivatives are also allowed, i.e. "D d(Hmass)/d(T)|P"; the pipe in a derivative name is not treated as a delimiter.  Value Array 1 and Value Array 2 are column vectors of the same length, with one state point per row.  Returns a matrix with one row per state point and one column per output property.  For a complete list of valid property names, see the CoolProp documentation at www.coolprop.org.</description>
     </function>
     <function>
         <name>Props1SI</name>

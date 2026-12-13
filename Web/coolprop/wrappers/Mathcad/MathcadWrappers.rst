@@ -67,8 +67,11 @@ PropsSImulti - Multiple State Dependent Fluid Properties
 
 Where,
 
-* "Outputs" = Requested output properties string containing a delimited list of one or more valid output property names from the :ref:`Table of Valid Parameters <parameter_table>`.  For this Mathcad wrapper, the delimiter can be any one of (*<space>, comma, semicolon, ampersand, or pipe*), but only one type can be used in the string.
+* "Outputs" = Requested output properties string containing a delimited list of one or more valid output property names from the :ref:`Table of Valid Parameters <parameter_table>`.  For this Mathcad wrapper, the delimiter can be any one of (*<space>, comma, semicolon, ampersand, or pipe*), but only one type can be used in the string.  Partial derivatives (e.g., "d(Hmass)/d(T)|P") can also be requested; see the note below.
 * Vec1, Vec2 = State point array pairs corresponding to "Input1" and "Input2".  These are single-column, :math:`m`-element vector arrays and must be the same length or an error will be thrown.
+
+.. note::
+    The pipe in a derivative name, such as "d(Hmass)/d(T)|P" or "d(P)/d(T)|sigma", is part of the name and is not treated as a delimiter. Derivatives can be combined with other outputs using any of the delimiters above (e.g., "D d(Hmass)/d(T)|P" returns two columns), but there must be no spaces inside the derivative name. See :ref:`partial_derivatives_high_level` for the derivative syntax.
 
 
 **EXAMPLE:**
