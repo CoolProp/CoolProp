@@ -235,7 +235,7 @@ static inline LRESULT CheckRealArrayOrError(LPCCOMPLEXARRAY val, int position) {
 // Helper: Determine which of the valid delimiters were passed in a String.
 static inline char FindDelimiter(std::string instr) {
     unsigned int nDelims = 0;                              // Delimiter count
-    static char dType = '\0';                              // Initialize to 'null' character, which will be returned if no delimiters are found.
+    char dType = '\0';                                     // Null character, returned if no delimiters are found
     static const char dels[] = {' ', ',', '&', ';', '|'};  // Valid delimiters list
 
     for (char d : dels) {                          // Loop through valid delimiters
@@ -245,7 +245,7 @@ static inline char FindDelimiter(std::string instr) {
         }
     }
 
-    if (nDelims > 1) dType = 'E';  // Multiple delimiters found, return 'null'E' character to trigger error
+    if (nDelims > 1) dType = 'E';  // Multiple delimiters found, return 'E' to trigger an error
 
     return dType;  // Return the delimiter type found, or '\0' if none, or 'E' if multiple
 }
