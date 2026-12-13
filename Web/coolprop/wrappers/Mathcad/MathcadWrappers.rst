@@ -67,7 +67,7 @@ PropsSImulti - Multiple State Dependent Fluid Properties
 
 Where,
 
-* "Outputs" = Requested output properties string containing a delimited list of one or more valid output property names from the :ref:`Table of Valid Parameters <parameter_table>`.  For this Mathcad wrapper, the delimiter can be any one of (*comma, <space>, colon, semi-colon, or ampersand*), but must be consistent.
+* "Outputs" = Requested output properties string containing a delimited list of one or more valid output property names from the :ref:`Table of Valid Parameters <parameter_table>`.  For this Mathcad wrapper, the delimiter can be any one of (*<space>, comma, semicolon, ampersand, or pipe*), but only one type can be used in the string.
 * Vec1, Vec2 = State point array pairs corresponding to "Input1" and "Input2".  These are single-column, :math:`m`-element vector arrays and must be the same length or an error will be thrown.
 
 
@@ -168,7 +168,7 @@ Where,
 * "Input3" = Third state-point property string.
 * Val3 = Third state-point property value (scalar variable)
 
-At least one of the inputs must be "T" (dry bulb temperature), "R" (Relative Humidity between 0.0 and 1.0), "W" (Humidity Ratio), or "Tdp" (dew point).
+One of the inputs must be "P" (pressure), and at least one of the others must be "T" (dry bulb temperature), "R" (Relative Humidity between 0.0 and 1.0), "W" (Humidity Ratio), or "Tdp" (dew point).
 
 **EXAMPLE:**
 
@@ -248,9 +248,14 @@ set_reference_state
 
 Enthalpy and entropy are relative properties!  Always compare differences rather than absolute values of the enthalpy or entropy to other sources.  That said, if can be useful to set the reference state values for enthalpy and entropy to one of a few standard values. This is done by the use of the low-level ``set_reference_state`` function.::
 
-    set_reference_state("refState")
+    set_reference_state("Fluid", "refState")
 
-A number of pre-defined reference states ("refSate") can be used:
+Where,
+
+* "Fluid" = Fluid name string (e.g., "R134a", "Propane", etc.).
+* "refState" = One of the pre-defined reference state strings below.
+
+A number of pre-defined reference states ("refState") can be used:
 
 * IIR:              h = 200 kJ/kg, s = 1 kJ/kg/K at 0°C
 * ASHRAE:     h = 0, s = 0 @ -40°C saturated liquid
@@ -543,7 +548,7 @@ Where,
 * `Trigger` is unused. Just pass a dummy integer (``0``), or see ``AS_mole_fractions_liquid``'s note on ``Trigger`` for a better choice.
 
 .. note::
-    **Why this is useful:** confirms whether the current point is actually in the two-phase region before calling ``AS_get_sat_liquid``/``AS_get_sat_vapor``/``AS_mole_fractions_liquid``/``AS_mole_fractions_vapor`` rather than relying on those raising a Custom Error (``LOWLEVEL_ERROR``) to find out after the fact.
+    **Why this is useful:** confirms whether the current point is actually in the two-phase region before calling ``AS_get_sat_liquid``/``AS_get_sat_vapor``/``AS_mole_fractions_liquid``/``AS_mole_fractions_vapor``.  Outside that region, ``AS_mole_fractions_liquid``/``AS_mole_fractions_vapor`` raise a Custom Error, but ``AS_get_sat_liquid``/``AS_get_sat_vapor`` may return an invalid value with no error.
 
 
 ----
