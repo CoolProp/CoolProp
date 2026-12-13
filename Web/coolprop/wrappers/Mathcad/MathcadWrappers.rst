@@ -71,7 +71,7 @@ Where,
 * Vec1, Vec2 = State point array pairs corresponding to "Input1" and "Input2".  These are single-column, :math:`m`-element vector arrays and must be the same length or an error will be thrown.
 
 .. note::
-    The pipe in a derivative name, such as "d(Hmass)/d(T)|P" or "d(P)/d(T)|sigma", is part of the name and is not treated as a delimiter. Derivatives can be combined with other outputs using any of the delimiters above (e.g., "D d(Hmass)/d(T)|P" returns two columns), but there must be no spaces inside the derivative name. See :ref:`partial_derivatives_high_level` for the derivative syntax.
+    The pipe in a derivative name, such as "d(Hmass)/d(T)|P" or "d(P)/d(T)|sigma", is part of the name and is not treated as a delimiter. Derivatives can be combined with other outputs using any of the delimiters above (e.g., "D d(Hmass)/d(T)|P" returns two columns), but there must be no spaces inside the derivative name. Partial derivatives apply to single-phase states only. Saturation derivatives, such as "d(P)/d(T)|sigma", apply to saturated states only (Q = 0 or 1). See :ref:`partial_derivatives_high_level` for the derivative syntax.
 
 
 **EXAMPLE:**
