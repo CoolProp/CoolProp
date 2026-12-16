@@ -135,6 +135,239 @@ void ResidualHelmholtzGeneralizedExponential::allEigen(const CoolPropDbl &tau, c
     return;
 };
 */
+// An exponent coefficient that adds nothing to u: its gate in all() is off, it is not a finite
+// number (all() skips those), or it is exactly zero with a finite partner (-0*(x - finite) == -0).
+// In CoolPropDbl: a long double coefficient beyond double's range is still "present" here, so the
+// term goes to the generic path, which then applies its own (double) ValidNumber gate.
+static bool u_contribution_absent(bool flag, CoolPropDbl coeff, CoolPropDbl partner) {
+    return !flag || !std::isfinite(coeff) || (coeff == 0 && std::isfinite(partner));
+}
+
+namespace {
+using PowerExpTerms = ResidualHelmholtzGeneralizedExponential::PowerExpTerms;
+
+/// x^k in CoolPropDbl, by the same left-to-right products as powInt (which takes double), so a
+/// double build gives the bits the generic path's powInt gives; a negative k is 1/x^|k|, as in powInt.
+CoolPropDbl power_int(CoolPropDbl x, int k) {
+    if (k == 0) {
+        return 1;
+    }
+    // Magnitude as unsigned, so k = INT_MIN does not overflow on negation.
+    const unsigned int m = (k < 0) ? 0U - static_cast<unsigned int>(k) : static_cast<unsigned int>(k);
+    const CoolPropDbl base = (k < 0) ? 1 / x : x;
+    CoolPropDbl product = base;
+    for (unsigned int i = 1; i < m; ++i) {
+        product = product * base;
+    }
+    return product;
+}
+
+/// Scaled-derivative factors B_1..B_4 of x^p e^{u(x)}, B_k = x^k (x^p e^u)^(k) / (x^p e^u), given
+/// x_j = x^j u^(j).  Product rule: B_k = sum_i C(k,i) p(p-1)...(p-i+1) E_{k-i}, where
+/// E_m = x^m (e^u)^(m) / e^u is the complete Bell polynomial Y_m(x_1, ..., x_m).  The falling
+/// factorials are exact (0 for non-negative integer p < i) and E_m is built from products of the x_j, so a small
+/// B_k (x -> 0, or a vanishing x_j) is never formed by subtracting O(1) numbers (see dev/agent-notes.md).
+std::array<CoolPropDbl, 4> scaled_factors(CoolPropDbl p, CoolPropDbl x1, CoolPropDbl x2, CoolPropDbl x3, CoolPropDbl x4) {
+    const CoolPropDbl E1 = x1;
+    const CoolPropDbl E2 = x1 * x1 + x2;
+    const CoolPropDbl E3 = x1 * x1 * x1 + 3 * x1 * x2 + x3;
+    const CoolPropDbl E4 = x1 * x1 * x1 * x1 + 6 * x1 * x1 * x2 + 4 * x1 * x3 + 3 * x2 * x2 + x4;
+    const CoolPropDbl F1 = p, F2 = F1 * (p - 1), F3 = F2 * (p - 2), F4 = F3 * (p - 3);
+    return {F1 + E1, F2 + 2 * F1 * E1 + E2, F3 + 3 * F2 * E1 + 3 * F1 * E2 + E3, F4 + 4 * F3 * E1 + 6 * F2 * E2 + 4 * F1 * E3 + E4};
+}
+
+/// Slot of exponent (value, as_int, is_int) in `e`, or max_distinct_exponents if it has none yet.
+/// Slot 0 is exponent 0 (the part is absent from u), which every absent term shares; it exists once
+/// the table is non-empty (the kernel build seeds it).
+std::size_t find_exponent_slot(const PowerExpTerms::Exponents& e, CoolPropDbl value, int as_int, bool is_int) {
+    // Exact comparison on purpose: two terms share a slot only if their exponents are the same number.
+    // A tolerance would merge distinct exponents and change the result.
+    for (std::size_t k = 0; k < e.value.size(); ++k) {
+        if (e.is_int.at(k) == static_cast<char>(is_int) && (is_int ? e.as_int.at(k) == as_int : e.value.at(k) == value)) {
+            return k;
+        }
+    }
+    return PowerExpTerms::max_distinct_exponents;
+}
+/// Append exponent (value, as_int, is_int) to `e` and return its slot; the caller checks there is room.
+std::size_t add_exponent_slot(PowerExpTerms::Exponents& e, CoolPropDbl value, int as_int, bool is_int) {
+    e.value.push_back(value);
+    e.as_int.push_back(as_int);
+    e.is_int.push_back(is_int ? 1 : 0);
+    return e.value.size() - 1;
+}
+
+/// Coefficients of B_1..B_4 as polynomials in w = g*x^L for the factor x^D e^{-w}, appended to
+/// coef[0..13] (layout of PowerExpTerms::a).  B_{k+1} = x dB_k/dx + (B_1 - k) B_k, B_1 = D - L w,
+/// x d(w^j)/dx = j L w^j.  L = 0 gives the falling factorials of D.
+void append_B_polynomials(std::array<std::vector<CoolPropDbl>, 14>& coef, CoolPropDbl D, CoolPropDbl L) {
+    CoolPropDbl a[5][5] = {};
+    a[0][0] = 1;
+    for (int k = 0; k < 4; ++k) {
+        for (int j = 0; j <= k + 1; ++j) {
+            const CoolPropDbl cur = (j <= k) ? a[k][j] : 0.0, prev = (j >= 1) ? a[k][j - 1] : 0.0;
+            a[k + 1][j] = (j * L + (D - k)) * cur - L * prev;
+        }
+    }
+    std::size_t q = 0;
+    for (int k = 1; k <= 4; ++k) {
+        for (int j = 0; j <= k; ++j) {
+            coef.at(q++).push_back(a[k][j]);
+        }
+    }
+}
+}  // namespace
+
+void ResidualHelmholtzGeneralizedExponential::build_power_exp_kernel() {
+    power_exp = PowerExpTerms();
+    power_exp_tau = PowerExpTerms();
+    generic_terms.clear();
+
+    for (std::size_t i = 0; i < elements.size(); ++i) {
+        const ResidualHelmholtzGeneralizedExponentialElement& el = elements.at(i);
+        // Same gates as the generic path in all(): which parts of u this term really has.
+        const bool has_delta_l = delta_li_in_u && ValidNumber(el.l_double) && el.l_double > 0 && std::abs(el.c) > DBL_EPSILON;
+        const bool has_tau_m = tau_mi_in_u && std::abs(el.m_double) > 0;
+        const bool power_exp_form = u_contribution_absent(eta1_in_u, el.eta1, el.epsilon1) && u_contribution_absent(eta2_in_u, el.eta2, el.epsilon2)
+                                    && u_contribution_absent(beta1_in_u, el.beta1, el.gamma1)
+                                    && u_contribution_absent(beta2_in_u, el.beta2, el.gamma2);
+        if (!power_exp_form) {
+            generic_terms.push_back(i);
+            continue;
+        }
+        PowerExpTerms& P = has_tau_m ? power_exp_tau : power_exp;
+        for (PowerExpTerms::Exponents* tab : {&P.l, &P.m}) {
+            if (tab->value.empty()) add_exponent_slot(*tab, 0, 0, true);  // slot 0: exponent 0
+        }
+        // delta^l is formed from (l_is_int, l_int / l_double) as in the generic path; tau^m always as exp(m ln tau).
+        const CoolPropDbl lval = has_delta_l ? el.l_double : 0, mval = has_tau_m ? el.m_double : 0;
+        const int lint = has_delta_l ? el.l_int : 0;
+        const bool lisint = has_delta_l ? el.l_is_int : true, misint = !has_tau_m;
+        constexpr std::size_t full = PowerExpTerms::max_distinct_exponents;
+        std::size_t ls = find_exponent_slot(P.l, lval, lint, lisint), ms = find_exponent_slot(P.m, mval, 0, misint);
+        // Check both tables before adding to either, so a term that goes generic reserves no slot.
+        if ((ls == full && P.l.value.size() == full) || (ms == full && P.m.value.size() == full)) {
+            generic_terms.push_back(i);  // out of exponent slots: still correct, just not precomputed
+            continue;
+        }
+        if (ls == full) ls = add_exponent_slot(P.l, lval, lint, lisint);
+        if (ms == full) ms = add_exponent_slot(P.m, mval, 0, misint);
+        P.n.push_back(el.n);
+        P.d.push_back(el.d);
+        P.t.push_back(el.t);
+        P.c.push_back(has_delta_l ? el.c : 0.0);
+        P.omega.push_back(has_tau_m ? el.omega : 0.0);
+        P.l_slot.push_back(ls);
+        P.m_slot.push_back(ms);
+        append_B_polynomials(P.a, el.d, has_delta_l ? el.l_double : 0.0);
+        append_B_polynomials(P.b, el.t, has_tau_m ? el.m_double : 0.0);
+    }
+}
+
+namespace {
+/// Add the power-exponential terms' contributions to `derivs`, UNSCALED: field X_{k,j} gets
+/// sum_i n_i delta^d tau^t e^{-y-z} B_k T_j, which all()/all_deltaonly() then multiply by
+/// delta^-k tau^-j together with the generic terms' contributions.  TauPoly: the terms have a
+/// tau^m part (power_exp_tau), so T_j are polynomials in z; otherwise z = 0 and T_j = b_j0.
+template <bool DeltaOnly, bool TauPoly>
+void accumulate_power_exp(const PowerExpTerms& P, CoolPropDbl delta, CoolPropDbl log_tau, CoolPropDbl log_delta, HelmholtzDerivatives& derivs) {
+    const std::size_t N = P.n.size();
+    if (N == 0) {
+        return;
+    }
+    // delta^l and tau^m once per distinct exponent, formed exactly as the generic path forms them.
+    std::array<CoolPropDbl, PowerExpTerms::max_distinct_exponents> delta_l{}, tau_m{};
+    for (std::size_t k = 0; k < P.l.value.size(); ++k) {
+        delta_l.at(k) = P.l.is_int.at(k) ? power_int(delta, P.l.as_int.at(k)) : std::exp(P.l.value.at(k) * log_delta);
+    }
+    if (TauPoly) {
+        for (std::size_t k = 0; k < P.m.value.size(); ++k) {
+            tau_m.at(k) = (k == 0) ? static_cast<CoolPropDbl>(1) : std::exp(P.m.value.at(k) * log_tau);
+        }
+    }
+    const CoolPropDbl *n = P.n.data(), *d = P.d.data(), *t = P.t.data(), *c = P.c.data(), *omega = P.omega.data();
+    const std::size_t *lslot = P.l_slot.data(), *mslot = P.m_slot.data();
+    const CoolPropDbl *dl = delta_l.data(), *tm = tau_m.data();
+    const CoolPropDbl *a10 = P.a.at(0).data(), *a11 = P.a.at(1).data(), *a20 = P.a.at(2).data(), *a21 = P.a.at(3).data(), *a22 = P.a.at(4).data(),
+                      *a30 = P.a.at(5).data(), *a31 = P.a.at(6).data(), *a32 = P.a.at(7).data(), *a33 = P.a.at(8).data(), *a40 = P.a.at(9).data(),
+                      *a41 = P.a.at(10).data(), *a42 = P.a.at(11).data(), *a43 = P.a.at(12).data(), *a44 = P.a.at(13).data();
+    const CoolPropDbl *b10 = P.b.at(0).data(), *b11 = P.b.at(1).data(), *b20 = P.b.at(2).data(), *b21 = P.b.at(3).data(), *b22 = P.b.at(4).data(),
+                      *b30 = P.b.at(5).data(), *b31 = P.b.at(6).data(), *b32 = P.b.at(7).data(), *b33 = P.b.at(8).data(), *b40 = P.b.at(9).data(),
+                      *b41 = P.b.at(10).data(), *b42 = P.b.at(11).data(), *b43 = P.b.at(12).data(), *b44 = P.b.at(13).data();
+
+    CoolPropDbl s00 = 0, s10 = 0, s20 = 0, s30 = 0, s40 = 0;                                               // delta-only fields
+    CoolPropDbl s01 = 0, s02 = 0, s03 = 0, s04 = 0, s11 = 0, s21 = 0, s31 = 0, s12 = 0, s22 = 0, s13 = 0;  // tau / mixed
+
+    // Three passes per block -- exponent, exp, accumulate -- so the exp() is isolated in a plain
+    // elementwise loop (a vector exp can take it over) and the accumulation is branch-free.
+    constexpr std::size_t block = 64;
+    CoolPropDbl y[block], z[block], e[block];
+    for (std::size_t i0 = 0; i0 < N; i0 += block) {
+        const std::size_t len = std::min(block, N - i0);
+        for (std::size_t j = 0; j < len; ++j) {
+            const std::size_t i = i0 + j;
+            y[j] = c[i] * dl[lslot[i]];
+            z[j] = TauPoly ? omega[i] * tm[mslot[i]] : 0.0;
+            e[j] = t[i] * log_tau + d[i] * log_delta - y[j] - z[j];
+        }
+        for (std::size_t j = 0; j < len; ++j) {
+            e[j] = n[i0 + j] * std::exp(e[j]);
+        }
+        for (std::size_t j = 0; j < len; ++j) {
+            const std::size_t i = i0 + j;
+            const CoolPropDbl yi = y[j], ei = e[j];
+            const CoolPropDbl B1 = a10[i] + yi * a11[i];
+            const CoolPropDbl B2 = a20[i] + yi * (a21[i] + yi * a22[i]);
+            const CoolPropDbl B3 = a30[i] + yi * (a31[i] + yi * (a32[i] + yi * a33[i]));
+            const CoolPropDbl B4 = a40[i] + yi * (a41[i] + yi * (a42[i] + yi * (a43[i] + yi * a44[i])));
+            s00 += ei;
+            s10 += ei * B1;
+            s20 += ei * B2;
+            s30 += ei * B3;
+            s40 += ei * B4;
+            if (!DeltaOnly) {
+                CoolPropDbl T1 = b10[i], T2 = b20[i], T3 = b30[i], T4 = b40[i];
+                if (TauPoly) {
+                    const CoolPropDbl zi = z[j];
+                    T1 += zi * b11[i];
+                    T2 += zi * (b21[i] + zi * b22[i]);
+                    T3 += zi * (b31[i] + zi * (b32[i] + zi * b33[i]));
+                    T4 += zi * (b41[i] + zi * (b42[i] + zi * (b43[i] + zi * b44[i])));
+                }
+                const CoolPropDbl eT1 = ei * T1, eT2 = ei * T2, eT3 = ei * T3;
+                s01 += eT1;
+                s02 += eT2;
+                s03 += eT3;
+                s04 += ei * T4;
+                s11 += eT1 * B1;
+                s21 += eT1 * B2;
+                s31 += eT1 * B3;
+                s12 += eT2 * B1;
+                s22 += eT2 * B2;
+                s13 += eT3 * B1;
+            }
+        }
+    }
+    derivs.alphar += s00;
+    derivs.dalphar_ddelta += s10;
+    derivs.d2alphar_ddelta2 += s20;
+    derivs.d3alphar_ddelta3 += s30;
+    derivs.d4alphar_ddelta4 += s40;
+    if (!DeltaOnly) {
+        derivs.dalphar_dtau += s01;
+        derivs.d2alphar_dtau2 += s02;
+        derivs.d3alphar_dtau3 += s03;
+        derivs.d4alphar_dtau4 += s04;
+        derivs.d2alphar_ddelta_dtau += s11;
+        derivs.d3alphar_ddelta2_dtau += s21;
+        derivs.d4alphar_ddelta3_dtau += s31;
+        derivs.d3alphar_ddelta_dtau2 += s12;
+        derivs.d4alphar_ddelta2_dtau2 += s22;
+        derivs.d4alphar_ddelta_dtau3 += s13;
+    }
+}
+}  // namespace
+
 void ResidualHelmholtzGeneralizedExponential::all(const CoolPropDbl& tau, const CoolPropDbl& delta, HelmholtzDerivatives& derivs) {
     // Defense-in-depth: finish() populates SoA arrays (n, d, t, ...) and sets
     // per-term l_is_int flags used below for the powInt fast path.  All
@@ -143,14 +376,15 @@ void ResidualHelmholtzGeneralizedExponential::all(const CoolPropDbl& tau, const 
     // forgets.  Cost: one well-predicted branch per call after first.
     if (!finished) finish();
 
-    CoolPropDbl log_tau = log(tau), log_delta = log(delta), ndteu = NAN, one_over_delta = 1 / delta,
+    CoolPropDbl log_tau = std::log(tau), log_delta = std::log(delta), ndteu = NAN, one_over_delta = 1 / delta,
                 one_over_tau = 1 / tau;  // division is much slower than multiplication, so do one division here
 
-    // Maybe split the construction of u and other parts into two separate loops?
-    // If both loops can get vectorized, could be worth it.
-    const std::size_t N = elements.size();
-    for (std::size_t i = 0; i < N; ++i) {
-        ResidualHelmholtzGeneralizedExponentialElement& el = elements[i];
+    // Power-exponential terms (Power, Exponential, Lemmon2005, double-exponential) through the precomputed kernel;
+    // the rest term by term below.  Both add unscaled sums; the scaling at the end covers both.
+    accumulate_power_exp<false, false>(power_exp, delta, log_tau, log_delta, derivs);
+    accumulate_power_exp<false, true>(power_exp_tau, delta, log_tau, log_delta, derivs);
+    for (const std::size_t i : generic_terms) {
+        const ResidualHelmholtzGeneralizedExponentialElement& el = elements.at(i);
         CoolPropDbl ni = el.n, di = el.d, ti = el.t;
 
         // Set the u part of exp(u) to zero
@@ -227,29 +461,14 @@ void ResidualHelmholtzGeneralizedExponential::all(const CoolPropDbl& tau, const 
 
         ndteu = ni * exp(ti * log_tau + di * log_delta + u);
 
-        const CoolPropDbl dB_delta_ddelta = delta * d2u_ddelta2 + du_ddelta;
-        const CoolPropDbl d2B_delta_ddelta2 = delta * d3u_ddelta3 + 2 * d2u_ddelta2;
-        const CoolPropDbl d3B_delta_ddelta3 = delta * d4u_ddelta4 + 3 * d3u_ddelta3;
-
-        const CoolPropDbl B_delta = (delta * du_ddelta + di);
-        const CoolPropDbl B_delta2 = delta * dB_delta_ddelta + (B_delta - 1) * B_delta;
-        const CoolPropDbl dB_delta2_ddelta = delta * d2B_delta_ddelta2 + 2 * B_delta * dB_delta_ddelta;
-        const CoolPropDbl B_delta3 = delta * dB_delta2_ddelta + (B_delta - 2) * B_delta2;
-        const CoolPropDbl dB_delta3_ddelta = delta * delta * d3B_delta_ddelta3 + 3 * delta * B_delta * d2B_delta_ddelta2
-                                             + 3 * delta * POW2(dB_delta_ddelta) + 3 * B_delta * (B_delta - 1) * dB_delta_ddelta;
-        const CoolPropDbl B_delta4 = delta * dB_delta3_ddelta + (B_delta - 3) * B_delta3;
-
-        const CoolPropDbl dB_tau_dtau = tau * d2u_dtau2 + du_dtau;
-        const CoolPropDbl d2B_tau_dtau2 = tau * d3u_dtau3 + 2 * d2u_dtau2;
-        const CoolPropDbl d3B_tau_dtau3 = tau * d4u_dtau4 + 3 * d3u_dtau3;
-
-        const CoolPropDbl B_tau = (tau * du_dtau + ti);
-        const CoolPropDbl B_tau2 = tau * dB_tau_dtau + (B_tau - 1) * B_tau;
-        const CoolPropDbl dB_tau2_dtau = tau * d2B_tau_dtau2 + 2 * B_tau * dB_tau_dtau;
-        const CoolPropDbl B_tau3 = tau * dB_tau2_dtau + (B_tau - 2) * B_tau2;
-        const CoolPropDbl dB_tau3_dtau =
-          tau * tau * d3B_tau_dtau3 + 3 * tau * B_tau * d2B_tau_dtau2 + 3 * tau * POW2(dB_tau_dtau) + 3 * B_tau * (B_tau - 1) * dB_tau_dtau;
-        const CoolPropDbl B_tau4 = tau * dB_tau3_dtau + (B_tau - 3) * B_tau3;
+        // Scaled factors by the product rule (scaled_factors): no cancellation at small delta.
+        // x_j = delta^j u^(j), multiplied up from the derivative so a zero derivative stays zero even
+        // where delta^j itself would overflow.
+        const auto [B_delta, B_delta2, B_delta3, B_delta4] =
+          scaled_factors(di, delta * du_ddelta, delta * (delta * d2u_ddelta2), delta * (delta * (delta * d3u_ddelta3)),
+                         delta * (delta * (delta * (delta * d4u_ddelta4))));
+        const auto [B_tau, B_tau2, B_tau3, B_tau4] =
+          scaled_factors(ti, tau * du_dtau, tau * (tau * d2u_dtau2), tau * (tau * (tau * d3u_dtau3)), tau * (tau * (tau * (tau * d4u_dtau4))));
 
         derivs.alphar += ndteu;
 
@@ -293,8 +512,9 @@ void ResidualHelmholtzGeneralizedExponential::all(const CoolPropDbl& tau, const 
 
 // Delta-only, low-order (<=4) evaluation used by the density-root residuals (pressure, dp/drho,
 // d2p/drho2, d3p/drho3), which never need tau-derivatives.  This is `all()` with every
-// tau-derivative and mixed term removed: the u-value (all six contributions, so ndteu is
-// identical), the delta-derivatives of u up to 4th order, the B_delta chain up to B_delta4, and the
+// tau-derivative and mixed term removed: the power-exponential kernel with DeltaOnly = true (same
+// exponent, same delta polynomials), and for the generic terms the u-value (all six contributions,
+// so ndteu is identical), the delta-derivatives of u up to 4th order, the product-rule factors B_delta..B_delta4, and the
 // alphar / dalphar_ddelta / d2alphar_ddelta2 / d3alphar_ddelta3 / d4alphar_ddelta4 accumulation +
 // scaling -- all expressions are term-for-term identical to all().  The results agree to rounding,
 // NOT bit-for-bit: two separately compiled bodies may contract a*b+c into FMAs differently, and on
@@ -306,11 +526,12 @@ void ResidualHelmholtzGeneralizedExponential::all(const CoolPropDbl& tau, const 
 void ResidualHelmholtzGeneralizedExponential::all_deltaonly(const CoolPropDbl& tau, const CoolPropDbl& delta, HelmholtzDerivatives& derivs) {
     if (!finished) finish();
 
-    CoolPropDbl log_tau = log(tau), log_delta = log(delta), ndteu = NAN, one_over_delta = 1 / delta;
+    CoolPropDbl log_tau = std::log(tau), log_delta = std::log(delta), ndteu = NAN, one_over_delta = 1 / delta;
 
-    const std::size_t N = elements.size();
-    for (std::size_t i = 0; i < N; ++i) {
-        ResidualHelmholtzGeneralizedExponentialElement& el = elements[i];
+    accumulate_power_exp<true, false>(power_exp, delta, log_tau, log_delta, derivs);
+    accumulate_power_exp<true, true>(power_exp_tau, delta, log_tau, log_delta, derivs);
+    for (const std::size_t i : generic_terms) {
+        const ResidualHelmholtzGeneralizedExponentialElement& el = elements.at(i);
         CoolPropDbl ni = el.n, di = el.d, ti = el.t;
 
         CoolPropDbl u = 0;
@@ -370,17 +591,10 @@ void ResidualHelmholtzGeneralizedExponential::all_deltaonly(const CoolPropDbl& t
 
         ndteu = ni * exp(ti * log_tau + di * log_delta + u);
 
-        const CoolPropDbl dB_delta_ddelta = delta * d2u_ddelta2 + du_ddelta;
-        const CoolPropDbl d2B_delta_ddelta2 = delta * d3u_ddelta3 + 2 * d2u_ddelta2;
-        const CoolPropDbl d3B_delta_ddelta3 = delta * d4u_ddelta4 + 3 * d3u_ddelta3;
-
-        const CoolPropDbl B_delta = (delta * du_ddelta + di);
-        const CoolPropDbl B_delta2 = delta * dB_delta_ddelta + (B_delta - 1) * B_delta;
-        const CoolPropDbl dB_delta2_ddelta = delta * d2B_delta_ddelta2 + 2 * B_delta * dB_delta_ddelta;
-        const CoolPropDbl B_delta3 = delta * dB_delta2_ddelta + (B_delta - 2) * B_delta2;
-        const CoolPropDbl dB_delta3_ddelta = delta * delta * d3B_delta_ddelta3 + 3 * delta * B_delta * d2B_delta_ddelta2
-                                             + 3 * delta * POW2(dB_delta_ddelta) + 3 * B_delta * (B_delta - 1) * dB_delta_ddelta;
-        const CoolPropDbl B_delta4 = delta * dB_delta3_ddelta + (B_delta - 3) * B_delta3;
+        // Same product-rule factors as all() (scaled_factors).
+        const auto [B_delta, B_delta2, B_delta3, B_delta4] =
+          scaled_factors(di, delta * du_ddelta, delta * (delta * d2u_ddelta2), delta * (delta * (delta * d3u_ddelta3)),
+                         delta * (delta * (delta * (delta * d4u_ddelta4))));
 
         derivs.alphar += ndteu;
         derivs.dalphar_ddelta += ndteu * B_delta;
@@ -397,56 +611,88 @@ void ResidualHelmholtzGeneralizedExponential::all_deltaonly(const CoolPropDbl& t
 };
 
 #if ENABLE_CATCH
+namespace {
+/// True, with k set, if v is an integer in [0, 64]: a power small enough to form by multiplication.
+bool small_nonneg_int(double v, int& k) {
+    if (v >= 0 && v <= 64 && v == std::floor(v)) {
+        k = static_cast<int>(v);
+        return true;
+    }
+    return false;
+}
+/// x^v.  For a small non-negative integer v by repeated multiplication, which carries the
+/// derivatives exactly; exp(v ln x) would not at small x: its chain rule builds the n-th derivative
+/// from pieces of order x^(v-n) that must cancel, leaving ~eps*x^(v-n) (at x = 1e-3 the 4th
+/// derivative of x^1 comes out 1e-6 instead of 0).
+mcx::MultiComplex<double> mcx_pow(const mcx::MultiComplex<double>& x, double v) {
+    int k = 0;
+    if (!small_nonneg_int(v, k)) {
+        return exp(v * log(x));
+    }
+    mcx::MultiComplex<double> r = 0.0 * x;
+    r += 1.0;
+    for (int i = 0; i < k; ++i) {
+        r = r * x;
+    }
+    return r;
+}
+}  // namespace
+
 mcx::MultiComplex<double> ResidualHelmholtzGeneralizedExponential::one_mcx(const mcx::MultiComplex<double>& tau,
                                                                            const mcx::MultiComplex<double>& delta) const {
-    //throw CoolProp::NotImplementedError("Nope");
+    // Integer powers by multiplication (mcx_pow) so this stays a reference for the derivatives at
+    // small delta; see mcx_pow.  MultiComplex is double-only, so coefficients are taken as double.
     mcx::MultiComplex<double> sum00 = 0.0 * tau * delta;
-    auto ln_tau = log(tau);
-    auto ln_delta = log(delta);
     const std::size_t N = elements.size();
     for (std::size_t i = 0; i < N; ++i) {
         const ResidualHelmholtzGeneralizedExponentialElement& el = elements[i];
 
         mcx::MultiComplex<double> u = 0.0 * tau * delta;
         if (delta_li_in_u) {
-            CoolPropDbl ci = el.c, l_double = el.l_double;
+            const auto ci = static_cast<double>(el.c);
+            const auto l_double = static_cast<double>(el.l_double);
             if (ValidNumber(l_double) && l_double > 0 && std::abs(ci) > DBL_EPSILON) {
-                const auto u_increment = -ci * pow(delta, l_double);
+                const auto u_increment = -ci * mcx_pow(delta, l_double);
                 u += u_increment;
             }
         }
         if (tau_mi_in_u) {
-            CoolPropDbl omegai = el.omega, m_double = el.m_double;
+            const auto omegai = static_cast<double>(el.omega);
+            const auto m_double = static_cast<double>(el.m_double);
             if (std::abs(m_double) > 0) {
-                const auto u_increment = -omegai * pow(tau, m_double);
+                const auto u_increment = -omegai * mcx_pow(tau, m_double);
                 u += u_increment;
             }
         }
         if (eta1_in_u) {
-            CoolPropDbl eta1 = el.eta1, epsilon1 = el.epsilon1;
+            const auto eta1 = static_cast<double>(el.eta1);
+            const auto epsilon1 = static_cast<double>(el.epsilon1);
             if (ValidNumber(eta1)) {
                 u += -eta1 * (delta - epsilon1);
             }
         }
         if (eta2_in_u) {
-            CoolPropDbl eta2 = el.eta2, epsilon2 = el.epsilon2;
+            const auto eta2 = static_cast<double>(el.eta2);
+            const auto epsilon2 = static_cast<double>(el.epsilon2);
             if (ValidNumber(eta2)) {
                 u += -eta2 * POW2(delta - epsilon2);
             }
         }
         if (beta1_in_u) {
-            CoolPropDbl beta1 = el.beta1, gamma1 = el.gamma1;
+            const auto beta1 = static_cast<double>(el.beta1);
+            const auto gamma1 = static_cast<double>(el.gamma1);
             if (ValidNumber(beta1)) {
                 u += -beta1 * (tau - gamma1);
             }
         }
         if (beta2_in_u) {
-            CoolPropDbl beta2 = el.beta2, gamma2 = el.gamma2;
+            const auto beta2 = static_cast<double>(el.beta2);
+            const auto gamma2 = static_cast<double>(el.gamma2);
             if (ValidNumber(beta2)) {
                 u += -beta2 * POW2(tau - gamma2);
             }
         }
-        sum00 += el.n * exp(el.t * ln_tau + el.d * ln_delta + u);
+        sum00 += static_cast<double>(el.n) * mcx_pow(tau, static_cast<double>(el.t)) * mcx_pow(delta, static_cast<double>(el.d)) * exp(u);
     }
     return sum00;
 }

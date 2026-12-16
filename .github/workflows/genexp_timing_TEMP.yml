@@ -1,0 +1,67 @@
+name: Generalized-exponential timing (TEMPORARY, COO-235)
+
+# TEMPORARY: A/B timing of the generalized-exponential alphar kernel (PR #3620) on every platform.
+# Delete this file (and dev/ci/genexp_timing/) before that PR merges.
+#
+# Each job builds dev/ci/genexp_timing/genexp_timing.cpp as the COOLPROP_MY_MAIN executable twice on
+# the same runner -- against the PR's base commit and against the PR head -- then runs the two
+# builds interleaved and writes a speedup table to the job summary.  Same machine for both builds,
+# because comparing across runners would mostly measure the runners.
+
+on:
+  pull_request:
+    paths:
+      - 'src/Helmholtz.cpp'
+      - 'include/CoolProp/fluids/Helmholtz.h'
+      - 'dev/ci/genexp_timing/**'
+      - '.github/workflows/genexp_timing_TEMP.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  timing:
+    name: timing (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest]
+    steps:
+      - name: Checkout PR (merge ref; its first parent is the base)
+        uses: actions/checkout@v7
+        with:
+          path: pr
+      - name: Checkout base
+        uses: actions/checkout@v7
+        with:
+          path: base
+          ref: ${{ github.event.pull_request.base.sha || 'master' }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Build base and PR timing executables
+        shell: bash
+        run: |
+          set -euo pipefail
+          MAIN="$GITHUB_WORKSPACE/pr/dev/ci/genexp_timing/genexp_timing.cpp"
+          for which in base pr; do
+            cmake -S "$which" -B "build-$which" -DCMAKE_BUILD_TYPE=Release -DCOOLPROP_MY_MAIN="$MAIN"
+            cmake --build "build-$which" --target Main --config Release --parallel 4
+          done
+      - name: Run interleaved and compare
+        shell: bash
+        run: |
+          set -euo pipefail
+          exe() { if [ -f "build-$1/Release/Main.exe" ]; then echo "build-$1/Release/Main.exe"; else echo "build-$1/Main"; fi; }
+          python pr/dev/ci/genexp_timing/compare.py --base "$(exe base)" --pr "$(exe pr)" --rounds 5
+      - uses: actions/upload-artifact@v7
+        with:
+          name: genexp-timing-${{ matrix.os }}
+          path: genexp_timing.json
