@@ -511,6 +511,14 @@ recorded history of finished or abandoned work were dropped (they remain in
   `rho_c*R*(tau*dalphar_dtau - alphar)` at the EOS critical point and must be
   recomputed whenever the EOS changes.  `C` and `rhosr_critical` are coupled
   and must be refit together (see `dev/scripts/fit_R1233zdE_viscosity.py`).
+- **Humid-air transport: two errors partly cancel below Tsat(p).**  `Viscosity`
+  and `Conductivity` in `src/HumidAirProp.cpp` take the water contribution at
+  (T, p) when that is steam, but as saturated vapor at p below Tsat(p), where
+  water vapor at T would be less viscous (17 % at 40 C).  With water vapor at T
+  the Wilke mixing rule reads up to 9 % low there, so moving only the water
+  state to T makes 20-90 C worse against the data tabulated by Melling et al.
+  (JPCRD 26, 1111 (1997)): at 75 C and x_w = 0.387, -6.9 % becomes -9.3 %.
+  Change the two together.
 - **Validate a transport correlation against its paper's own verification
   points.** That is what catches typeset-equation defects (missing exp, sign
   in a denominator, wrong exponent — including in a numerator).  Do not

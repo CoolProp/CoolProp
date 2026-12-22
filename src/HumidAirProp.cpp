@@ -991,6 +991,26 @@ int returnHumAirCode(const char* Code) {
         return -1;
     }
 }
+/**
+ Set the state of Water at which its vapor properties enter the transport mixing rules:
+ steam at (T, p) when it is superheated there, otherwise saturated vapor at p, because
+ pure water at (T, p) would be liquid or ice.
+ */
+static void update_water_vapor(double T, double p) {
+    Water->update(CoolProp::PQ_INPUTS, p, 1);
+    if (T > Water->T()) {
+        // With the phase imposed, the T,p flash also accepts states very close to saturation and,
+        // below the triple-point pressure, temperatures below the triple point.
+        Water->specify_phase(CoolProp::iphase_gas);
+        try {
+            Water->update(CoolProp::PT_INPUTS, p, T);
+        } catch (...) {
+            Water->unspecify_phase();
+            throw;
+        }
+        Water->unspecify_phase();
+    }
+}
 double Viscosity(double T, double p, double psi_w) {
     /*
     Using the method of:
@@ -1005,8 +1025,8 @@ double Viscosity(double T, double p, double psi_w) {
     // Viscosity of dry air at dry-bulb temp and total pressure
     Air->update(CoolProp::PT_INPUTS, p, T);
     mu_a = Air->keyed_output(CoolProp::iviscosity);
-    // Saturated water vapor of pure water at total pressure
-    Water->update(CoolProp::PQ_INPUTS, p, 1);
+    // Viscosity of pure water vapor at dry-bulb temp and total pressure (saturated vapor below Tsat(p))
+    update_water_vapor(T, p);
     mu_w = Water->keyed_output(CoolProp::iviscosity);
     Phi_av = sqrt(2.0) / 4.0 * pow(1 + Ma / Mw, -0.5) * pow(1 + sqrt(mu_a / mu_w) * pow(Mw / Ma, 0.25), 2);  //[-]
     Phi_va = sqrt(2.0) / 4.0 * pow(1 + Mw / Ma, -0.5) * pow(1 + sqrt(mu_w / mu_a) * pow(Ma / Mw, 0.25), 2);  //[-]
@@ -1028,8 +1048,8 @@ double Conductivity(double T, double p, double psi_w) {
     Air->update(CoolProp::PT_INPUTS, p, T);
     mu_a = Air->keyed_output(CoolProp::iviscosity);
     k_a = Air->keyed_output(CoolProp::iconductivity);
-    // Conductivity of saturated pure water at total pressure
-    Water->update(CoolProp::PQ_INPUTS, p, 1);
+    // Conductivity of pure water vapor at dry-bulb temp and total pressure (saturated vapor below Tsat(p))
+    update_water_vapor(T, p);
     mu_w = Water->keyed_output(CoolProp::iviscosity);
     k_w = Water->keyed_output(CoolProp::iconductivity);
     Phi_av = sqrt(2.0) / 4.0 * pow(1 + Ma / Mw, -0.5) * pow(1 + sqrt(mu_a / mu_w) * pow(Mw / Ma, 0.25), 2);  //[-]
@@ -2533,6 +2553,45 @@ TEST_CASE("Isothermal compressibility from Table A.5", "[RP1485]") {
 TEST_CASE("Henry constant from Table A.6", "[RP1485]") {
     CHECK(std::abs(HumidAir::HenryConstant(0.010001 + 273.15) / (0.22600e-9) - 1) < 1e-3);
     CHECK(std::abs(HumidAir::HenryConstant(300 + 273.15) / (0.58389e-9) - 1) < 1e-3);
+}
+
+TEST_CASE("Humid air transport properties use the water vapor state at the dry-bulb temperature", "[HAPropsSI][transport]") {
+    const double p = 101325;
+    SECTION("Above Tsat(p) the pure-water limit is superheated steam at T, p") {
+        for (double T : {400.0, 473.15, 573.15}) {
+            CAPTURE(T);
+            CHECK(HumidAir::Viscosity(T, p, 1.0) == Catch::Approx(CoolProp::PropsSI("V", "T", T, "P", p, "Water")).epsilon(1e-10));
+            CHECK(HumidAir::Conductivity(T, p, 1.0) == Catch::Approx(CoolProp::PropsSI("L", "T", T, "P", p, "Water")).epsilon(1e-10));
+        }
+    }
+    SECTION("At and below Tsat(p) the pure-water limit is saturated vapor at p") {
+        const double mu_sat = CoolProp::PropsSI("V", "P", p, "Q", 1, "Water"), k_sat = CoolProp::PropsSI("L", "P", p, "Q", 1, "Water");
+        const double Tsat = CoolProp::PropsSI("T", "P", p, "Q", 1, "Water");
+        // Without an imposed phase, the T,p flash does not accept a state within 1e-9 of saturation
+        for (double T : {253.15, 313.15, Tsat * (1 - 1e-9), Tsat, Tsat * (1 + 1e-9), Tsat * (1 + 1e-5)}) {
+            CAPTURE(T);
+            CHECK(HumidAir::Viscosity(T, p, 1.0) == Catch::Approx(mu_sat).epsilon(1e-4));
+            CHECK(HumidAir::Conductivity(T, p, 1.0) == Catch::Approx(k_sat).epsilon(1e-4));
+        }
+    }
+    SECTION("Below the triple-point pressure steam is used on both sides of the triple-point temperature") {
+        const double Tt = CoolProp::Props1SI("Water", "Ttriple");
+        for (double p_low : {10.0, 300.0}) {
+            CAPTURE(p_low);
+            const double mu = HumidAir::Viscosity(Tt + 0.01, p_low, 1.0), k = HumidAir::Conductivity(Tt + 0.01, p_low, 1.0);
+            CHECK(mu == Catch::Approx(CoolProp::PropsSI("V", "T", Tt + 0.01, "P", p_low, "Water")).epsilon(1e-10));
+            CHECK(HumidAir::Viscosity(Tt - 0.01, p_low, 1.0) == Catch::Approx(mu).epsilon(1e-3));
+            CHECK(HumidAir::Conductivity(Tt - 0.01, p_low, 1.0) == Catch::Approx(k).epsilon(1e-3));
+        }
+    }
+    SECTION("Viscosity at 150 C against the data of Studnikow (Melling et al., JPCRD 26, 1111 (1997), Table 7)") {
+        const std::vector<std::pair<double, double>> data = {{0.1, 23.55e-6}, {0.3, 22.31e-6}, {0.5, 20.49e-6}, {0.7, 18.24e-6}, {0.9, 15.68e-6}};
+        for (const auto& [psi_w, mu_exp] : data) {
+            CAPTURE(psi_w);
+            // The mixing rule itself is up to 6.7 % low
+            CHECK(HumidAir::HAPropsSI("M", "T", 423.15, "P", p, "psi_w", psi_w) == Catch::Approx(mu_exp).epsilon(0.07));
+        }
+    }
 }
 
 // A structure to hold the values for one call to HAProps
