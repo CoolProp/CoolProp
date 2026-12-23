@@ -355,8 +355,9 @@ recorded history of finished or abandoned work were dropped (they remain in
   Far above Tc the Wilson "vapor pressure" levels off at `pc*exp(5.373*(1+omega))`,
   6 MPa for helium: K_He = 1.7 in argon at 129.9 K, 3.27 MPa, against about 42 from
   the EOS.  Do not gate anything for such a pair on Wilson K, ratios included.  With a
-  critical-temperature ratio above 8 the stability test now runs near-pure trials of
-  the lightest and the heaviest component first.  Three things each cost detections
+  critical-temperature ratio above 8 the stability test also runs near-pure trials of
+  the lightest and the heaviest component, AFTER the Wilson ones: running them first
+  was faster but lost He/CH4 splits and published higher-Gibbs ones.  Three things each cost detections
   there: an ideal-gas density start at hundreds of MPa (add the covolume), GDEM right
   after the first substitution step from a pure start (it throws the trial onto the
   feed), and stopping before the minimizer.  Detection is not enough: check that the

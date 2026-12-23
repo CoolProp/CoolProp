@@ -740,6 +740,9 @@ class StabilityEvaluationClass
     bool _trial_guard_replaced;  ///< the guard replaced a density root of the trial currently being evaluated
     bool _flash_first;           ///< the instability was found by the flash-first successive substitution
     bool _flash_first_enabled;   ///< run the flash-first successive substitution (on by default)
+    bool _iterating_only;        ///< run only the iterating near-pure trials (off by default)
+    bool _has_iterating;         ///< the critical temperatures of the feed call for the iterating near-pure trials
+    bool _by_iterating;          ///< the instability (if any) was found by an iterating near-pure trial
     /// the instability was found by an opposite-branch trial (COO-193)
     bool _opposite_branch = false;
     bool debug;
@@ -765,6 +768,9 @@ class StabilityEvaluationClass
         _trial_guard_replaced(false),
         _flash_first(false),
         _flash_first_enabled(true),
+        _iterating_only(false),
+        _has_iterating(false),
+        _by_iterating(false),
         debug(false),
         use_michelsen(get_config_int(MIXTURE_STABILITY_ALGORITHM) != 0) {};
     /** \brief Specify T&P, otherwise they are loaded the HEOS instance
@@ -812,7 +818,8 @@ class StabilityEvaluationClass
      * @param is_unstable Set to true if TPD minimum is negative
      * @return true if minimization succeeded, false on solver failure
      */
-    bool minimize_tpd(std::vector<CoolPropDbl>& Y, const std::vector<CoolPropDbl>& ln_f_z, CoolPropDbl the_T, CoolPropDbl the_p, bool& is_unstable);
+    bool minimize_tpd(std::vector<CoolPropDbl>& Y, const std::vector<CoolPropDbl>& ln_f_z, CoolPropDbl the_T, CoolPropDbl the_p, bool& is_unstable,
+                      CoolPropDbl rho_start = -1);
 
     /** \brief Set which stability routine to use */
     void set_use_michelsen(bool value) {
@@ -857,6 +864,16 @@ class StabilityEvaluationClass
     /// is constructed per flash, so the setting does not outlive that flash.
     void set_flash_first_enabled(bool enabled) {
         _flash_first_enabled = enabled;
+    }
+    /// Run only the iterating near-pure trials in the next is_stable() call (COO-256): the flash retries with
+    /// them when no split could be converged from another trial.
+    void set_iterating_trials_only(bool enabled) {
+        _iterating_only = enabled;
+    }
+    /// True when such a retry can bring something new: the feed has iterating near-pure trials, and the
+    /// instability was found by something else.  Refers to the last is_stable() call.
+    bool iterating_trials_untried() const {
+        return _has_iterating && !_by_iterating;
     }
     /// True when an instability was found that the stability test would not have reached before the
     /// near-pure trials, the opposite-branch trials and the #3448 density guard existed: found by a near-pure or an

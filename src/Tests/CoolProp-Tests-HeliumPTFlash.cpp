@@ -115,4 +115,22 @@ TEST_CASE("PT flash finds the traced tie-lines of helium and neon mixtures", "[P
     }
 }
 
+// The near-pure trials must not pre-empt a Wilson trial whose split converges: running them first published this
+// dome state as single phase, because no split could be converged from the helium trial.  The reference is the split
+// the flash found before COO-256.
+TEST_CASE("PT flash keeps the helium + methane split found through a Wilson trial", "[PT_flash][stability][COO-256]") {
+    const bool chebyshev = GENERATE(false, true);
+    const ChebyshevSolver solver(chebyshev);
+    const double T = 133.80082, p = 91114326;
+    std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", "Helium&Methane"));
+    for (const double z : {0.12, 0.138351}) {
+        CAPTURE(chebyshev, z);
+        AS->set_mole_fractions(std::vector<double>{z, 1 - z});
+        REQUIRE_NOTHROW(AS->update(PT_INPUTS, p, T));
+        REQUIRE(AS->phase() == iphase_twophase);
+        CHECK_THAT(std::min(AS->mole_fractions_liquid()[0], AS->mole_fractions_vapor()[0]), Catch::Matchers::WithinAbs(0.05065545, 1e-6));
+        CHECK_THAT(std::max(AS->mole_fractions_liquid()[0], AS->mole_fractions_vapor()[0]), Catch::Matchers::WithinAbs(0.72136327, 1e-6));
+    }
+}
+
 #endif
