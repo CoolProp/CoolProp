@@ -1032,7 +1032,9 @@ void set_reference_stateS(const std::string& FluidName, const std::string& refer
         double h0 = 0, s0 = 0, t0 = 0, p0 = 0;
         std::array<char, 255> herr{};
         std::array<char, 4> hrf{};
-        double x0[1] = {1};
+        // SETREF declares its composition argument with REFPROP's maximum number
+        // of components (ncmax = 20), so a shorter array would be read past its end.
+        std::array<double, 20> x0{1.0};
         const char* refstate = reference_state.c_str();
         if (strlen(refstate) > 3) {
             if (reference_state == "ASHRAE") {
@@ -1045,7 +1047,28 @@ void set_reference_stateS(const std::string& FluidName, const std::string& refer
             strncpy(hrf.data(), refstate, hrf.size() - 1);
             hrf[hrf.size() - 1] = '\0';
         }
-        REFPROP_SETREF(hrf.data(), ixflag, x0, h0, s0, t0, p0, ierr, herr.data(), 3, 255);
+        // SETREF acts on whatever fluid REFPROP has loaded at that moment, so load
+        // the requested one first. The lock keeps other threads from loading a
+        // different fluid in between, and the state keeps REFPROP loaded until
+        // SETREF is done.
+        const REFPROPLock refprop_lock(REFPROP_mutex());
+        REFPROPMixtureBackend::require_REFPROP();
+        std::vector<double> fractions;
+        const shared_ptr<AbstractState> state(AbstractState::factory("REFPROP", extract_fractions(fluid, fractions)));
+        REFPROP_SETREF(hrf.data(), ixflag, x0.data(), h0, s0, t0, p0, ierr, herr.data(), 3, 255);
+
+        // As for the other REFPROP calls, ierr > 0 is an error and ierr < 0 a
+        // warning. herr is a Fortran string: blank padded, not always terminated.
+        std::string message(herr.begin(), std::find(herr.begin(), herr.end(), '\0'));
+        strstrip(message);
+        if (ierr > 0) {
+            throw ValueError(format("REFPROP could not set reference state [%s] for [%s]; ierr: [%d], herr: [%s]", reference_state.c_str(),
+                                    fluid.c_str(), ierr, message.c_str()));
+        }
+        if (ierr < 0 && get_debug_level() > 0) {
+            std::cout << format("REFPROP warning while setting reference state [%s] for [%s]; ierr: [%d], herr: [%s]\n", reference_state.c_str(),
+                                fluid.c_str(), ierr, message.c_str());
+        }
     } else if (backend == "?" || (single_family && family == HEOS_BACKEND_FAMILY)) {
         CoolProp::HelmholtzEOSMixtureBackend HEOS(std::vector<std::string>(1, fluid));
         if (reference_state == "IIR") {
