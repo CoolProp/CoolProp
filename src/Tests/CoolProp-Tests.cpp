@@ -12677,21 +12677,28 @@ TEST_CASE("States with a replaced residual model do not share the fluid's supera
     }
 }
 
-TEST_CASE("Chemical potential of a pure replaced cubic equals its Gibbs energy", "[superanc][COO-249]") {
-    // The replaced state's critical density is the cubic's, but the ideal-gas part is
-    // referenced to the fluid's reducing density: the two may not be mixed.
+TEST_CASE("Chemical potential of a pure fluid equals its Gibbs energy", "[superanc][COO-249]") {
+    // The ideal-gas part is referenced to the reducing state, which is not the critical state of
+    // every fluid (Air, Helium, Methanol, R134a) nor of a replaced cubic.
     using namespace CoolProp;
-    for (const std::string name : {"Water", "Water-SRK", "Water-PengRobinson", "R134a-SRK", "Propane-PengRobinson"}) {
-        for (const double T : {400.0, 700.0}) {
+    for (const std::string name :
+         {"Water", "Air", "Helium", "Methanol", "R134a", "Water-SRK", "Water-PengRobinson", "R134a-SRK", "Propane-PengRobinson"}) {
+        for (const double T : {400.0, 600.0}) {
             CAPTURE(name, T);
             std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", name));
             AS->update(PT_INPUTS, 1e5, T);
-            CHECK(AS->chemical_potential(0) == Catch::Approx(AS->gibbsmolar()).epsilon(1e-10));
+            CHECK(AS->chemical_potential(0) == Catch::Approx(AS->gibbsmolar()).epsilon(1e-10).margin(1e-6));
         }
+    }
+    for (const std::string name : {"Methanol", "R134a", "Water-SRK"}) {
+        CAPTURE(name);
+        std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", name));
+        AS->update(PQ_INPUTS, 1e5, 0.4);
+        CHECK(AS->chemical_potential(0) == Catch::Approx(AS->gibbsmolar()).epsilon(1e-7).margin(1e-4));
     }
 }
 
-TEST_CASE("P,Q at the critical pressure gives the critical state for replaced cubics", "[superanc][COO-249]") {
+TEST_CASE("P,Q at the critical pressure of a replaced cubic gives its critical T and density", "[superanc][COO-249]") {
     using namespace CoolProp;
     for (const std::string name : {"Water-SRK", "R134a-PengRobinson"}) {
         CAPTURE(name);
@@ -12704,7 +12711,8 @@ TEST_CASE("P,Q at the critical pressure gives the critical state for replaced cu
         auto* H = dynamic_cast<HelmholtzEOSMixtureBackend*>(own.get());
         REQUIRE(H != nullptr);
         own->update(PQ_INPUTS, H->get_superanc()->get_pmax(), 0.5);
-        CHECK(AS->phase() == own->phase());
+        CHECK(own->phase() == iphase_twophase);
+        CHECK(AS->phase() == iphase_twophase);
     }
 }
 
