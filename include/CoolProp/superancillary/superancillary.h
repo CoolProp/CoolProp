@@ -47,6 +47,8 @@ Subsequent edits by Ian Bell
 #include <iterator>  // std::make_move_iterator
 #include <Eigen/Dense>
 
+#include "CoolProp/numerics/ChebyshevBernstein.h"
+
 // NOTE: boost (the TOMS 748 rootfinder) is intentionally NOT included here.  Its
 // only uses are routed through detail::toms748 (declared below, defined in
 // src/superancillary.cpp), so this installed public header needs only Eigen on
@@ -143,6 +145,68 @@ inline void companion_matrix_transposed(const Eigen::ArrayXd& coeffs, Eigen::Mat
 inline void companion_matrix_transposed(const std::vector<double>& coeffs, Eigen::MatrixXd& A) {
     Eigen::ArrayXd coeffs_ = Eigen::Map<const Eigen::ArrayXd>(&coeffs[0], coeffs.size());
     return companion_matrix_transposed(coeffs_, A);
+}
+
+/// Certified real roots on [-1, 1] of the degree-N Chebyshev series whose N+1 coefficients start at c
+template <int N>
+inline ChebyshevBernstein::Stats real_roots_n(const double* c, std::vector<ChebyshevBernstein::Root>& out) {
+    ChebyshevBernstein::Coeffs<N> a;
+    std::copy(c, c + N + 1, a.begin());
+    // An unknown sign (a Bernstein coefficient within rounding of zero) stops the subdivision at depth 16 by
+    // default, an interval of 2^-15.  Go to depth 30 (2^-29): a simple root on an end of [-1, 1], where
+    // neighbouring expansions meet, is then pinned to ~2e-9 of the interval.  Deeper does not help a cluster
+    // (a double root, or roots closer than ~1e-8), across which the series is within rounding of zero: it is
+    // reported as one uncertified interval, over which y varies only at round-off.
+    ChebyshevBernstein::Options opt;
+    opt.max_depth_ambiguous = 30;
+    return ChebyshevBernstein::real_roots<N>(a, 0.0, out, opt);
+}
+template <int... Ns>
+inline ChebyshevBernstein::Stats real_roots_dispatch(const double* c, int N, std::vector<ChebyshevBernstein::Root>& out,
+                                                     std::integer_sequence<int, Ns...> /*unused*/) {
+    using Fn = ChebyshevBernstein::Stats (*)(const double*, std::vector<ChebyshevBernstein::Root>&);
+    static constexpr Fn table[] = {&real_roots_n<Ns + 1>...};
+    return table[N - 1](c, out);
+}
+/// Run-time degree dispatch of ChebyshevBernstein::real_roots (with zero tolerance), for 1 <= N <= ChebyshevBernstein::MAX_DEGREE
+inline ChebyshevBernstein::Stats real_roots(const double* c, int N, std::vector<ChebyshevBernstein::Root>& out) {
+    if (N < 1 || N > ChebyshevBernstein::MAX_DEGREE) {
+        throw std::invalid_argument("real_roots: degree " + std::to_string(N) + " is outside [1, " + std::to_string(ChebyshevBernstein::MAX_DEGREE)
+                                    + "]");
+    }
+    return real_roots_dispatch(c, N, out, std::make_integer_sequence<int, ChebyshevBernstein::MAX_DEGREE>{});
+}
+
+/**
+ Real roots in [-1, 1] of a Chebyshev series from the eigenvalues of its companion matrix: the fallback for
+ degrees above ChebyshevBernstein::MAX_DEGREE.  Unlike ChebyshevBernstein::real_roots, nothing is certified:
+ roots whose imaginary part is at least thresh_im are dropped.  xmin and xmax only label the error message.
+ */
+inline std::vector<double> eigen_real_roots_n11(const Eigen::ArrayXd& c, double thresh_im, double xmin, double xmax) {
+    const auto N = c.size() - 1;
+    Eigen::MatrixXd A(N, N), Abal, D;
+    A.setZero();
+    companion_matrix_transposed(c, A);
+    // Balance: a small leading coefficient puts large entries in the last column, and EigenSolver does not
+    // balance on its own.  (Before COO-229 the balanced matrix was computed but the unbalanced one solved.)
+    balance_matrix(A, Abal, D);
+    // A failed solve leaves the eigenvalues uninitialised (NoConvergence) or only
+    // partly filled (NumericalIssue, e.g. from non-finite coefficients), so check
+    // before reading them as roots
+    Eigen::EigenSolver<Eigen::MatrixXd> eigensolver(Abal, false);
+    if (eigensolver.info() != Eigen::Success) {
+        std::stringstream ss;
+        ss << std::setprecision(17) << "eigenvalue rootfinding for the extrema of the Chebyshev expansion on [" << xmin << ", " << xmax
+           << "] failed (no convergence, or non-finite coefficients)";
+        throw std::invalid_argument(ss.str());
+    }
+    std::vector<double> roots;
+    for (const auto& root : eigensolver.eigenvalues()) {
+        if (std::abs(root.imag()) < thresh_im && root.real() >= -1 && root.real() <= 1) {
+            roots.push_back(root.real());
+        }
+    }
+    return roots;
 }
 
 /**
@@ -499,81 +563,82 @@ struct ChebyshevApproximation1D
     std::vector<double> m_x_at_extrema;                       ///< The values of the independent variable at the extrema of the expansions
     std::vector<IntervalMatch> m_monotonic_intervals;         ///< The intervals that are monotonic
 
-    Eigen::ArrayXd head(const Eigen::ArrayXd& c, Eigen::Index N) const {
-        return c.head(N);
-    }
-    std::vector<double> head(const std::vector<double>& c, Eigen::Index N) const {
-        return {c.begin(), c.begin() + N};
-    }
-
     /** Determine the values of x for the extrema where y'(x)=0 according to the expansions
      \param expansions The set of expansions that are to be traversed to identify extrema
-     \param thresh_im The threshold on the imaginary part of an eigenvalue rootfinding solution to deem it to be "real enough"
+     \param thresh_im The threshold on the imaginary part of an eigenvalue rootfinding solution to deem it to be "real enough";
+     only used for expansions of degree above ChebyshevBernstein::MAX_DEGREE + 1
+
+     The roots of each derivative are isolated by ChebyshevBernstein::real_roots, which certifies that every
+     root in the expansion's interval is reported.  Throws std::invalid_argument if a derivative coefficient
+     is not finite, or the subdivision budget runs out before every root is isolated.
     */
     std::vector<double> determine_extrema(const std::decay_t<decltype(m_expansions)>& expansions, double thresh_im) const {
         std::vector<double> x_at_extrema;
-        Eigen::MatrixXd companion_matrix, cprime, D;
+        std::vector<ChebyshevBernstein::Root> roots;
         for (auto& expan : expansions) {
             // Get the coefficients of the derivative's expansion (for x in [-1, 1])
             auto cd = expan.do_derivs(1);
-            // First, right-trim the coefficients that are equal to zero
-            int ilastnonzero = -1;
-            for (int i = static_cast<int>(cd.size()) - 1; i >= 0; --i) {
-                if (std::abs(cd[i]) != 0) {
-                    ilastnonzero = i;
-                    break;
-                }
+            // Right-trim the coefficients that are exactly zero: the same polynomial, of lower degree
+            // (NaN is not equal to zero, so a NaN coefficient is kept and caught below)
+            int n = static_cast<int>(cd.size());
+            while (n > 0 && cd[n - 1] == 0) {
+                --n;
             }
-            if (ilastnonzero < 1) {
-                // The derivative is a constant (or zero), so there is no extremum
+            if (n <= 1) {
+                continue;  // the derivative is a constant (or zero), so there is no extremum
+            }
+            const int degree = n - 1;
+            auto to_x = [&expan](double u) {
+                // the ends map exactly onto the ends, so a root shared by neighbouring expansions is one value
+                if (u <= -1) return expan.xmin();
+                if (u >= 1) return expan.xmax();
+                return ((expan.xmax() - expan.xmin()) * u + (expan.xmax() + expan.xmin())) / 2.0;
+            };
+            if (degree > ChebyshevBernstein::MAX_DEGREE) {
+                for (double u : detail::eigen_real_roots_n11(Eigen::Map<const Eigen::ArrayXd>(&cd[0], n), thresh_im, expan.xmin(), expan.xmax())) {
+                    x_at_extrema.push_back(to_x(u));
+                }
                 continue;
             }
-            if (ilastnonzero != static_cast<int>(cd.size() - 1)) {
-                cd = head(cd, ilastnonzero + 1);
-            }
-            if (ilastnonzero == 1) {
-                // Linear derivative c0 + c1*x, whose root needs no companion matrix (that one needs a degree of at least 2)
-                auto re_n11 = -cd[0] / cd[1];
-                if (re_n11 >= -1 && re_n11 <= 1) {
-                    x_at_extrema.push_back(((expan.xmax() - expan.xmin()) * re_n11 + (expan.xmax() + expan.xmin())) / 2.0);
+            for (int i = 0; i < n; ++i) {
+                if (!std::isfinite(cd[i])) {
+                    std::stringstream ss;
+                    ss << std::setprecision(17) << "the derivative of the Chebyshev expansion on [" << expan.xmin() << ", " << expan.xmax()
+                       << "] has a non-finite coefficient, so its extrema cannot be located";
+                    throw std::invalid_argument(ss.str());
                 }
-                continue;
             }
-            // Then do eigenvalue rootfinding after balancing
-            // Define working buffers here to avoid allocations all over the place
-            if (companion_matrix.rows() != static_cast<int>(cd.size() - 1)) {
-                companion_matrix.resize(cd.size() - 1, cd.size() - 1);
-                companion_matrix.setZero();
-                D.resizeLike(companion_matrix);
-                D.setZero();
-                cprime.resizeLike(companion_matrix);
-                cprime.setZero();
-            }
-            detail::companion_matrix_transposed(cd, companion_matrix);
-            cprime = companion_matrix;
-
-            detail::balance_matrix(companion_matrix, cprime, D);
-            // A failed solve leaves the eigenvalues uninitialised (NoConvergence) or only
-            // partly filled (NumericalIssue, e.g. from non-finite coefficients), so check
-            // before reading them as roots
-            Eigen::EigenSolver<Eigen::MatrixXd> eigensolver(companion_matrix, false);
-            if (eigensolver.info() != Eigen::Success) {
+            const auto stats = detail::real_roots(&cd[0], degree, roots);
+            // Every root of the derivative lies in one of the reported intervals.  A certified interval holds
+            // exactly one simple root, at u.  An uncertified one ends at a depth cap: 2^-29 wide in u (2^-30
+            // of the expansion's range) where a Bernstein coefficient has unknown sign, 2^-47 otherwise, or a
+            // merged chain of such intervals touching end to end, which the node budget (2000) keeps below
+            // ~4e-6 in u.  It is a cluster across which the derivative is within rounding of zero, a root on
+            // an end, or a simple root whose control polygon is ambiguous; splitting at u is exact to round-off
+            // in y, and at worst adds a split where there is no extremum.  Only a node budget that ran out
+            // leaves intervals unexamined.
+            if (stats.budget_exhausted) {
                 std::stringstream ss;
-                ss << std::setprecision(17) << "eigenvalue rootfinding for the extrema of the Chebyshev expansion on [" << expan.xmin() << ", "
-                   << expan.xmax() << "] failed (no convergence, or non-finite coefficients)";
+                ss << std::setprecision(17) << "could not isolate the extrema of the Chebyshev expansion on [" << expan.xmin() << ", " << expan.xmax()
+                   << "] within the subdivision budget";
                 throw std::invalid_argument(ss.str());
             }
-            for (auto& root : eigensolver.eigenvalues()) {
-                // re_n11 is in [-1,1], need to rescale back to real units
-                auto re_n11 = root.real(), im = root.imag();
-                if (std::abs(im) < thresh_im) {
-                    if (re_n11 >= -1 && re_n11 <= 1) {
-                        x_at_extrema.push_back(((expan.xmax() - expan.xmin()) * re_n11 + (expan.xmax() + expan.xmin())) / 2.0);
+            for (const auto& r : roots) {
+                // Without a sign change, an uncertified interval on an end most likely holds a root at that end,
+                // where the neighbouring expansion reports it too: take the end, so that the two coincide
+                double u = r.u;
+                if (!r.certified && !r.sign_change) {
+                    if (r.ua == -1) {
+                        u = -1;
+                    } else if (r.ub == 1) {
+                        u = 1;
                     }
                 }
+                x_at_extrema.push_back(to_x(u));
             }
         }
         std::sort(x_at_extrema.begin(), x_at_extrema.end());
+        x_at_extrema.erase(std::unique(x_at_extrema.begin(), x_at_extrema.end()), x_at_extrema.end());
         return x_at_extrema;
     }
 
