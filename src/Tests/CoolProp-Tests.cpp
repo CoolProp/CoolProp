@@ -12355,27 +12355,124 @@ TEST_CASE("States with a replaced residual model do not share the fluid's supera
         CHECK(dynamic_cast<HelmholtzEOSMixtureBackend*>(plain.get())->get_superanc() != nullptr);
     }
     SECTION("Water-SRK saturation is SRK's, not IAPWS-95's") {
-        const double p = 1e5;
-        // PropsSI reports an error by returning inf, so every value expected to exist is
-        // checked to be finite first
-        const double rhoL_iapws = PropsSI("Dmolar", "P", p, "Q", 0, "Water");
-        REQUIRE(ValidNumber(rhoL_iapws));
-        double rhoL_srk = NAN;
-        try {
-            rhoL_srk = PropsSI("Dmolar", "P", p, "Q", 0, "Water-SRK");
-        } catch (...) {  // NOLINT(bugprone-empty-catch): an error (or inf from PropsSI) is acceptable, IAPWS-95's value is not
+        // PropsSI reports an error by returning inf, so every value is checked to be finite first
+        const auto srk_matches_cubic_backend = [](const char* out, const char* in, double value) {
+            const double heos_srk = PropsSI(out, in, value, "Q", 0, "Water-SRK"), cubic = PropsSI(out, in, value, "Q", 0, "SRK::Water"),
+                         iapws = PropsSI(out, in, value, "Q", 0, "Water");
+            CAPTURE(out, in, value, heos_srk, cubic, iapws);
+            REQUIRE(ValidNumber(heos_srk));
+            REQUIRE(ValidNumber(cubic));
+            REQUIRE(ValidNumber(iapws));
+            // The two SRK implementations differ slightly in Tc, pc, acentric factor and R
+            CHECK(heos_srk == Catch::Approx(cubic).epsilon(1e-3));
+            CHECK(std::abs(heos_srk / iapws - 1) > 5e-3);
+        };
+        srk_matches_cubic_backend("Dmolar", "P", 1e5);
+        srk_matches_cubic_backend("T", "P", 1e5);
+        srk_matches_cubic_backend("Dmolar", "T", 375);
+        srk_matches_cubic_backend("P", "T", 375);
+    }
+    SECTION("saturation of a replaced model is a real coexistence state, up to the critical point") {
+        // Two sources of wrong roots.  The fluid's critical-region spline (R134a's is the
+        // widest, 2.6 K) handed its own densities to the replaced model.  The classic solvers
+        // start from the fluid's ancillaries and converged onto nearly equal densities, where
+        // pL = pV holds trivially, so the density gap is checked too: an analytic EOS has
+        // (rhoL - rhoV)/rhoc >= 4*sqrt(1 - T/Tc).
+        struct Sat
+        {
+            double T, p, rhoL, rhoV;
+        };
+        const auto check_coexistence = [](AbstractState& AS) {
+            auto& H = dynamic_cast<HelmholtzEOSMixtureBackend&>(AS);
+            const auto& EOS = H.get_components().at(0).EOS();
+            const Sat s{AS.T(), AS.p(), AS.saturated_liquid_keyed_output(iDmolar), AS.saturated_vapor_keyed_output(iDmolar)};
+            const double pL = H.calc_pressure_nocache(s.T, s.rhoL), pV = H.calc_pressure_nocache(s.T, s.rhoV);
+            const double gL = H.calc_gibbsmolar_nocache(s.T, s.rhoL), gV = H.calc_gibbsmolar_nocache(s.T, s.rhoV);
+            CAPTURE(s.T, s.p, s.rhoL, s.rhoV, pL, pV, gL, gV);
+            CHECK(pL == Catch::Approx(s.p).epsilon(1e-7));
+            CHECK(pV == Catch::Approx(s.p).epsilon(1e-7));
+            CHECK(std::abs(gL - gV) < 1e-7 * AS.gas_constant() * s.T);
+            CHECK((s.rhoL - s.rhoV) / EOS.reduce.rhomolar > 3 * std::sqrt(1 - s.T / EOS.reduce.T));
+            return s;
+        };
+        const std::vector<double> distances{1e-7, 1e-5, 1e-4, 1e-3, 3e-3, 5e-3, 0.01, 0.02, 0.05, 0.1, 0.3};
+        for (const std::string fluid : {"R134a", "Water", "Propane"}) {
+            for (const std::string EOS : {"SRK", "Peng-Robinson"}) {
+                for (const double d : distances) {
+                    CAPTURE(fluid, EOS, d);
+                    std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", fluid));
+                    AS->change_EOS(0, EOS);
+                    AS->update(QT_INPUTS, 0.5, dynamic_cast<HelmholtzEOSMixtureBackend&>(*AS).get_components().at(0).EOS().reduce.T * (1 - d));
+                    const Sat s = check_coexistence(*AS);
+                    CHECK(1 / AS->rhomolar() == Catch::Approx(0.5 / s.rhoL + 0.5 / s.rhoV));
+                    // P,Q finds the same state, here through the fluid-name route
+                    std::shared_ptr<AbstractState> byname(AbstractState::factory("HEOS", fluid + (EOS == "SRK" ? "-SRK" : "-PengRobinson")));
+                    byname->update(PQ_INPUTS, s.p, 0);
+                    CHECK(byname->T() == Catch::Approx(s.T).epsilon(1e-10));
+                    check_coexistence(*byname);
+                }
+            }
+            // Xiang-Deiters has no exact saturation: a real coexistence state or an error
+            int solved = 0;
+            for (const double d : distances) {
+                CAPTURE(fluid, d);
+                std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", fluid));
+                AS->change_EOS(0, "XiangDeiters");
+                try {
+                    AS->update(QT_INPUTS, 0, dynamic_cast<HelmholtzEOSMixtureBackend&>(*AS).get_components().at(0).EOS().reduce.T * (1 - d));
+                } catch (const CoolPropBaseError&) {
+                    continue;
+                }
+                ++solved;
+                check_coexistence(*AS);
+            }
+            CHECK(solved >= 4);
         }
-        CAPTURE(rhoL_iapws, rhoL_srk, get_global_param_string("errstring"));
-        CHECK_FALSE(std::abs(rhoL_srk / rhoL_iapws - 1) < 1e-3);
-        // Q,T solves without the superancillary, and agrees with the SRK backend
-        const double T = 375;
-        const double rhoL_heos_srk = PropsSI("Dmolar", "T", T, "Q", 0, "Water-SRK");
-        const double rhoL_cubic = PropsSI("Dmolar", "T", T, "Q", 0, "SRK::Water");
-        CAPTURE(rhoL_heos_srk, rhoL_cubic);
-        REQUIRE(ValidNumber(rhoL_heos_srk));
-        REQUIRE(ValidNumber(rhoL_cubic));
-        CHECK(rhoL_heos_srk == Catch::Approx(rhoL_cubic).epsilon(1e-3));
-        CHECK_FALSE(std::abs(rhoL_heos_srk / PropsSI("Dmolar", "T", T, "Q", 0, "Water") - 1) < 1e-2);
+        // The fluid's own states keep the spline
+        std::shared_ptr<AbstractState> plain(AbstractState::factory("HEOS", "R134a"));
+        CHECK(dynamic_cast<HelmholtzEOSMixtureBackend&>(*plain).get_components().at(0).EOS().critical_region_splines.enabled);
+    }
+    SECTION("saturation of a replaced cubic outside its range is an error") {
+        std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", "Water-SRK"));
+        const auto& EOS = dynamic_cast<HelmholtzEOSMixtureBackend&>(*AS).get_components().at(0).EOS();
+        CHECK_THROWS_AS(AS->update(QT_INPUTS, 0, 1.001 * EOS.reduce.T), ValueError);
+        CHECK_THROWS_AS(AS->update(PQ_INPUTS, 1.001 * EOS.reduce.p, 0), ValueError);
+        CHECK_THROWS_AS(AS->update(PQ_INPUTS, 1e-3, 0), ValueError);
+    }
+    SECTION("flashes of a replaced cubic take their phase from its own saturation curve") {
+        std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", "Water-SRK"));
+        const double p = 1e5;
+        AS->update(PQ_INPUTS, p, 0);
+        const double Tsat = AS->T(), hL = AS->saturated_liquid_keyed_output(iHmolar), hV = AS->saturated_vapor_keyed_output(iHmolar);
+        // 374 K at 1 bar is steam for IAPWS-95 (372.76 K) but liquid for SRK (375.2 K)
+        REQUIRE(Tsat > 374.5);
+        AS->update(PT_INPUTS, p, 374);
+        CHECK(AS->phase() == iphase_liquid);
+        const double h374 = AS->hmolar();
+        AS->update(HmolarP_INPUTS, h374, p);
+        CHECK(AS->T() == Catch::Approx(374).epsilon(1e-8));
+        AS->update(HmolarP_INPUTS, 0.75 * hL + 0.25 * hV, p);
+        CHECK(AS->T() == Catch::Approx(Tsat).epsilon(1e-9));
+        CHECK(AS->Q() == Catch::Approx(0.25).epsilon(1e-6));
+        // Density with a caloric input or pressure: two-phase, liquid, vapor, supercritical
+        for (const auto& [T, Q_or_rho] :
+             std::vector<std::pair<double, double>>{{375, 0.3}, {600, 0.5}, {646, 0.5}, {400, 40000}, {640, 100}, {700, 20000}}) {
+            CAPTURE(T, Q_or_rho);
+            if (Q_or_rho <= 1) {
+                AS->update(QT_INPUTS, Q_or_rho, T);
+            } else {
+                AS->update(DmolarT_INPUTS, Q_or_rho, T);
+            }
+            const double rho = AS->rhomolar(), h = AS->hmolar(), s = AS->smolar(), u = AS->umolar(), pT = AS->p();
+            AS->update(DmolarHmolar_INPUTS, rho, h);
+            CHECK(AS->T() == Catch::Approx(T).epsilon(1e-6));
+            AS->update(DmolarSmolar_INPUTS, rho, s);
+            CHECK(AS->T() == Catch::Approx(T).epsilon(1e-6));
+            AS->update(DmolarUmolar_INPUTS, rho, u);
+            CHECK(AS->T() == Catch::Approx(T).epsilon(1e-6));
+            AS->update(DmolarP_INPUTS, rho, pT);
+            CHECK(AS->T() == Catch::Approx(T).epsilon(1e-6));
+        }
     }
     SECTION("neither an -SRK state nor a non-unit fraction builds the fluid's caloric curves") {
         // MD4M is rarely used, so its caloric curves are usually unbuilt here.  Q,S

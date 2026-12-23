@@ -143,6 +143,16 @@ class HelmholtzEOSMixtureBackend : public AbstractState
     /// (when ENABLE_SUPERANCILLARIES is on) and throws ValueError above its numerical critical
     /// temperature; the cubic override throws outside its table.
     virtual std::optional<SuperancSatPoint> superanc_saturation_at_T(CoolPropDbl T);
+    /// Exact saturation of a pure fluid whose residual part was replaced by SRK or
+    /// Peng-Robinson (-SRK / -PengRobinson names, change_EOS), from the cubics' own
+    /// superancillary; std::nullopt for any other model.  The two functions above use it
+    /// whatever ENABLE_SUPERANCILLARIES says: the classic solvers start from the original
+    /// fluid's ancillaries and return wrong roots for the replaced model (COO-249).
+    /// Throws ValueError outside the superancillary's range.
+    std::optional<SuperancSatPoint> replaced_cubic_saturation_at_T(CoolPropDbl T);
+    std::optional<SuperancSatPoint> replaced_cubic_saturation_at_p(CoolPropDbl p);
+    /// The same where one of the two coexisting densities equals rhomolar
+    std::optional<SuperancSatPoint> replaced_cubic_saturation_at_rho(CoolPropDbl rhomolar);
 
     /// Lazily build saturation superancillaries for caloric properties (h_sat, s_sat,
     /// both liquid and vapor branches) using the existing rho_sat superancillary's

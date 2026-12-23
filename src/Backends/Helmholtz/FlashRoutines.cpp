@@ -1181,6 +1181,16 @@ void FlashRoutines::QS_flash_with_guesses(HelmholtzEOSMixtureBackend& HEOS, cons
     HEOS._phase = iphase_twophase;
 }
 
+void FlashRoutines::load_saturation_point(HelmholtzEOSMixtureBackend& HEOS, const HelmholtzEOSMixtureBackend::SuperancSatPoint& sat) {
+    HEOS.SatL->update_TDmolarP_unchecked(sat.T, sat.rhomolarL, sat.p);
+    HEOS.SatV->update_TDmolarP_unchecked(sat.T, sat.rhomolarV, sat.p);
+    const CoolPropDbl Q = HEOS.Q();
+    HEOS._T = sat.T;
+    HEOS._p = sat.p;
+    HEOS._rhomolar = 1 / (Q / sat.rhomolarV + (1 - Q) / sat.rhomolarL);
+    HEOS._phase = iphase_twophase;
+}
+
 void FlashRoutines::QT_flash(HelmholtzEOSMixtureBackend& HEOS) {
     HelmholtzEOSMixtureBackend::check_input_quality_value(HEOS.Q());
     CoolPropDbl T = HEOS._T;
@@ -1217,6 +1227,14 @@ void FlashRoutines::QT_flash(HelmholtzEOSMixtureBackend& HEOS) {
         CoolPropDbl Tmin_satL = NAN, Tmin_satV = NAN, Tmin_sat = NAN;
         HEOS.calc_Tmin_sat(Tmin_satL, Tmin_satV);
         Tmin_sat = std::max(Tmin_satL, Tmin_satV) - 1e-13;
+
+        // SRK / Peng-Robinson in place of the fluid's own residual part: exact, no iteration
+        if (is_in_closed_range(Tmin_sat - 0.1, Tmax_sat, T) || CoolProp::get_config_bool(DONT_CHECK_PROPERTY_LIMITS)) {
+            if (const auto sat = HEOS.replaced_cubic_saturation_at_T(T)) {
+                load_saturation_point(HEOS, *sat);
+                return;
+            }
+        }
 
         // Get a reference to keep the code a bit cleaner
         const CriticalRegionSplines& splines = HEOS.components[0].EOS().critical_region_splines;
@@ -1539,6 +1557,15 @@ void FlashRoutines::PQ_flash(HelmholtzEOSMixtureBackend& HEOS) {
             CoolPropDbl pmin_satL = NAN, pmin_satV = NAN, pmin_sat = NAN;
             HEOS.calc_pmin_sat(pmin_satL, pmin_satV);
             pmin_sat = std::max(pmin_satL, pmin_satV);
+
+            // SRK / Peng-Robinson in place of the fluid's own residual part: exact, no classic solver.
+            // It enforces the cubic's own critical pressure, so only the lower limit is checked here.
+            if (HEOS._p >= pmin_sat * 0.999999 || CoolProp::get_config_bool(DONT_CHECK_PROPERTY_LIMITS)) {
+                if (const auto sat = HEOS.replaced_cubic_saturation_at_p(HEOS._p)) {
+                    load_saturation_point(HEOS, *sat);
+                    return;
+                }
+            }
 
             // Check for being AT the critical point
             if (is_in_closed_range(pmax_sat * (1 - 1e-10), pmax_sat * (1 + 1e-10), static_cast<CoolPropDbl>(HEOS._p))) {
@@ -2601,7 +2628,14 @@ void FlashRoutines::HSU_D_flash(HelmholtzEOSMixtureBackend& HEOS, parameters oth
             optionsD.omega = 1;
             optionsD.use_logdelta = false;
             optionsD.max_iterations = 200;
-            for (int i_try = 0; i_try < 7; i_try++) {
+            const auto cubic_sat = HEOS.replaced_cubic_saturation_at_rho(HEOS._rhomolar);
+            if (cubic_sat) {
+                HEOS.SatL->update_TDmolarP_unchecked(cubic_sat->T, cubic_sat->rhomolarL, cubic_sat->p);
+                HEOS.SatV->update_TDmolarP_unchecked(cubic_sat->T, cubic_sat->rhomolarV, cubic_sat->p);
+                // The branch the density lies on
+                Sat = (std::abs(cubic_sat->rhomolarL - HEOS._rhomolar) < std::abs(cubic_sat->rhomolarV - HEOS._rhomolar)) ? HEOS.SatL : HEOS.SatV;
+            }
+            for (int i_try = 0; !cubic_sat && i_try < 7; i_try++) {
                 try {
                     if (HEOS._rhomolar > HEOS.rhomolar_critical()) {
                         optionsD.imposed_rho = SaturationSolvers::saturation_D_pure_options::IMPOSED_RHOL;
@@ -2654,8 +2688,13 @@ void FlashRoutines::HSU_D_flash(HelmholtzEOSMixtureBackend& HEOS, parameters oth
                     // Use logarithm of delta as independent variables
                     optionsPHSU.use_logdelta = false;
 
-                    // Actually call the solver
-                    SaturationSolvers::saturation_PHSU_pure(HEOS, HEOS._p, optionsPHSU);
+                    if (const auto sat = HEOS.replaced_cubic_saturation_at_p(HEOS._p)) {
+                        HEOS.SatL->update_TDmolarP_unchecked(sat->T, sat->rhomolarL, sat->p);
+                        HEOS.SatV->update_TDmolarP_unchecked(sat->T, sat->rhomolarV, sat->p);
+                    } else {
+                        // Actually call the solver
+                        SaturationSolvers::saturation_PHSU_pure(HEOS, HEOS._p, optionsPHSU);
+                    }
 
                     // Load the outputs
                     HEOS._phase = iphase_twophase;

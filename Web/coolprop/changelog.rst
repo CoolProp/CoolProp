@@ -328,7 +328,7 @@ Bug fixes:
 
 * BICUBIC/TTSE mixtures: outputs after a two-phase P,S / D,P / D,T / S,T update no longer read outside the phase-envelope arrays; ``first_two_phase_deriv`` and ``first_two_phase_deriv_splined`` are refused (they read the pure-fluid saturation table through the mixture's indices). Both could return a value from unrelated memory.
 
-* HEOS ``-SRK``/``-PengRobinson`` names and ``change_EOS`` drop the fluid's superancillary (their saturation was the original EOS's) and cannot build its shared caloric or melting caches; one-component states refuse mole fractions other than 1.
+* HEOS ``-SRK``/``-PengRobinson`` names and ``change_EOS``: saturation is the replacement EOS's own (exact for SRK and PR; it was the original fluid's), and these states cannot build the fluid's shared caloric or melting caches; one-component states refuse mole fractions other than 1.
 
 * HEOS ``DmolarT_INPUTS`` with the phase imposed as two-phase took the density and saturation states from an earlier update, or threw on a fresh state; this also broke the splined two-phase density (``rho_smoothing``) of TTSE and BICUBIC (`#3575 <https://github.com/CoolProp/CoolProp/issues/3575>`__, `#3576 <https://github.com/CoolProp/CoolProp/pull/3576>`__).
 

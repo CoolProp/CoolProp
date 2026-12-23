@@ -12,6 +12,31 @@
 
 namespace CoolProp {
 
+/// Refuse a wrong root from the pure-fluid saturation solvers below for a replaced residual
+/// model (COO-249); each of them ends with this check.  They start from the original fluid's ancillaries, and near the critical point
+/// can stop short of equilibrium, or converge onto almost equal densities, where the
+/// conditions hold trivially.  An analytic EOS has (rhoL - rhoV)/rhoc = B*sqrt(1 - T/Tc) near
+/// Tc with B of 4 or more (exactly 4 for van der Waals), and a gap of about 3 at low T, so
+/// anything below 3*sqrt(1 - T/Tc) is not coexistence, and neither is a state above Tc.
+static void check_replaced_model_coexistence(HelmholtzEOSMixtureBackend& HEOS) {
+    const EquationOfState& EOS = HEOS.get_components().at(0).EOS();
+    if (!EOS.residual_replaced()) {
+        return;
+    }
+    HelmholtzEOSMixtureBackend &SatL = *HEOS.SatL, &SatV = *HEOS.SatV;
+    const CoolPropDbl T = SatL.T(), rhoL = SatL.rhomolar(), rhoV = SatV.rhomolar(), RT = SatL.gas_constant() * T;
+    const CoolPropDbl pL = SatL.calc_pressure_nocache(T, rhoL), pV = SatV.calc_pressure_nocache(T, rhoV);
+    const CoolPropDbl gL = SatL.calc_gibbsmolar_nocache(T, rhoL), gV = SatV.calc_gibbsmolar_nocache(T, rhoV);
+    // The liquid pressure is a small difference of terms of order rhoL*R*T; allow for its round-off
+    const bool equilibrium = std::abs(pL - pV) <= 1e-6 * pV + 1e-10 * rhoL * RT && std::abs(gL - gV) <= 1e-6 * RT;
+    // Both conditions are written so that NaN, including from T > Tc, is refused
+    if (!equilibrium || !((rhoL - rhoV) / EOS.reduce.rhomolar > 3 * sqrt(1 - T / EOS.reduce.T))) {
+        throw SolutionError(format("The saturation solver found no liquid-vapor coexistence for the replaced EOS: T = %0.10Lg K, rhoL = %0.10Lg "
+                                   "mol/m3, rhoV = %0.10Lg mol/m3, pL = %0.10Lg Pa, pV = %0.10Lg Pa",
+                                   T, rhoL, rhoV, pL, pV));
+    }
+}
+
 void SaturationSolvers::saturation_critical(HelmholtzEOSMixtureBackend& HEOS, parameters ykey, CoolPropDbl y) {
 
     class inner_resid : public FuncWrapper1D
@@ -161,6 +186,7 @@ void SaturationSolvers::saturation_P_pure_1D_T(HelmholtzEOSMixtureBackend& HEOS,
     CoolPropDbl Tmax = std::min(options.T + 2, static_cast<CoolPropDbl>(HEOS.T_critical() - 1e-6));
     CoolPropDbl Tmin = std::max(options.T - 2, static_cast<CoolPropDbl>(HEOS.Ttriple() + 1e-6));
     Brent(resid, Tmin, Tmax, LDBL_EPSILON, 1e-11, 100);
+    check_replaced_model_coexistence(HEOS);
 }
 
 void SaturationSolvers::saturation_PHSU_pure(HelmholtzEOSMixtureBackend& HEOS, CoolPropDbl specified_value, saturation_PHSU_pure_options& options) {
@@ -603,6 +629,7 @@ void SaturationSolvers::saturation_PHSU_pure(HelmholtzEOSMixtureBackend& HEOS, C
     if (error > 1e-8 && max_abs_value(v) > 1e-9) {
         throw SolutionError(format("saturation_PHSU_pure solver was good, but went bad. Current error is %Lg", error));
     }
+    check_replaced_model_coexistence(HEOS);
 }
 void SaturationSolvers::saturation_D_pure(HelmholtzEOSMixtureBackend& HEOS, CoolPropDbl rhomolar, saturation_D_pure_options& options) {
     /*
@@ -756,6 +783,7 @@ void SaturationSolvers::saturation_D_pure(HelmholtzEOSMixtureBackend& HEOS, Cool
     if (std::abs(p_error) > p_error_limit) {
         throw SolutionError(format("saturation_D_pure solver abs error on p [%Lg] > limit [%Lg]", p_error, p_error_limit));
     }
+    check_replaced_model_coexistence(HEOS);
 }
 void SaturationSolvers::saturation_T_pure(HelmholtzEOSMixtureBackend& HEOS, CoolPropDbl T, saturation_T_pure_options& options) {
     // Set some input options
@@ -778,6 +806,7 @@ void SaturationSolvers::saturation_T_pure(HelmholtzEOSMixtureBackend& HEOS, Cool
             SaturationSolvers::saturation_T_pure_1D_P(HEOS, T, options);
         }
     }
+    check_replaced_model_coexistence(HEOS);
 }
 void SaturationSolvers::saturation_T_pure_Akasaka(HelmholtzEOSMixtureBackend& HEOS, CoolPropDbl T, saturation_T_pure_Akasaka_options& options) {
     // Start with the method of Akasaka
@@ -924,6 +953,7 @@ void SaturationSolvers::saturation_T_pure_Akasaka(HelmholtzEOSMixtureBackend& HE
         options.rhoV = rhoV;
         throw SolutionError(format("saturation_T_pure_Akasaka solver abs error on p [%g] > limit [%g]", std::abs(p_error), p_error_limit));
     }
+    check_replaced_model_coexistence(HEOS);
 }
 
 CoolPropDbl sign(CoolPropDbl x) {
@@ -1128,6 +1158,7 @@ void SaturationSolvers::saturation_T_pure_Maxwell(HelmholtzEOSMixtureBackend& HE
     if (get_debug_level() > 5) {
         std::cout << format("[Maxwell] pL: %g pV: %g\n", SatL->p(), SatV->p());
     }
+    check_replaced_model_coexistence(HEOS);
 }
 
 void SaturationSolvers::x_and_y_from_K(CoolPropDbl beta, const std::vector<CoolPropDbl>& K, const std::vector<CoolPropDbl>& z,

@@ -441,13 +441,16 @@ class EquationOfState
 
    public:
     /// Mark the residual Helmholtz energy as replaced by another model, and drop this
-    /// copy's superancillary.  The superancillary (and the caloric curves built into
-    /// it) belongs to the fluid's own EOS and is shared by every copy of the fluid; a
-    /// replaced model must neither read it nor build into it (COO-249).
+    /// copy's saturation data that the flashes use as the answer, not as a guess: the
+    /// superancillary and the critical-region spline.  Both belong to the fluid's own
+    /// EOS.  The superancillary (and the caloric curves built into it) is also shared
+    /// by every copy of the fluid, so a replaced model must neither read it nor build
+    /// into it (COO-249).
     void mark_residual_replaced() {
         m_residual_replaced = true;
         superancillaries.reset();
         superancillaries_str.clear();
+        critical_region_splines.enabled = false;
     }
     /// Whether the residual part is no longer the fluid's own EOS
     [[nodiscard]] bool residual_replaced() const {
