@@ -4348,8 +4348,10 @@ CoolPropDbl HelmholtzEOSMixtureBackend::calc_chemical_potential(std::size_t i) {
             return _Q * SatV->chemical_potential(i) + (1 - _Q) * SatL->chemical_potential(i);
         }
     } else if (isHomogeneousPhase()) {
-        double Tci = get_fluid_constant(i, iT_critical);
-        double rhoci = get_fluid_constant(i, irhomolar_critical);
+        // The reference state of alpha0 in calc_alpha0_deriv_nocache: the reducing state for a pure
+        // fluid (a replaced cubic has its own critical density), the critical state in a mixture
+        double Tci = get_fluid_constant(i, is_pure_or_pseudopure ? iT_reducing : iT_critical);
+        double rhoci = get_fluid_constant(i, is_pure_or_pseudopure ? irhomolar_reducing : irhomolar_critical);
         double dnar_dni__const_T_V_nj = MixtureDerivatives::dnalphar_dni__constT_V_nj(*this, i, xN_flag);
         double dna0_dni__const_T_V_nj =
           components[i].EOS().alpha0.base(tau() * (Tci / T_reducing()), delta() / (rhoci / rhomolar_reducing())) + 1 + log(mole_fractions[i]);

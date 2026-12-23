@@ -12677,4 +12677,35 @@ TEST_CASE("States with a replaced residual model do not share the fluid's supera
     }
 }
 
+TEST_CASE("Chemical potential of a pure replaced cubic equals its Gibbs energy", "[superanc][COO-249]") {
+    // The replaced state's critical density is the cubic's, but the ideal-gas part is
+    // referenced to the fluid's reducing density: the two may not be mixed.
+    using namespace CoolProp;
+    for (const std::string name : {"Water", "Water-SRK", "Water-PengRobinson", "R134a-SRK", "Propane-PengRobinson"}) {
+        for (const double T : {400.0, 700.0}) {
+            CAPTURE(name, T);
+            std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", name));
+            AS->update(PT_INPUTS, 1e5, T);
+            CHECK(AS->chemical_potential(0) == Catch::Approx(AS->gibbsmolar()).epsilon(1e-10));
+        }
+    }
+}
+
+TEST_CASE("P,Q at the critical pressure gives the critical state for replaced cubics", "[superanc][COO-249]") {
+    using namespace CoolProp;
+    for (const std::string name : {"Water-SRK", "R134a-PengRobinson"}) {
+        CAPTURE(name);
+        std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", name));
+        AS->update(PQ_INPUTS, AS->p_critical(), 0.5);
+        CHECK(AS->T() == Catch::Approx(AS->T_critical()).epsilon(1e-10));
+        CHECK(AS->rhomolar() == Catch::Approx(AS->rhomolar_critical()).epsilon(1e-6));
+        // Same label as a fluid with its own superancillary
+        std::shared_ptr<AbstractState> own(AbstractState::factory("HEOS", "Water"));
+        auto* H = dynamic_cast<HelmholtzEOSMixtureBackend*>(own.get());
+        REQUIRE(H != nullptr);
+        own->update(PQ_INPUTS, H->get_superanc()->get_pmax(), 0.5);
+        CHECK(AS->phase() == own->phase());
+    }
+}
+
 #endif
