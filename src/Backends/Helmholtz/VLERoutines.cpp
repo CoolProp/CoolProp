@@ -2563,23 +2563,47 @@ void StabilityRoutines::StabilityEvaluationClass::check_stability_michelsen() {
         std::vector<CoolPropDbl> Y;
         bool vapor_like;  // the trial is the incipient vapor (y), the feed the liquid (x) -- else reversed
         bool near_pure;
+        bool iterate;  // a near-pure trial that runs the full successive substitution, not one step
     };
-    std::vector<Trial> trials = {{yV, true, false}, {xL, false, false}};
-    if (imin != imax && Kmin < HUGE_VAL && Kmax / Kmin > 1e3) {
-        auto near_pure = [&](std::size_t iext) {
-            std::vector<CoolPropDbl> Y(N, 0.0);
-            for (std::size_t i = 0; i < N; ++i)
-                Y[i] = (i == iext) ? 1.0 : (z[i] > 0 ? 1e-6 : 0.0);
-            return Y;
-        };
+    std::vector<Trial> trials = {{yV, true, false, false}, {xL, false, false, false}};
+    auto near_pure = [&](std::size_t iext) {
+        std::vector<CoolPropDbl> Y(N, 0.0);
+        for (std::size_t i = 0; i < N; ++i)
+            Y[i] = (i == iext) ? 1.0 : (z[i] > 0 ? 1e-6 : 0.0);
+        return Y;
+    };
+    // The Wilson K-factors themselves are useless when one component is far above its critical temperature
+    // (COO-256): the "vapor pressure" in K_i levels off at pc*exp(5.373*(1+omega)), only 6 MPa for helium, so
+    // K_He = 1.7 in argon at 129.9 K and 3.27 MPa, where the EOS gives about 42.  Both Wilson trials then start
+    // next to the feed and collapse onto it, and neither Kmax/Kmin nor the ideal Rachford-Rice side can be used
+    // to choose a near-pure trial.  Judge by the critical temperatures instead, and probe both sides.
+    std::size_t ilight = 0, iheavy = 0;
+    CoolPropDbl Tc_min = HUGE_VAL, Tc_max = 0;
+    for (std::size_t i = 0; i < N; ++i) {
+        if (!(z[i] > 0)) continue;
+        const CoolPropDbl Tci = HEOS.get_fluid_constant(i, iT_critical);
+        if (Tci < Tc_min) {
+            Tc_min = Tci;
+            ilight = i;
+        }
+        if (Tci > Tc_max) {
+            Tc_max = Tci;
+            iheavy = i;
+        }
+    }
+    constexpr double Tc_ratio_wilson_unreliable = 8;  // He/Ne is 8.5
+    if (Tc_max > Tc_ratio_wilson_unreliable * Tc_min) {
+        trials.push_back({near_pure(ilight), true, true, true});
+        trials.push_back({near_pure(iheavy), false, true, true});
+    } else if (imin != imax && Kmin < HUGE_VAL && Kmax / Kmin > 1e3) {
         // Only the incipient phase the ideal Rachford-Rice side points to is probed: g0 <= 0 puts the feed
         // at or below its ideal bubble point (liquid-like) -> a near-pure light VAPOR is incipient;
         // otherwise a near-pure heavy LIQUID.  Every detection in the wide-boiling regression set is on
         // that side, and probing both doubled the cost on stable natural-gas states for nothing.
         if (g0 <= 0) {
-            trials.push_back({near_pure(imax), true, true});
+            trials.push_back({near_pure(imax), true, true, false});
         } else {
-            trials.push_back({near_pure(imin), false, true});
+            trials.push_back({near_pure(imin), false, true, false});
         }
     }
 
@@ -2589,7 +2613,14 @@ void StabilityRoutines::StabilityEvaluationClass::check_stability_michelsen() {
     std::array<std::vector<CoolPropDbl>, 2> wilson_start;
     if (opposite_branch_enabled) wilson_start = {trials[0].Y, trials[1].Y};
     std::array<CoolPropDbl, 2> wilson_ss_rho = {-1, -1};
-    for (std::size_t t = 0; t < trials.size(); ++t) {
+    // The iterating near-pure trials run BEFORE the Wilson ones (which keep the indices 0 and 1): the first trial to
+    // find the instability also seeds the phase split, and a Wilson trial that starts next to the feed exits barely
+    // below tm = 0, too close to the feed for the split solver (He/Ar at 151 K, 760 MPa, mid-dome).
+    std::vector<std::size_t> order(trials.size());
+    for (std::size_t k = 0; k < order.size(); ++k)
+        order[k] = k;
+    std::stable_partition(order.begin(), order.end(), [&](std::size_t k) { return trials[k].iterate; });
+    for (const std::size_t t : order) {
         auto& Y = trials[t].Y;
         _trial_guard_replaced = false;  // per trial: only the trial that finds an instability counts
         // Warm-start density root for this trial's composition trajectory.  Reset per trial:
@@ -2617,7 +2648,8 @@ void StabilityRoutines::StabilityEvaluationClass::check_stability_michelsen() {
         // detections come on the first SS step (all 12 in the wide-boiling regression set), while further
         // steps on a stable wide-boiling feed -- e.g. every low-temperature natural-gas state -- only add
         // density solves.
-        const int max_ss_loops = trials[t].near_pure ? 1 : 4;
+        const bool single_step = trials[t].near_pure && !trials[t].iterate;
+        const int max_ss_loops = single_step ? 1 : 4;
         const double cntol = 1e-7;
         bool ss_decided = false;
         bool ss_stable = false;      // SS concluded this trial is stable (stationary point with tm >= 0, or trivial solution)
@@ -2628,7 +2660,7 @@ void StabilityRoutines::StabilityEvaluationClass::check_stability_michelsen() {
             std::vector<CoolPropDbl> err(N);
 
             // A near-pure trial takes a single SS step: its detections all come on the first step.
-            const int ss_steps = trials[t].near_pure ? 1 : 2;
+            const int ss_steps = single_step ? 1 : 2;
             for (int kk = 0; kk < ss_steps && !ss_decided; ++kk) {
                 // Y comes from the Wilson guess, the previous SS step, or a GDEM step
                 if (!trial_moles_finite(Y)) {
@@ -2645,7 +2677,12 @@ void StabilityRoutines::StabilityEvaluationClass::check_stability_michelsen() {
 
                 // Evaluate fugacity coefficients at trial composition
                 HEOS.SatV->set_mole_fractions(y_norm);
-                if (ideal_gas_start && rho_warm < 0) rho_warm = the_p / (HEOS.SatV->gas_constant() * the_T);
+                if (ideal_gas_start && rho_warm < 0) {
+                    // At hundreds of MPa the ideal-gas density is far beyond close packing (709 000 mol/m^3 for helium at
+                    // 85 K, 501 MPa) and the solve from it throws: an iterating trial adds the covolume, v = RT/p + b.
+                    const CoolPropDbl b_cov = trials[t].iterate ? HEOS.SatV->SRK_covolume() : 0;
+                    rho_warm = the_p / (HEOS.SatV->gas_constant() * the_T + ((ValidNumber(b_cov) && b_cov > 0) ? b_cov * the_p : 0));
+                }
                 if (liquid_start && rho_warm < 0) {
                     try {
                         const CoolPropDbl rl = HEOS.SatV->solver_rho_Tp(the_T, the_p);  // liquid imposed above
@@ -2744,7 +2781,10 @@ void StabilityRoutines::StabilityEvaluationClass::check_stability_michelsen() {
             if (ss_decided) break;
 
             // GDEM extrapolation step ([M&M2007] Ch. 12, Sec. 12.6)
-            if (esq_pair[0] > 0) {
+            // Not after the first two steps of an iterating near-pure trial: the first one only replaces the arbitrary
+            // 1e-6 trace amounts, so the ratio of the two says nothing about convergence, and extrapolating with it
+            // threw the trial across the composition range onto the feed (He/Ar at 147.8 K, 65.9 MPa: y_He 0.93 -> 2e-4).
+            if (esq_pair[0] > 0 && !(trials[t].iterate && loop == 0)) {
                 double ratio = std::sqrt(esq_pair[1] / esq_pair[0]);
                 // A NaN ratio (non-finite esq) passes both < 0 and >= 0.95, so guard it
                 // explicitly -- otherwise it poisons the GDEM lnK/Y update (CoolProp-1tbe.8 finding 4c).
@@ -2783,14 +2823,18 @@ void StabilityRoutines::StabilityEvaluationClass::check_stability_michelsen() {
         // Their detections are SS early exits (tm < 0 within a few steps); on a 10-component natural gas
         // the minimizer runs they would otherwise trigger cost about as much as both Wilson trials while
         // finding almost nothing (Amarillo, 2000 states: 284 minimizer runs, 6 instabilities in 2310 trials).
-        if (trials[t].near_pure) continue;
+        // The iterating trials (COO-256) do go on to the minimizer: for them the Wilson trials are no use, and near a
+        // phase boundary successive substitution is still descending toward tm < 0 when its steps run out.  An
+        // inconclusive one still raises no "uncertain" flag.
+        if (trials[t].near_pure && !trials[t].iterate) continue;
         bool trial_unstable = false;
         bool trial_ok = minimize_tpd(Y, ln_f_z, the_T, the_p, trial_unstable);
-        if (!trial_ok) any_uncertain = true;  // could not conclude this trial -> not a clean "stable"
+        if (!trial_ok && !trials[t].near_pure) any_uncertain = true;  // could not conclude this trial -> not a clean "stable"
         if (trial_ok) {
             if (trial_unstable) {
                 _stable = false;
-                _guard_replaced = _feed_guard_replaced || _trial_guard_replaced;  // near-pure trials skip the minimizer
+                _near_pure = trials[t].near_pure;
+                _guard_replaced = _feed_guard_replaced || _trial_guard_replaced;
                 CoolPropDbl sY = 0;
                 for (std::size_t i = 0; i < N; ++i)
                     sY += Y[i];

@@ -520,7 +520,31 @@ void FlashRoutines::PT_flash_mixtures(HelmholtzEOSMixtureBackend& HEOS) {
                             o.rhomolar_liq = rL;
                             o.rhomolar_vap = rV;
                             o.beta = seeded_beta(o);
-                            do_twophase = ValidNumber(o.beta) && o.beta > 0 && o.beta < 1 && verify_split(1e-4);
+                            if (ValidNumber(o.beta) && o.beta > 0 && o.beta < 1) {
+                                // Second try of the second-order solver, from the refined split.  Successive substitution
+                                // is slow where the phases are alike (He/Ar gas-gas equilibrium at 193 K, 821 MPa: 80 steps
+                                // leave 6e-4 to 2e-2 in x), but it ends close enough for the solver, which went astray
+                                // from the raw trial (COO-256).  If this fails, the refined split itself is judged, as before.
+                                const std::vector<CoolPropDbl> x_ss = o.x, y_ss = o.y;
+                                const CoolPropDbl beta_ss = o.beta;
+                                o.rho_warm_liq_seed = rL;
+                                o.rho_warm_vap_seed = rV;
+                                try {
+                                    CoolProp::SaturationSolvers::PTflash_twophase polish(HEOS, o);
+                                    polish.solve();
+                                    do_twophase = o.beta > 0 && o.beta < 1 && verify_split(1e-7);
+                                } catch (const CoolProp::CoolPropBaseError&) {
+                                    do_twophase = false;
+                                }
+                                if (!do_twophase) {
+                                    o.x = x_ss;
+                                    o.y = y_ss;
+                                    o.rhomolar_liq = rL;
+                                    o.rhomolar_vap = rV;
+                                    o.beta = beta_ss;
+                                    do_twophase = verify_split(1e-4);
+                                }
+                            }
                         } catch (const CoolProp::CoolPropBaseError&) {
                             do_twophase = false;  // recovery itself failed: single phase, as before
                         }
