@@ -7913,6 +7913,11 @@ TEST_CASE("REFPROP reference state errors are raised and the named fluid is used
     SECTION("a fluid that REFPROP does not have throws") {
         CHECK_THROWS_AS(CoolProp::set_reference_stateS("REFPROP::NOT_A_FLUID", "NBP"), CoolProp::ValueError);
     }
+    SECTION("a failed load leaves the other REFPROP states usable") {
+        CHECK_THROWS_AS(CoolProp::set_reference_stateS("REFPROP::WATER&NOT_A_FLUID", "DEF"), CoolProp::ValueError);
+        propane->update(CoolProp::PQ_INPUTS, 101325.0, 0.0);
+        CHECK(propane->hmolar() == Catch::Approx(h_default));
+    }
     SECTION("the reference state goes to the named fluid") {
         CoolProp::set_reference_stateS("REFPROP::PROPANE", "NBP");
         propane->update(CoolProp::PQ_INPUTS, 101325.0, 0.0);

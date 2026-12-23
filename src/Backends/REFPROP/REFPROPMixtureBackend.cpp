@@ -510,6 +510,8 @@ void REFPROPMixtureBackend::set_REFPROP_fluids(const std::vector<std::string>& f
             }
             memcpy(mix, _components_joined_raw, strlen(_components_joined_raw) + 1);  // +1 for the NUL; length checked above
 
+            // As for SETUPdll below: a failed load may have changed what is loaded.
+            LoadedREFPROPRef.clear();
             SETMIXdll(mix, hmx_bnc.data(), reference_state, &N, component_string.data(), &(x[0]), &ierr, herr.data(), 255, 255, 3, 10000, 255);
             if (static_cast<int>(ierr) <= 0) {
                 this->Ncomp = N;
@@ -574,6 +576,9 @@ void REFPROPMixtureBackend::set_REFPROP_fluids(const std::vector<std::string>& f
             }
 
             ierr = 0;
+            // If this load fails, REFPROP may no longer hold the previous fluids,
+            // so forget them; the next call of another state then reloads its own.
+            LoadedREFPROPRef.clear();
             //...Call SETUP to initialize the program
             SETUPdll(&N, component_string.data(), hmx_bnc.data(), default_reference_state, &ierr, herr.data(),
                      10000,              // Length of component_string (see PASS_FTN.for from REFPROP)
