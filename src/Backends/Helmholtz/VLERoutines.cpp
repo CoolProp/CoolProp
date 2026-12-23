@@ -30,7 +30,7 @@ static void check_replaced_model_coexistence(HelmholtzEOSMixtureBackend& HEOS) {
     // The liquid pressure is a small difference of terms of order rhoL*R*T; allow for its round-off
     const bool equilibrium = std::abs(pL - pV) <= 1e-6 * pV + 1e-10 * rhoL * RT && std::abs(gL - gV) <= 1e-6 * RT;
     // Both conditions are written so that NaN, including from T > Tc, is refused
-    if (!equilibrium || !((rhoL - rhoV) / EOS.reduce.rhomolar > 3 * sqrt(1 - T / EOS.reduce.T))) {
+    if (!equilibrium || !((rhoL - rhoV) / HEOS.get_components().at(0).crit.rhomolar > 3 * sqrt(1 - T / EOS.reduce.T))) {
         throw SolutionError(format("The saturation solver found no liquid-vapor coexistence for the replaced EOS: T = %0.10Lg K, rhoL = %0.10Lg "
                                    "mol/m3, rhoV = %0.10Lg mol/m3, pL = %0.10Lg Pa, pV = %0.10Lg Pa",
                                    T, rhoL, rhoV, pL, pV));

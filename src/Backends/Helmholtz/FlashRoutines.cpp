@@ -5195,6 +5195,15 @@ bool hs_inside_dome(HS_SA_t& sa, double T, double rho) {
     return rho > sa.eval_sat(T, 'D', 1) && rho < sa.eval_sat(T, 'D', 0);
 }
 
+// The same against whichever saturation curve is at hand: the superancillary, or the exact one of a
+// cubic that replaced the residual part (COO-249).  False where there is none.
+bool hs_inside_known_dome(HelmholtzEOSMixtureBackend& H, HS_SA_t* sa, double T, double rho) {
+    if (sa != nullptr) return hs_inside_dome(*sa, T, rho);
+    if (!H.is_pure() || T >= H.T_critical()) return false;
+    const auto sat = H.replaced_cubic_saturation_at_T(T);
+    return sat && rho > sat->rhomolarV && rho < sat->rhomolarL;
+}
+
 // Shift a target h/s into a MeltingCaloric's stamped build frame (mirror of
 // hs_h_to_cache/hs_s_to_cache, reading the melting caloric's own stamp).
 double meltcal_s_to_cache(HelmholtzEOSMixtureBackend& H, const MeltingCaloric& mc, double s_t) {
@@ -5230,7 +5239,7 @@ bool hs_leg_melting(HelmholtzEOSMixtureBackend& H, const MeltingCaloric& mc, dou
 // root means the input is actually two-phase, so reject it -- the dispatcher then
 // falls through to the two-phase solve.
 bool hs_cascade(HelmholtzEOSMixtureBackend& H, HS_SA_t* sa, double h_t, double s_t, double& T_out, double& rho_out) {
-    auto good = [&](double T, double rho) { return hs_accept(H, T, rho, h_t, s_t) && !(sa != nullptr && hs_inside_dome(*sa, T, rho)); };
+    auto good = [&](double T, double rho) { return hs_accept(H, T, rho, h_t, s_t) && !hs_inside_known_dome(H, sa, T, rho); };
     // Run one leg; on success commit T_out/rho_out.  A leg whose rootfind wanders
     // out of the EOS domain can throw -- that just defers to the next leg.
     auto run = [&](auto&& leg) -> bool {
@@ -5260,9 +5269,7 @@ bool hs_cascade(HelmholtzEOSMixtureBackend& H, HS_SA_t* sa, double h_t, double s
     if (!meltcal_disabled && get_config_bool(ENABLE_MELTING_CALORIC_HS)) {
         if (auto mc = get_melting_caloric_cached(H)) {
             const double melt_Tmin = mc->curve_Tmin();
-            auto good_melt = [&](double T, double rho) {
-                return hs_accept(H, T, rho, h_t, s_t, melt_Tmin) && !(sa != nullptr && hs_inside_dome(*sa, T, rho));
-            };
+            auto good_melt = [&](double T, double rho) { return hs_accept(H, T, rho, h_t, s_t, melt_Tmin) && !hs_inside_known_dome(H, sa, T, rho); };
             auto run_melt = [&](auto&& leg) -> bool {
                 try {
                     double T = 0, rho = 0;

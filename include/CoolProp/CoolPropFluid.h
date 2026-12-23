@@ -619,6 +619,16 @@ class CoolPropFluid
     }  ///< Get a reference to the equation of state
     std::vector<EquationOfState> EOSVector;  ///< The equations of state that could be used for this fluid
 
+    /// The fluid's own critical and lowest saturation states
+    struct OwnStates
+    {
+        SimpleState crit, triple_liquid, triple_vapor, sat_min_liquid, sat_min_vapor;
+        double ptriple, Ttriple;
+    };
+    /// Set while a cubic that replaced the residual part has put its states in their place
+    /// (HelmholtzEOSMixtureBackend::adopt_replaced_cubic_states, COO-249)
+    std::optional<OwnStates> own_states;
+
     std::string name;  ///< The name of the fluid
     std::string
       REFPROPname;  ///< The REFPROP-compliant name if REFPROP-"name" is not a compatible fluid name.  If not included, "name" is assumed to be a valid name for REFPROP

@@ -390,22 +390,40 @@ struct ReplacedCubic
         // (D1 + D2) and D1*D2: 1 and 0 for SRK, 2 and -1 for Peng-Robinson
         const double s = (code == CubicSuperAncillary::SRK_CODE) ? 1 : 2, q = (code == CubicSuperAncillary::SRK_CODE) ? 0 : -1;
         const double c3 = q + A + P * q, c2 = s - A - P * (q - s), c1 = 1 - P * (s - 1), c0 = -P;
+        // P(y) of the EOS itself, and its derivative
+        const auto P_of_y = [&](double y) {
+            const double d = 1 + s * y + q * y * y;
+            return std::make_pair(y / (1 - y) - A * y * y / d, 1 / ((1 - y) * (1 - y)) - A * y * (2 + s * y) / (d * d));
+        };
+        // Neither polynomial form is well conditioned everywhere: in y, c3 vanishes where the
+        // attraction does (SRK nitrogen near 1030 K); in Z = P/y, liquid roots are tiny at low
+        // p.  So take the roots of both and the ideal gas as candidates, polish, and keep only
+        // those that reproduce P on a mechanically stable branch.
+        std::vector<double> candidates{P};
         int N = 0;
-        double y0 = NAN, y1 = NAN, y2 = NAN;
-        solve_cubic(c3, c2, c1, c0, N, y0, y1, y2);
+        std::array<double, 3> z{NAN, NAN, NAN};
+        solve_cubic(c3, c2, c1, c0, N, z[0], z[1], z[2]);
+        candidates.insert(candidates.end(), z.begin(), z.begin() + std::clamp(N, 0, 3));
+        N = 0;
+        solve_cubic(1, P * (s - 1) - 1, A * P - P * s - P * P * (s - q), -A * P * P + q * P * P * (1 + P), N, z[0], z[1], z[2]);
+        for (int i = 0; i < std::clamp(N, 0, 3); ++i) {
+            candidates.push_back(P / z.at(i));
+        }
         std::vector<double> roots;
-        const std::array<double, 3> ys{y0, y1, y2};
-        for (int i = 0; i < std::min(N, 3); ++i) {
-            double y = ys.at(i);
-            for (int k = 0; k < 3; ++k) {  // the closed form loses digits for small and nearly equal roots
-                const double dF = (3 * c3 * y + 2 * c2) * y + c1;
-                const double step = (((c3 * y + c2) * y + c1) * y + c0) / dF;
-                if (!std::isfinite(step) || std::abs(step) > 0.01 * std::abs(y)) {
+        for (double y : candidates) {
+            for (int k = 0; k < 50 && std::isfinite(y); ++k) {
+                const double step = (((c3 * y + c2) * y + c1) * y + c0) / ((3 * c3 * y + 2 * c2) * y + c1);
+                y -= step;
+                if (!(std::abs(step) > 1e-15 * std::abs(y))) {
                     break;
                 }
-                y -= step;
             }
-            if (y > 0 && y < 1) {
+            if (!(y > 0 && y < 1)) {
+                continue;
+            }
+            const auto [Py, dPdy] = P_of_y(y);
+            // The liquid pressure is a small difference of terms of order y/(1 - y)
+            if (std::abs(Py - P) <= 1e-10 * std::abs(P) + 1e-14 * y / (1 - y) && dPdy > 0) {
                 roots.push_back(y / bm);
             }
         }
@@ -496,12 +514,25 @@ void HelmholtzEOSMixtureBackend::adopt_replaced_cubic_states() {
     if (N != 1) {
         return;
     }
+    CoolPropFluid& fluid = components.at(0);
+    EquationOfState& EOS = fluid.EOS();
+    // Start from the fluid's own states whatever was adopted before: another change_EOS may go to
+    // a model with no exact saturation, or to the other cubic
+    if (fluid.own_states) {
+        fluid.crit = fluid.own_states->crit;
+        fluid.triple_liquid = fluid.own_states->triple_liquid;
+        fluid.triple_vapor = fluid.own_states->triple_vapor;
+        EOS.sat_min_liquid = fluid.own_states->sat_min_liquid;
+        EOS.sat_min_vapor = fluid.own_states->sat_min_vapor;
+        EOS.ptriple = fluid.own_states->ptriple;
+        EOS.Ttriple = fluid.own_states->Ttriple;
+    }
     const auto rc = get_replaced_cubic(*this);
     if (!rc) {
         return;
     }
-    CoolPropFluid& fluid = components.at(0);
-    EquationOfState& EOS = fluid.EOS();
+    fluid.own_states =
+      CoolPropFluid::OwnStates{fluid.crit, fluid.triple_liquid, fluid.triple_vapor, EOS.sat_min_liquid, EOS.sat_min_vapor, EOS.ptriple, EOS.Ttriple};
     const auto fill = [this](SimpleState& state, CoolPropDbl T, CoolPropDbl p, CoolPropDbl rhomolar) {
         state.T = static_cast<double>(T);
         state.p = static_cast<double>(p);
@@ -2245,6 +2276,9 @@ void HelmholtzEOSMixtureBackend::p_phase_determination_pure_or_pseudopure(int ot
                         this->_phase = iphase_twophase;
                     }
                 }
+                if (!SatL || !SatV) {
+                    throw ValueError(format("T [%0.10Lg K] is the saturation temperature at p [%0.10Lg Pa]: the phase is not defined", value, _p));
+                }
                 SatL->update_TDmolarP_unchecked(Tsat, rhoL, psat);
                 SatV->update_TDmolarP_unchecked(Tsat, rhoV, psat);
                 double Q = NAN;
@@ -3623,6 +3657,8 @@ CoolPropDbl HelmholtzEOSMixtureBackend::solver_rho_Tp(CoolPropDbl T, CoolPropDbl
     // original fluid's ancillaries, which can lie outside the cubic's range altogether (COO-249)
     if (const auto rc = get_replaced_cubic(*this)) {
         if (const auto rho = rc->rho_Tp(static_cast<double>(T), static_cast<double>(p), phase)) {
+            // Like the iterations below, leave the state at the solution
+            update_DmolarT_direct(*rho, T);
             return *rho;
         }
     }

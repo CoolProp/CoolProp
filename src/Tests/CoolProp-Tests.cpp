@@ -12540,6 +12540,83 @@ TEST_CASE("States with a replaced residual model do not share the fluid's supera
             CHECK(AS->phase() == iphase_twophase);
         }
     }
+    SECTION("density of a replaced cubic at p and T where its polynomial is ill-conditioned") {
+        // SRK's attraction vanishes where alpha(T) = 0, inside the fluids' temperature range, and
+        // with it the leading coefficient of the cubic in density
+        for (const auto& [name, Tlo, Thi] : std::vector<std::tuple<std::string, double, double>>{
+               {"Nitrogen-SRK", 1025, 1036}, {"CO2-SRK", 1485, 1497}, {"Argon-SRK", 1438, 1455}, {"Water-PengRobinson", 1370, 1377}}) {
+            std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", name));
+            auto& H = dynamic_cast<HelmholtzEOSMixtureBackend&>(*AS);
+            for (const double p : {1e-6, 1e3, 101325.0, 1e6}) {
+                double worst = 0;
+                for (int i = 0; i <= 200; ++i) {
+                    const double T = Tlo + (Thi - Tlo) * i / 200;
+                    AS->update(PT_INPUTS, p, T);
+                    const double err = std::abs(H.calc_pressure_nocache(T, AS->rhomolar()) / p - 1);
+                    worst = std::isfinite(err) ? std::max(worst, err) : HUGE_VAL;
+                }
+                CAPTURE(name, p, worst);
+                CHECK(worst < 1e-9);
+            }
+        }
+    }
+    SECTION("P,T with guesses works again on a replaced cubic that already has a phase") {
+        std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", "Water-SRK"));
+        GuessesStructure guess;
+        guess.rhomolar = 30;
+        for (const double T : {400.0, 420.0, 440.0}) {
+            CAPTURE(T);
+            CHECK_NOTHROW(AS->update_with_guesses(PT_INPUTS, 1e5, T, guess));
+            const double rho = AS->rhomolar();
+            AS->update(PT_INPUTS, 1e5, T);
+            CHECK(rho == Catch::Approx(AS->rhomolar()).epsilon(1e-9));
+        }
+    }
+    SECTION("the result of change_EOS does not depend on earlier changes") {
+        const auto states = [](const std::vector<std::string>& changes) {
+            std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", "Water"));
+            for (const auto& EOS : changes) {
+                AS->change_EOS(0, EOS);
+            }
+            const auto& fluid = dynamic_cast<HelmholtzEOSMixtureBackend&>(*AS).get_components().at(0);
+            return std::vector<double>{
+              fluid.crit.T, fluid.crit.p, fluid.crit.rhomolar, fluid.triple_liquid.rhomolar, fluid.EOS().ptriple, fluid.EOS().sat_min_liquid.p};
+        };
+        const auto SRK = states({"SRK"}), PR = states({"Peng-Robinson"}), XD = states({"XiangDeiters"});
+        CHECK(SRK != PR);
+        CHECK(XD == states({}));  // Xiang-Deiters keeps the fluid's own states
+        CHECK(states({"Peng-Robinson", "SRK"}) == SRK);
+        CHECK(states({"SRK", "Peng-Robinson"}) == PR);
+        CHECK(states({"SRK", "XiangDeiters"}) == XD);
+    }
+    SECTION("H,S and Q,S of a replaced cubic") {
+        for (const std::string name : {"Water-SRK", "Methanol-SRK", "Argon-PengRobinson"}) {
+            CAPTURE(name);
+            std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", name));
+            const double Tc = AS->T_critical();
+            const double Tmin = dynamic_cast<HelmholtzEOSMixtureBackend&>(*AS).get_components().at(0).EOS().sat_min_liquid.T;
+            for (const double x : {0.02, 0.3, 0.6, 0.9}) {
+                const double T = Tmin + x * (Tc - Tmin);
+                for (const double Q : {0.2, 0.5, 0.8}) {
+                    CAPTURE(T, Q);
+                    AS->update(QT_INPUTS, Q, T);
+                    const double h = AS->hmolar(), entropy = AS->smolar();
+                    CHECK_NOTHROW(AS->update(HmolarSmolar_INPUTS, h, entropy));
+                    CHECK(AS->T() == Catch::Approx(T).epsilon(1e-6));
+                    CHECK(AS->phase() == iphase_twophase);
+                }
+                AS->update(QT_INPUTS, 0, T);
+                const double sL = AS->smolar();
+                CAPTURE(T, sL);
+                try {
+                    AS->update(QSmolar_INPUTS, 0, sL);
+                } catch (const CoolPropBaseError&) {
+                    continue;  // no exact path yet: an error is allowed, another state is not
+                }
+                CHECK(AS->T() == Catch::Approx(T).epsilon(1e-6));
+            }
+        }
+    }
     SECTION("neither an -SRK state nor a non-unit fraction builds the fluid's caloric curves") {
         // MD4M is rarely used, so its caloric curves are usually unbuilt here.  Q,S
         // requests reach the curve build, which used to evaluate the calling state's model
