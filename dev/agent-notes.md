@@ -12,6 +12,17 @@ recorded history of finished or abandoned work were dropped (they remain in
 
 ## Build, CI and tooling
 
+- **Catch2 tests go inside the `ENABLE_CATCH` guard.** `src/Tests/CoolProp-Tests.cpp`
+  is one `#if defined(ENABLE_CATCH)` block ending in the file's last `#endif`,
+  and non-Catch targets (the Python nanobind module, the docs build) compile it
+  too.  A `TEST_CASE` appended after that `#endif` builds fine in
+  `CatchTestRunner` (preflight passed it before the `catch-guard` step below
+  existed), but breaks every wheel and the docs build: PR #3617 did this and
+  broke master.  Append new tests *before* the
+  final `#endif`, and keep `#include <catch2/...>` inside the guard too.
+  Preflight's `catch-guard` step compiles changed sources that way, also
+  dropping the Catch2/multicomplex include dirs (`dev/ci/check-catch-guard-compile.py`;
+  `--all` checks all 117 `CatchTestRunner` sources in about 45 s on 8 cores).
 - **clang-format CI diffs against the live PR base.** `dev/ci/clang-format.sh`
   formats every file differing between `pull_request.base.sha` and HEAD, so a
   branch cut from a stale master inherits failures from misformatted files
@@ -111,6 +122,55 @@ recorded history of finished or abandoned work were dropped (they remain in
   pass.  Use the old SHA the upper branch actually sits on (after an
   amend it differs from the branch's own old tip).  Enable `rerere`.
 
+- **Javascript (wasm): a C++ exception that escapes to JS skips all cleanup.**
+  With `-sDISABLE_EXCEPTION_CATCHING=0` the throw unwinds wasm frames without
+  their epilogues, so the stack pointer is not restored (~3 KB per failed
+  `AbstractState.update()`, 64 KiB stack) and the exception is never freed.
+  A few dozen escapes later the module writes over its static data, then crashes
+  with "memory access out of bounds" or hangs (COO-231).
+  `wrappers/Javascript/exception_guard.js` (a `--pre-js`) wraps every embind
+  free function and class method to restore the stack and free the exception.
+  Two traps from that fix:
+  - The `*ExceptionRefcount`/`getExceptionMessage` helpers take `e.excPtr`, not
+    the `CppException`, and passing the object silently does nothing.  A thrown
+    exception has refcount 0, so `decrement` alone can't free it; the guard uses
+    `___cxa_begin_catch` + `___cxa_end_catch`.
+  - emsdk 4 runs `run()` before the post-js code, so a post-js is too late to
+    hook `onRuntimeInitialized` (with ASSERTIONS, assigning it after it was
+    consumed aborts), and a caller's own `Module({onRuntimeInitialized})` runs
+    unguarded.  The pre-js wraps `onRuntimeInitialized` to install first; the
+    runtime names it uses (`stackSave`, `___cxa_begin_catch`) are assigned
+    later in the factory, so look them up only at install and call time.
+  Still unfixed: embind's temporary copies of `std::string` arguments (14–32 B
+  per throwing call) are freed only on a normal return.  Measure with
+  `emscripten_stack_get_current` and a `malloc`/`free` probe address, taken from
+  the module's exports by hooking `WebAssembly.instantiate`.
+
+- **Every released Linux binary is built in manylinux_2_28, not on
+  `ubuntu-latest`** (GH #3611, COO-232, COO-233): libCoolProp.so, the Java and
+  C# native wrappers, and the relocatable tarball.  A runner image bump silently raises
+  the library's glibc floor: 8.1.0 needed GLIBC_2.43 because `ubuntu-latest`
+  had become 26.04.  libstdc++ is *not* linked statically on Linux (only for
+  MinGW in `cmake/CoolPropLibrary.cmake`); inside manylinux that is fine,
+  because gcc-toolset links the parts newer than RHEL 8's libstdc++ statically.
+  `dev/ci/check-glibc-floor.sh` caps GLIBC/GLIBCXX/CXXABI versions read from
+  `readelf -V`.  The image's `/usr/bin/python3` is 3.6, so put
+  `/opt/python/cp312-cp312/bin` first on PATH before configuring.  Test it
+  locally with `docker run --platform linux/amd64 quay.io/pypa/manylinux_2_28_x86_64`.
+  Java/C# pick the container per matrix entry (`container: ${{ matrix.container }}`,
+  empty on Windows/macOS); 7z and mono come from EPEL via `dnf`.  In a
+  container job use a relative `.cpm_cache` path (`github.workspace` is the
+  host path) and add `safe.directory`, or gitrevision silently becomes `???`.
+- **Never hand-build a target's executable path in CMake; use
+  `$<TARGET_FILE:tgt>`.**  Where an executable lands depends on the setup:
+  `bin/` for the snippets with MSVC, `<build type>/` under MSYS2
+  (`CMAKE_RUNTIME_OUTPUT_DIRECTORY`, set when `MINGW` and `MSYSTEM` are
+  defined), `<Config>/` with any multi-config generator, and the build folder
+  otherwise.  The `COOLPROP_SNIPPETS` post-build step once built the path by
+  hand, so under MSYS2 it ran a file that didn't exist, failed the build, and
+  left the committed `.cxx.output` empty, because the shell redirect truncates
+  it before the program starts (PR #3626, COO-169).
+
 ## REFPROP
 
 - **Running `[refprop]` Catch2 tests locally:** without configuration they
@@ -162,6 +222,29 @@ recorded history of finished or abandoned work were dropped (they remain in
   pair needing saturation reaches it: the cubic one (#2739) sat unused for
   Q,T and P,Q because `AbstractCubicBackend::update` intercepts both.
   Direct `get_superanc()` callers that remain are listed in COO-146.
+- **Cubic mixtures: never solve a density with neither a phase nor a guess.**
+  With three roots the cubic `solver_rho_Tp` then calls `p_critical()`, a full
+  critical-point search (about 7 ms for 2 components, steeply more with N).  #3451's
+  recovery pass hit it on every density solve (#3597); a guess is now followed.
+  Tests should count `calc_all_critical_points` calls
+  (`CoolProp-Tests-CubicMixtureGuess.cpp`), not time them.
+- **Cubic `solver_rho_Tp_global` obeys an imposed phase; the HEOS one does
+  not.**  `SatL` always has liquid imposed, so the stability test evaluates a
+  gas feed with two roots at its metastable liquid root, calls it unstable, and
+  only the split solver's fallback recovers the gas (COO-205).  The obvious
+  fixes lose real splits.  Of 8800 PQ-to-PT dome states 8.1.0 misses 273 (205
+  before #3451); solving the feed unimposed misses 1633 (the liquid-like trial
+  then stays on the gas branch), and ignoring the imposed phase altogether
+  misses 284 (CO2/ethane and R410A: `SatV`'s imposed gas phase stands in for
+  the opposite-branch trials, which need Chebyshev roots and skip cubics).
+  Feed unimposed plus liquid imposed on the liquid-like Wilson trial misses
+  111.  Judge such a change by a dome sweep, not timings.
+- **"Results unchanged" needs cold states and random compositions in the
+  sweep.**  A sweep with one composition per mixture can agree with master on
+  every state and still miss changes that show only at other compositions and
+  low temperatures, and in under 1 % of the states there.  Draw compositions at
+  random, sample thousands of states down to ~60 K, and where the phase count
+  differs compare the Gibbs energy: the lower one is the stable result.
 - **Cubic gaps a Helmholtz-fluid path assumes away.**  No triple point
   (`triple_liquid.rhomolar` is +inf: seed with `calc_rhomolar_max_bound()`);
   `rhomolar_critical()` must be the EOS's own (Z_c R Tc/pc), not a

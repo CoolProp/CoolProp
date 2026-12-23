@@ -8,6 +8,9 @@
 #include "CoolProp/detail/tools.h"
 #include "CoolProp/Configuration.h"
 #include "CoolProp/numerics/numerics.h"
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
 
 namespace CoolProp {
 
@@ -375,6 +378,10 @@ void PhaseEnvelopeRoutines::refine(HelmholtzEOSMixtureBackend& HEOS, const std::
     if (level == "none") {
         return;
     }
+    // Every refinement step interpolates through four envelope points
+    if (env.T.size() < 4) {
+        return;
+    }
     std::size_t i = 0;
     do {
 
@@ -391,6 +398,12 @@ void PhaseEnvelopeRoutines::refine(HelmholtzEOSMixtureBackend& HEOS, const std::
         const double rhomolar_vap_start = env.rhomolar_vap[i], rhomolar_vap_end = env.rhomolar_vap[i + 1];
 
         double factor = pow(rhomolar_vap_end / rhomolar_vap_start, 1.0 / N);
+        // A step that does not grow the density (the ratio rounds to 1, or is not a
+        // number) would never reach rhomolar_vap_end: leave this interval as it is
+        if (!(factor > 1) || !std::isfinite(factor)) {
+            i++;
+            continue;
+        }
 
         int failure_count = 0;
         // Geometric density sweep (factor = (end/start)^(1/N)); ~N
@@ -404,11 +417,21 @@ void PhaseEnvelopeRoutines::refine(HelmholtzEOSMixtureBackend& HEOS, const std::
                 for (std::size_t j = 0; j < IO.x.size() - 1; ++j) {  // First N-1 elements
                     IO.x[j] = CubicInterp(env.rhomolar_vap, env.x[j], i, i + 1, i + 2, i + 3, IO.rhomolar_vap);
                 }
-            } else {
+            } else if (i >= 3) {
                 IO.T = CubicInterp(env.rhomolar_vap, env.T, i, i - 1, i - 2, i - 3, IO.rhomolar_vap);
                 IO.rhomolar_liq = CubicInterp(env.rhomolar_vap, env.rhomolar_liq, i, i - 1, i - 2, i - 3, IO.rhomolar_vap);
                 for (std::size_t j = 0; j < IO.x.size() - 1; ++j) {  // First N-1 elements
                     IO.x[j] = CubicInterp(env.rhomolar_vap, env.x[j], i, i - 1, i - 2, i - 3, IO.rhomolar_vap);
+                }
+            } else {
+                // Short envelope (at most 5 points): neither stencil above fits, so
+                // use the last four points, which contain i and i+1.  i-3 used to
+                // wrap around and read far outside the arrays (ANT-2026-JGJFGC1A)
+                const std::size_t k = env.T.size() - 4;
+                IO.T = CubicInterp(env.rhomolar_vap, env.T, k, k + 1, k + 2, k + 3, IO.rhomolar_vap);
+                IO.rhomolar_liq = CubicInterp(env.rhomolar_vap, env.rhomolar_liq, k, k + 1, k + 2, k + 3, IO.rhomolar_vap);
+                for (std::size_t j = 0; j < IO.x.size() - 1; ++j) {  // First N-1 elements
+                    IO.x[j] = CubicInterp(env.rhomolar_vap, env.x[j], k, k + 1, k + 2, k + 3, IO.rhomolar_vap);
                 }
             }
             IO.x[IO.x.size() - 1] = 1 - std::accumulate(IO.x.begin(), IO.x.end() - 1, 0.0);
@@ -537,6 +560,14 @@ void PhaseEnvelopeRoutines::finalize(HelmholtzEOSMixtureBackend& HEOS) {
     // end of the envelope is lower than max pressure pressure
     env.TypeI = env.p[env.p.size() - 1] < env.p[ipmax];
 
+    // First of the four points the cubic around maximum imax goes through: imax-1..imax+2,
+    // shifted back by two when imax is one of the last two points.  Clamped to the
+    // envelope, which the shifted stencil left on short envelopes.
+    auto stencil_start = [](std::size_t imax, std::size_t npts) -> std::size_t {
+        const std::ptrdiff_t start = (imax + 2 >= npts) ? static_cast<std::ptrdiff_t>(imax) - 3 : static_cast<std::ptrdiff_t>(imax) - 1;
+        return static_cast<std::size_t>(std::clamp<std::ptrdiff_t>(start, 0, static_cast<std::ptrdiff_t>(npts) - 4));
+    };
+
     // Approximate solutions for the maxima of the phase envelope
     // See method in Gernert.  We use our spline class to find the coefficients
     if (env.TypeI) {
@@ -550,23 +581,22 @@ void PhaseEnvelopeRoutines::finalize(HelmholtzEOSMixtureBackend& HEOS) {
                 throw ValueError("I don't understand your maxima index");
             }
 
+            imax = (maxima == TMAX_SAT) ? iTmax : ipmax;
+            // Re-read the size: the PMAX pass may have inserted a point
+            const std::size_t npts = env.T.size();
+            // A maximum at either end of the envelope is not an interior extremum, so
+            // there is nothing to refine; the code below also reads both neighbours of
+            // imax, which read past the arrays there (ANT-2026-REE9BKA9).  A cubic
+            // needs at least four points.
+            if (npts < 4 || imax == 0 || imax + 1 >= npts) {
+                continue;
+            }
+            const std::size_t k = stencil_start(imax, npts);
+            const std::vector<double>& Y = (maxima == TMAX_SAT) ? env.T : env.p;
             // Spline using the points around it
             SplineClass spline;
-            if (maxima == TMAX_SAT) {
-                imax = iTmax;
-                if (iTmax > env.T.size() - 3) {
-                    iTmax -= 2;
-                }
-                spline.add_4value_constraints(env.rhomolar_vap[iTmax - 1], env.rhomolar_vap[iTmax], env.rhomolar_vap[iTmax + 1],
-                                              env.rhomolar_vap[iTmax + 2], env.T[iTmax - 1], env.T[iTmax], env.T[iTmax + 1], env.T[iTmax + 2]);
-            } else {
-                imax = ipmax;
-                if (ipmax > env.p.size() - 3) {
-                    ipmax -= 2;
-                }
-                spline.add_4value_constraints(env.rhomolar_vap[ipmax - 1], env.rhomolar_vap[ipmax], env.rhomolar_vap[ipmax + 1],
-                                              env.rhomolar_vap[ipmax + 2], env.p[ipmax - 1], env.p[ipmax], env.p[ipmax + 1], env.p[ipmax + 2]);
-            }
+            spline.add_4value_constraints(env.rhomolar_vap[k], env.rhomolar_vap[k + 1], env.rhomolar_vap[k + 2], env.rhomolar_vap[k + 3], Y[k],
+                                          Y[k + 1], Y[k + 2], Y[k + 3]);
             spline.build();  // y = a*rho^3 + b*rho^2 + c*rho + d
 
             // Take derivative
@@ -595,14 +625,12 @@ void PhaseEnvelopeRoutines::finalize(HelmholtzEOSMixtureBackend& HEOS) {
             class solver_resid : public FuncWrapper1D
             {
                public:
-                std::size_t imax;
+                std::size_t k;  ///< first point of the interpolation stencil
                 maxima_points maxima;
                 HelmholtzEOSMixtureBackend* HEOS;
                 SaturationSolvers::newton_raphson_saturation NR;
                 SaturationSolvers::newton_raphson_saturation_options IO;
-                solver_resid(HelmholtzEOSMixtureBackend& HEOS, std::size_t imax, maxima_points maxima) : maxima(maxima) {
-                    this->HEOS = &HEOS, this->imax = imax;
-                };
+                solver_resid(HelmholtzEOSMixtureBackend& HEOS, std::size_t k, maxima_points maxima) : k(k), maxima(maxima), HEOS(&HEOS) {};
                 double call(double rhomolar_vap) override {
                     PhaseEnvelopeData& env = HEOS->PhaseEnvelope;
                     IO.imposed_variable = SaturationSolvers::newton_raphson_saturation_options::RHOV_IMPOSED;
@@ -610,14 +638,11 @@ void PhaseEnvelopeRoutines::finalize(HelmholtzEOSMixtureBackend& HEOS) {
                     IO.rhomolar_vap = rhomolar_vap;
                     IO.y = HEOS->get_mole_fractions();
                     IO.x = IO.y;  // Just to give it good size
-                    if (imax >= env.T.size() - 2) {
-                        imax -= 2;
-                    }
-                    IO.T = CubicInterp(env.rhomolar_vap, env.T, imax - 1, imax, imax + 1, imax + 2, IO.rhomolar_vap);
-                    IO.rhomolar_liq = CubicInterp(env.rhomolar_vap, env.rhomolar_liq, imax - 1, imax, imax + 1, imax + 2, IO.rhomolar_vap);
+                    IO.T = CubicInterp(env.rhomolar_vap, env.T, k, k + 1, k + 2, k + 3, IO.rhomolar_vap);
+                    IO.rhomolar_liq = CubicInterp(env.rhomolar_vap, env.rhomolar_liq, k, k + 1, k + 2, k + 3, IO.rhomolar_vap);
                     for (std::size_t i = 0; i < IO.x.size() - 1; ++i)  // First N-1 elements
                     {
-                        IO.x[i] = CubicInterp(env.rhomolar_vap, env.x[i], imax - 1, imax, imax + 1, imax + 2, IO.rhomolar_vap);
+                        IO.x[i] = CubicInterp(env.rhomolar_vap, env.x[i], k, k + 1, k + 2, k + 3, IO.rhomolar_vap);
                     }
                     IO.x[IO.x.size() - 1] = 1 - std::accumulate(IO.x.begin(), IO.x.end() - 1, 0.0);
                     NR.call(*HEOS, IO.y, IO.x, IO);
@@ -629,7 +654,7 @@ void PhaseEnvelopeRoutines::finalize(HelmholtzEOSMixtureBackend& HEOS) {
                 };
             };
 
-            solver_resid resid(HEOS, imax, maxima);
+            solver_resid resid(HEOS, k, maxima);
             try {
                 double rho = Brent(resid, IO.rhomolar_vap * 0.95, IO.rhomolar_vap * 1.05, DBL_EPSILON, 1e-12, 100);
 

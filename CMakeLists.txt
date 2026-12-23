@@ -2156,9 +2156,26 @@ if(COOLPROP_JAVASCRIPT_MODULE)
   #   set(EMSCRIPTEN_INIT_FLAG "--memory-init-file 1")
   # endif()
 
-  set(CMAKE_EXE_LINKER_FLAGS
-      "-lembind ${EMSCRIPTEN_INIT_FLAG} -s ASSERTIONS=1 -s DISABLE_EXCEPTION_CATCHING=0 -sALLOW_MEMORY_GROWTH=1 -s EXPORT_ES6=1 -s MODULARIZE=1"
-  )
+  # COOLPROP_JAVASCRIPT_APPS_SCRIPT: one synchronous, self-contained script for
+  # Google Apps Script (wrappers/GoogleSheets).  Apps Script has no async
+  # compilation, no ES modules and no fetch, so the wasm is embedded as base64
+  # and instantiated synchronously.  It does not link exception_guard.js (an
+  # untested combination with ASSERTIONS=0 and MODULARIZE=0); the library
+  # instead stops calling AbstractState after a few exceptions per execution.
+  option(COOLPROP_JAVASCRIPT_APPS_SCRIPT
+         "Link the Javascript module for Google Apps Script" OFF)
+  set(COOLPROP_APPS_SCRIPT_OPT
+      "-O2"
+      CACHE STRING "Link optimization level for COOLPROP_JAVASCRIPT_APPS_SCRIPT")
+  if(COOLPROP_JAVASCRIPT_APPS_SCRIPT)
+    set(CMAKE_EXE_LINKER_FLAGS
+        "-lembind ${COOLPROP_APPS_SCRIPT_OPT} -sASSERTIONS=0 -sDISABLE_EXCEPTION_CATCHING=0 -sALLOW_MEMORY_GROWTH=1 -sMODULARIZE=0 -sSINGLE_FILE=1 -sSINGLE_FILE_BINARY_ENCODE=0 -sWASM_ASYNC_COMPILATION=0 -sENVIRONMENT=shell,node"
+    )
+  else()
+    set(CMAKE_EXE_LINKER_FLAGS
+        "-lembind ${EMSCRIPTEN_INIT_FLAG} -s ASSERTIONS=1 -s DISABLE_EXCEPTION_CATCHING=0 -sALLOW_MEMORY_GROWTH=1 -s EXPORT_ES6=1 -s MODULARIZE=1 --pre-js \"${CMAKE_CURRENT_SOURCE_DIR}/wrappers/Javascript/exception_guard.js\""
+    )
+  endif()
   set(CMAKE_BUILD_TYPE Release)
 
   list(APPEND APP_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/CoolPropLib.cpp"
@@ -2167,6 +2184,9 @@ if(COOLPROP_JAVASCRIPT_MODULE)
   add_executable(coolprop ${APP_SOURCES})
   add_dependencies(coolprop generate_headers)
   set_target_properties(coolprop PROPERTIES PREFIX "" SUFFIX .js)
+  # Restores the wasm stack and frees C++ exceptions that escape into JS (COO-231)
+  set_property(TARGET coolprop APPEND PROPERTY LINK_DEPENDS
+               "${CMAKE_CURRENT_SOURCE_DIR}/wrappers/Javascript/exception_guard.js")
   #install (TARGETS coolprop DESTINATION ${CMAKE_INSTALL_PREFIX}/Javascript)
   install(FILES "${CMAKE_CURRENT_BINARY_DIR}/coolprop.js"
           DESTINATION Javascript)
@@ -2425,6 +2445,8 @@ if(COOLPROP_CATCH_MODULE)
        "${CMAKE_CURRENT_SOURCE_DIR}/src/Tests/CoolProp-Tests-CubicEntropy.cpp")
   list(APPEND APP_SOURCES
        "${CMAKE_CURRENT_SOURCE_DIR}/src/Tests/CoolProp-Tests-CubicPFlash.cpp")
+  list(APPEND APP_SOURCES
+       "${CMAKE_CURRENT_SOURCE_DIR}/src/Tests/CoolProp-Tests-CubicMixtureGuess.cpp")
   list(APPEND
        APP_SOURCES
        "${CMAKE_CURRENT_SOURCE_DIR}/src/Tests/CoolProp-Tests-CubicVolumeTranslation.cpp"
@@ -2603,9 +2625,6 @@ if(COOLPROP_SNIPPETS)
         ${snippet_exe} PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE
                                   ${CMAKE_CURRENT_BINARY_DIR}/bin)
       # etc for the other available configuration types (MinSizeRel, RelWithDebInfo)
-      set(BIN_PATH "${CMAKE_CURRENT_BINARY_DIR}/bin")
-    else()
-      set(BIN_PATH "${CMAKE_CURRENT_BINARY_DIR}")
     endif()
 
     set_property(
@@ -2613,12 +2632,14 @@ if(COOLPROP_SNIPPETS)
       APPEND_STRING
       PROPERTY COMPILE_FLAGS " -DEXTERNC")
 
-    # Run it and save the output to a file with .output appended
+    # Run it and save the output to a file with .output appended.  TARGET_FILE
+    # is the executable's real path, wherever the generator put it (bin/ with
+    # MSVC, <build type>/ with MSYS2 UCRT64, the build folder otherwise).
     add_custom_command(
       TARGET ${snippet_exe}
       POST_BUILD
       COMMAND
-        ${BIN_PATH}/${snippet_exe} >
+        $<TARGET_FILE:${snippet_exe}> >
         ${CMAKE_CURRENT_SOURCE_DIR}/Web/coolprop/snippets/${snippet_name}.output
     )
 

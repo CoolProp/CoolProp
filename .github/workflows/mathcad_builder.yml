@@ -57,6 +57,46 @@ jobs:
         cmake --build build --target CoolPropMathcadWrapper -j "$JOBS" --config Release
         cmake --build build --target install --config Release
 
+    # Direct IF97 add-in (no CoolProp), shipped in MathcadPrime/IF97-only.  Built
+    # from the same IF97 commit CoolProp itself pins in cmake/dependencies.cmake,
+    # with SI units (Pa, J) like the CoolProp wrapper.  The README, usage
+    # worksheet, and CustFunc XML are taken from that same IF97 checkout.
+    - name: Build IF97-only add-ins
+      shell: bash
+      run: |
+        set -euo pipefail
+
+        # The IF97 pin is the GIT_TAG line of the IF97 CPMAddPackage block
+        IF97_TAG=$(awk '/NAME[[:space:]]+IF97[[:space:]]*$/ {f=1} f && /GIT_TAG/ {print $2; exit}' cmake/dependencies.cmake | tr -d '\r')
+        if [[ ! "$IF97_TAG" =~ ^[0-9a-f]{40}$ ]]; then
+          echo "::error::Could not read the IF97 GIT_TAG from cmake/dependencies.cmake (got '$IF97_TAG')"
+          exit 1
+        fi
+        echo "Building IF97 at $IF97_TAG"
+
+        git clone --quiet https://github.com/CoolProp/IF97 if97_src
+        git -C if97_src checkout --quiet "$IF97_TAG"
+
+        JOBS=$(nproc 2>/dev/null || sysctl -n hw.logicalcpu 2>/dev/null || echo 2)
+
+        cmake -S if97_src -B build_if97_si \
+          -DIF97_PRIME_MODULE:BOOL=ON \
+          -DIF97_IAPWS_UNITS:BOOL=OFF \
+          -DIF97_PRIME_ROOT:STRING="${{ github.workspace }}" \
+          -DIF97_PRIME_DLL_NAME:STRING=IF97-SI
+        cmake --build build_if97_si --config Release -j "$JOBS"
+
+        # Stage.  `cp` fails (and set -e stops the step) if any file is missing.
+        DEST=install_root/MathcadPrime/IF97-only
+        mkdir -p "$DEST"
+        cp build_if97_si/Release/IF97-SI.dll "$DEST/"
+        cp if97_src/wrapper/Mathcad/Units/if97_Units_SI.mcdx "$DEST/"
+        # README, example worksheet, and CustFunc help come from the same IF97 commit
+        cp if97_src/wrapper/Mathcad/worksheets/README.md "$DEST/"
+        cp if97_src/wrapper/Mathcad/worksheets/if97_Usage_SI.mcdx "$DEST/"
+        cp if97_src/wrapper/Mathcad/docs/if97_SI_EN.xml "$DEST/"
+        ls -l "$DEST"
+
     - name: Archive artifacts
       uses: actions/upload-artifact@v7
       with:

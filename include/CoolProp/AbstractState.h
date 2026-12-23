@@ -271,6 +271,8 @@ class AbstractState
         }
         return N;
     };
+    /// Throw unless i indexes a component of the current composition; `what` names the caller
+    void check_component_index(std::size_t i, const char* what);
     /// Using this backend, calculate the vector of fugacity coefficients (dimensionless)
     /// for every component.  The default loops the scalar calc_fugacity_coefficient(i),
     /// so it inherits that getter's semantics (e.g. a whole-vector throw if any

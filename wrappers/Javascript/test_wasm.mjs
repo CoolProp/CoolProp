@@ -1,5 +1,11 @@
 import Module from './coolprop.js'
+// Keep the wasm exports so the failed-call test below can read the stack pointer
+// and probe the heap directly.
+var wasmExports = null;
+const origInstantiate = WebAssembly.instantiate;
+WebAssembly.instantiate = (...a) => origInstantiate(...a).then(r => { wasmExports = (r.instance || r).exports; return r; });
 var coolprop = await Module();
+WebAssembly.instantiate = origInstantiate;
 
 // Test basic functions
 console.log('32 F in K:', coolprop.F2K(32.0));
@@ -292,5 +298,147 @@ try {
     console.log("AbstractState reuse test passed!");
 } catch (e) {
     console.error("AbstractState reuse test failed:", e);
+    process.exit(1);
+}
+
+// A C++ exception that escapes into JS used to leave the wasm stack pointer where
+// the throw left it (~3 KB per failed update(), 64 KiB stack) and leak the
+// exception; a few dozen failures later every call crashed with "memory access
+// out of bounds" (COO-231).  exception_guard.js restores the stack, frees the
+// exception and rethrows a plain Error.  Without it this loop crashes.
+console.log("Testing that failed calls do not exhaust the wasm stack...");
+try {
+    if (!coolprop.PropsSI.__coolpropGuarded || !coolprop.F2K.__coolpropGuarded || !coolprop.AbstractState.prototype.update.__coolpropGuarded) {
+        console.error("exception_guard.js is not installed (PropsSI / F2K / AbstractState.update unguarded)");
+        process.exit(1);
+    }
+    if (!wasmExports || typeof wasmExports.emscripten_stack_get_current !== "function" || typeof wasmExports.malloc !== "function") {
+        console.error("could not reach the wasm exports needed to measure the stack and heap");
+        process.exit(1);
+    }
+    var stackPtr = () => wasmExports.emscripten_stack_get_current();
+    var heapProbe = () => { var a = wasmExports.malloc(1 << 20); wasmExports.free(a); return a; };
+    var ASx = coolprop.factory("HEOS", "Water");
+    var bad = [
+        ["update below the melting line", () => ASx.update(coolprop.input_pairs.PT_INPUTS, 1e5, -5)],
+        ["unknown key", () => coolprop.generate_update_pair("NotAKey", 1, "P", 1e5)],
+    ];
+    for (var [label, call] of bad) {
+        // Stack first, over few enough calls that a leak cannot yet overrun the
+        // 64 KiB stack (an overrun can hang rather than crash).
+        var sp0 = stackPtr();
+        for (var i = 0; i < 10; i++) { try { call(); } catch (e) {} }
+        if (stackPtr() !== sp0) {
+            console.error(label + ": wasm stack pointer moved by", sp0 - stackPtr(), "bytes over 10 failed calls");
+            process.exit(1);
+        }
+        var heap0 = heapProbe();
+        for (var i = 0; i < 2000; i++) {
+            var err = null;
+            try { call(); } catch (e) { err = e; }
+            if (!(err instanceof Error) || "excPtr" in err || !err.message) {
+                console.error(label + ": expected a plain Error with a message; got", err);
+                process.exit(1);
+            }
+        }
+        // A freed exception leaves the heap flat; a leaked one (~127 B) moves a 1 MiB
+        // probe by ~250 KB over 2000 calls.  Embind's string-argument copies
+        // (32 B per unknown-key call, not fixed) stay under the bound.
+        var heapGrowth = heapProbe() - heap0;
+        if (heapGrowth > 100000) {
+            console.error(label + ": heap grew by", heapGrowth, "bytes over 2000 failed calls");
+            process.exit(1);
+        }
+        console.log("  2000 x " + label + ": heap growth", heapGrowth, "B; last message:", JSON.stringify(err.message));
+    }
+    // A number thrown from JS before entering wasm (here by toString() while embind
+    // formats its argument TypeError) is not a C++ exception pointer and must pass
+    // through as is, not be read as one ("memory access out of bounds").
+    for (var v of [12345, 2147483647]) {
+        var thrown = null;
+        try { coolprop.F2K({ toString() { throw v; } }); } catch (e) { thrown = e; }
+        if (thrown !== v) {
+            console.error("a number thrown from JS came back as", thrown, "instead of", v);
+            process.exit(1);
+        }
+    }
+    ASx.update(coolprop.input_pairs.PT_INPUTS, 1e5, 300);
+    var rhoAfter = ASx.rhomass();
+    var rhoPropsSI = coolprop.PropsSI("Dmass", "P", 1e5, "T", 300, "Water");
+    console.log("  after 4000 failures: AbstractState rho", rhoAfter, " PropsSI rho", rhoPropsSI);
+    if (!(Math.abs(rhoAfter - 996.5563403889) < 1e-8 && Math.abs(rhoPropsSI - 996.5563403889) < 1e-8)) {
+        console.error("state after many failed calls is wrong");
+        process.exit(1);
+    }
+    ASx.delete();
+    console.log("Failed-call stack test passed!");
+} catch (e) {
+    console.error("Failed-call stack test failed:", e);
+    process.exit(1);
+}
+
+// specify_phase / unspecify_phase: an imposed single phase skips the phase
+// determination of the flash and must give the same state where it is right.
+console.log("Testing specify_phase / unspecify_phase...");
+try {
+    var AS = coolprop.factory("HEOS", "Propane&Butane");
+    AS.set_mass_fractions([0.8, 0.2]);
+    var PT = coolprop.input_pairs.PT_INPUTS;
+    var cases = [  // [p, T, phase that holds there]
+        [80e5, 250, coolprop.phases.iphase_supercritical],   // above the cricondenbar
+        [80e5, 550, coolprop.phases.iphase_supercritical],
+        [10e5, 250, coolprop.phases.iphase_liquid],          // subcooled liquid
+        [10e5, 400, coolprop.phases.iphase_gas],             // superheated vapour
+    ];
+    for (var c of cases) {
+        AS.update(PT, c[0], c[1]);
+        var h0 = AS.hmass();
+        AS.specify_phase(c[2]);
+        AS.update(PT, c[0], c[1]);
+        var h1 = AS.hmass();
+        AS.unspecify_phase();
+        if (!(Math.abs(h1 - h0) <= 1e-9 * Math.abs(h0))) {
+            console.error("imposed phase changed the state at", c[0], c[1], h0, h1);
+            process.exit(1);
+        }
+    }
+    // after unspecify_phase the flash finds the phase again: two-phase inside the envelope
+    AS.update(PT, 10e5, 310);   // bubble 305.8 K, dew 313.4 K
+    var Q = AS.Q();
+    if (!(Q > 0 && Q < 1)) {
+        console.error("unspecify_phase did not restore the phase determination, Q =", Q);
+        process.exit(1);
+    }
+    AS.delete();
+    console.log("specify_phase test passed!");
+} catch (e) {
+    console.error("specify_phase test failed:", e);
+    process.exit(1);
+}
+
+// The guard must already be in place inside a caller's own onRuntimeInitialized,
+// the older way to wait for the module, not only after `await Module()`.
+console.log("Testing that calls inside onRuntimeInitialized are guarded...");
+try {
+    var initResult = null;
+    await Module({
+        onRuntimeInitialized() {
+            var AS = this.factory("HEOS", "Water");
+            try {
+                AS.update(this.input_pairs.PT_INPUTS, 1e5, -5);
+                initResult = "no error thrown";
+            } catch (e) {
+                initResult = (e instanceof Error && !("excPtr" in e) && e.message) ? "ok" : e;
+            }
+            AS.delete();
+        },
+    });
+    if (initResult !== "ok") {
+        console.error("failed update inside onRuntimeInitialized: expected a plain Error with a message; got", initResult);
+        process.exit(1);
+    }
+    console.log("onRuntimeInitialized guard test passed!");
+} catch (e) {
+    console.error("onRuntimeInitialized guard test failed:", e);
     process.exit(1);
 }

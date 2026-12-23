@@ -478,7 +478,9 @@ jobs:
     #     tar -cvzf CoolProp-${{ env.COOLPROP_VERSION }}-shared-${{ matrix.os }}.tar.gz ./*
 
     - name: Archive artifacts
-      if: matrix.linkage == 'shared'
+      # The released Linux library comes from build_linux_release below, not
+      # from this leg: ubuntu-latest's glibc would become the library's floor.
+      if: matrix.linkage == 'shared' && runner.os != 'Linux'
       uses: actions/upload-artifact@v7
       with:
           # Upload to unique artifact names tagged with suffix of matrix.os
@@ -496,9 +498,85 @@ jobs:
     #     overwrite: true
     #     file_glob: false
 
+  # The Linux libCoolProp.so that ships in the release.  Built in the
+  # manylinux_2_28 image (AlmaLinux 8, glibc 2.28, gcc-toolset 14) rather than
+  # on ubuntu-latest, whose glibc moves with every image bump: 8.1.0 picked up
+  # Ubuntu 26.04 and required GLIBC_2.43 (GH #3611).  gcc-toolset links any
+  # libstdc++ newer than RHEL 8's statically, so the library needs only what
+  # RHEL 8 ships; check-glibc-floor.sh holds both glibc and libstdc++ to that.
+  build_linux_release:
+    runs-on: ubuntu-latest
+    container:
+      image: quay.io/pypa/manylinux_2_28_x86_64@sha256:13fcfc34ebda190dc5781b8abef30bb4ebd41b947cc9e48af93a21ce73492fd4
+    env:
+      # The image's /usr/bin/python3 is 3.6; CMakeLists.txt needs 3.9+.
+      PYTHON_BIN: /opt/python/cp312-cp312/bin
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Cache CPM packages
+      uses: actions/cache@v6
+      with:
+        # Relative: in a container job github.workspace is the host path, not
+        # the /__w mount the steps see, and the cache would silently no-op.
+        path: .cpm_cache
+        key: cpm-manylinux_2_28-${{ hashFiles('cmake/dependencies.cmake') }}
+        restore-keys: |
+          cpm-manylinux_2_28-
+
+    - name: Configure and build
+      shell: bash
+      run: |
+        set -euo pipefail
+        export PATH="$PYTHON_BIN:$PATH"
+        # The container runs as root over a runner-owned checkout; without this
+        # git refuses the repo and the library's gitrevision falls back to ???.
+        git config --global --add safe.directory "$GITHUB_WORKSPACE"
+        cmake -B build -S . \
+          -DCMAKE_BUILD_TYPE:STRING=${{ env.BUILD_TYPE }} \
+          -DCOOLPROP_SHARED_LIBRARY:BOOL=ON
+        cmake --build build --target install -j "$(nproc)" --config ${{ env.BUILD_TYPE }}
+
+    - name: Gate the glibc floor, exported symbols, and loadability
+      shell: bash
+      run: |
+        set -euo pipefail
+        lib=$(find install_root/shared_library -type f -name 'libCoolProp.so*' | head -1)
+        if [ -z "$lib" ]; then
+          echo "FAIL: libCoolProp.so not found under install_root/shared_library" >&2
+          exit 1
+        fi
+        echo "Gating $lib"
+        ./dev/ci/check-glibc-floor.sh "$lib"
+        ./dev/ci/check-json-symbols.sh "$lib"
+        "$PYTHON_BIN/python" - "$lib" <<'PY'
+        import ctypes, math, os, sys
+        lib = ctypes.CDLL(sys.argv[1])
+        lib.PropsSI.restype = ctypes.c_double
+        lib.PropsSI.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_double,
+                                ctypes.c_char_p, ctypes.c_double, ctypes.c_char_p]
+        T = lib.PropsSI(b"T", b"P", 101325.0, b"Q", 0.0, b"Water")
+        print("Tsat(Water, 1 atm) =", T)
+        if not (math.isfinite(T) and abs(T - 373.124) < 0.01):
+            sys.exit(f"FAIL: PropsSI returned {T}")
+        buf = ctypes.create_string_buffer(256)
+        lib.get_global_param_string(b"gitrevision", buf, len(buf))
+        rev, want = buf.value.decode(), os.environ["GITHUB_SHA"]
+        print("gitrevision =", rev)
+        if rev != want:
+            sys.exit(f"FAIL: gitrevision {rev!r} is not the checked-out {want}")
+        PY
+
+    - name: Archive artifacts
+      uses: actions/upload-artifact@v7
+      with:
+          name: shared_library-linux-manylinux_2_28
+          path: install_root/shared_library
+          if-no-files-found: error
+
   merge:
     runs-on: ubuntu-latest
-    needs: build
+    needs: [build, build_linux_release]
     steps:
     - name: Merge Artifacts
       uses: actions/upload-artifact/merge@v7

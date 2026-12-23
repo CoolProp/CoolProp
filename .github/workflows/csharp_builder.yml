@@ -27,21 +27,35 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The Linux native library ships in the release, so build it in
+          # manylinux_2_28 (glibc 2.28) rather than on ubuntu-latest, whose
+          # glibc becomes the library's floor (GH #3611, COO-233).
           - os: ubuntu-latest
             sysname: Linux
+            container: quay.io/pypa/manylinux_2_28_x86_64@sha256:13fcfc34ebda190dc5781b8abef30bb4ebd41b947cc9e48af93a21ce73492fd4
           - os: windows-latest
             sysname: Windows
           - os: macos-latest
             sysname: Darwin
     runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
     steps:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
 
-      - name: Install SWIG + mono + 7zip (Linux)
+      - name: Install mono + 7zip, select Python (Linux, manylinux container)
         if: runner.os == 'Linux'
-        run: sudo apt-get update -y && sudo apt-get install -y swig mono-mcs p7zip-full
+        shell: bash
+        # swig and cmake ship in the image; mono and 7z come from EPEL.  The
+        # image's /usr/bin/python3 is 3.6 and CMakeLists.txt needs 3.9+.  The
+        # container runs as root over a runner-owned checkout, so without
+        # safe.directory git refuses the repo and gitrevision becomes ???.
+        run: |
+          set -euo pipefail
+          dnf install -y mono-devel p7zip p7zip-plugins
+          echo /opt/python/cp312-cp312/bin >> "$GITHUB_PATH"
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
       - name: Install SWIG + mono + 7zip (macOS)
         if: runner.os == 'macOS'
@@ -91,6 +105,9 @@ jobs:
           fi
           echo "Gating $wrapper"
           ./dev/ci/check-json-symbols.sh "$wrapper"
+          if [ "${{ runner.os }}" = Linux ]; then
+            ./dev/ci/check-glibc-floor.sh "$wrapper"
+          fi
 
       - name: Upload per-OS artifact
         uses: actions/upload-artifact@v7

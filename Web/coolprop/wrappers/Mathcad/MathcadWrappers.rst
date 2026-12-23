@@ -4,7 +4,8 @@
 CoolProp Function Implementation in Mathcad
 *******************************************
 
-.. contents:: :depth: 3
+.. contents:: :depth: 2
+   :local:
 
 .. role::green
    :class: green-text
@@ -66,8 +67,11 @@ PropsSImulti - Multiple State Dependent Fluid Properties
 
 Where,
 
-* "Outputs" = Requested output properties string containing a delimited list of one or more valid output property names from the :ref:`Table of Valid Parameters <parameter_table>`.  For this Mathcad wrapper, the delimiter can be any one of (*comma, <space>, colon, semi-colon, or ampersand*), but must be consistent.
+* "Outputs" = Requested output properties string containing a delimited list of one or more valid output property names from the :ref:`Table of Valid Parameters <parameter_table>`.  For this Mathcad wrapper, the delimiter can be any one of (*<space>, comma, semicolon, ampersand, or pipe*), but only one type can be used in the string.  Partial derivatives (e.g., "d(Hmass)/d(T)|P") can also be requested; see the note below.
 * Vec1, Vec2 = State point array pairs corresponding to "Input1" and "Input2".  These are single-column, :math:`m`-element vector arrays and must be the same length or an error will be thrown.
+
+.. note::
+    The pipe in a derivative name, such as "d(Hmass)/d(T)|P" or "d(P)/d(T)|sigma", is part of the name and is not treated as a delimiter. Derivatives can be combined with other outputs using any of the delimiters above (e.g., "D d(Hmass)/d(T)|P" returns two columns), but there must be no spaces inside the derivative name. Partial derivatives apply to single-phase states only. Saturation derivatives, such as "d(P)/d(T)|sigma", apply to saturated states only (Q = 0 or 1). See :ref:`partial_derivatives_high_level` for the derivative syntax.
 
 
 **EXAMPLE:**
@@ -167,7 +171,7 @@ Where,
 * "Input3" = Third state-point property string.
 * Val3 = Third state-point property value (scalar variable)
 
-At least one of the inputs must be "T" (dry bulb temperature), "R" (Relative Humidity between 0.0 and 1.0), "W" (Humidity Ratio), or "Tdp" (dew point).
+One of the inputs must be "P" (pressure), and at least one of the others must be "T" (dry bulb temperature), "R" (Relative Humidity between 0.0 and 1.0), "W" (Humidity Ratio), or "Tdp" (dew point).
 
 **EXAMPLE:**
 
@@ -247,9 +251,14 @@ set_reference_state
 
 Enthalpy and entropy are relative properties!  Always compare differences rather than absolute values of the enthalpy or entropy to other sources.  That said, if can be useful to set the reference state values for enthalpy and entropy to one of a few standard values. This is done by the use of the low-level ``set_reference_state`` function.::
 
-    set_reference_state("refState")
+    set_reference_state("Fluid", "refState")
 
-A number of pre-defined reference states ("refSate") can be used:
+Where,
+
+* "Fluid" = Fluid name string (e.g., "R134a", "Propane", etc.).
+* "refState" = One of the pre-defined reference state strings below.
+
+A number of pre-defined reference states ("refState") can be used:
 
 * IIR:              h = 200 kJ/kg, s = 1 kJ/kg/K at 0°C
 * ASHRAE:     h = 0, s = 0 @ -40°C saturated liquid
@@ -379,14 +388,35 @@ CoolProp's `Low-Level (AbstractState) API <https://coolprop.github.io/devdocs/co
 
 **Getting call order right.**  Natively, Mathcad recalculates by dependency/region order, not top-to-bottom sequential code, so a handle must always be created before it is used.  Worksheet calculations can be **forced** to use top-to-bottom, left-to-right calculation order; two patterns are supported (*see warning below on multi-threading*):
 
-1. A Mathcad **program** block (Programming toolbar): create the handle, make however many ``AS_props``/``AS_props_multi`` calls are needed (or ``AS_update`` followed by as many ``AS_get`` calls as needed), and release it with ``AS_free`` at the end, all as sequential statements in one program region.  Recommended when the worksheet just needs one derived result.  
+1. A Mathcad **program** block (Programming toolbar): create the handle, make however many ``AS_props``/``AS_props_multi`` calls are needed (or ``AS_update`` followed by as many ``AS_get`` calls as needed), and release it with ``AS_free`` just before the block's return value, all as sequential statements in one program region.  Save results in local variables before ``AS_free``, so the return value does not use the handle.  This is the recommended pattern for all working worksheets.  
 
-2. One ``AS_factory`` call near the top of a worksheet, referenced by many downstream calls/plots.  Use **Recalculate Worksheet** **(<Ctrl><F9>)** (a full top-to-bottom recalculation in region order, not a partial/incremental recalc) to guarantee the factory call runs before anything that reads the handle.  In this pattern, avoid calling ``AS_free`` from an independent call: nothing guarantees it runs after every reader of the handle.  ``AS_factory`` itself is memoized: recalculating it with the same ``Backend``/``Fluids`` returns the SAME handle rather than rebuilding the backend, so repeatedly recalculating the same call neither leaks state nor pays construction cost again (any phase constraint from a prior ``AS_specify_phase`` call is cleared on reuse, so an edited-away call can't leave it silently in effect; mixture fractions are not reset, since ``AS_set_mole_fractions``/``AS_set_mass_fractions`` is always re-chained after ``AS_factory`` for mixtures anyway).
+2. One ``AS_factory`` call near the top of a worksheet, referenced by many downstream calls/plots.  This pattern is intended only for testing a sequence of Low-Level calls one step at a time before moving it into a program block (see the **Handles are shared** warning below).  Use **Recalculate Worksheet** **(<Ctrl><F9>)** (a full top-to-bottom recalculation in region order, not a partial/incremental recalc) to guarantee the factory call runs before anything that reads the handle.  In this pattern, avoid calling ``AS_free`` from an independent call: nothing guarantees it runs after every reader of the handle.  ``AS_factory`` itself is memoized: recalculating it with the same ``Backend``/``Fluids`` returns the SAME handle rather than rebuilding the backend, so repeatedly recalculating the same call neither leaks state nor pays construction cost again (any phase constraint from a prior ``AS_specify_phase`` call is cleared on reuse, so an edited-away call can't leave it silently in effect; mixture fractions are not reset, since ``AS_set_mole_fractions``/``AS_set_mass_fractions`` is always re-chained after ``AS_factory`` for mixtures anyway).
 
 Examples of both calling patterns are demonstrated below. 
 
 .. warning::
-    In both usage patterns, Mathcad Prime's multi-threading feature **must** be disabled (this the the default state) or unexpected results can occur. Every ``AS_*`` call that touches a handle is internally serialized by the wrapper (one global lock, held for the whole call), so that Low-Level API calls with Mathcad Prime's Multithreaded Calculations setting enabled will not crash.  However, multi-threading should be disabled to avoid unexpected results that can arise from dependency based re-calculations.  A guard is used to ensure that existing abstract states are reused and not duplicated when ``AS_factory`` calls are recalculated.
+    In both usage patterns, Mathcad Prime's multi-threading feature **must** be disabled (this is the default state) or unexpected results can occur. Every ``AS_*`` call that touches a handle is internally serialized by the wrapper (one global lock, held for the whole call), so that Low-Level API calls with Mathcad Prime's Multithreaded Calculations setting enabled will not crash.  However, multi-threading should be disabled to avoid unexpected results that can arise from dependency based re-calculations.  A guard is used to ensure that existing abstract states are reused and not duplicated when ``AS_factory`` calls are recalculated.
+
+.. warning::
+    **Handles are shared.**  Because ``AS_factory`` reuses existing states, every ``AS_factory`` call with the same ``Backend`` and ``Fluids`` returns the **same** handle.  "Same" means exactly the same text: ``"Water"``, ``"water"``, and ``"H2O"`` each get their own handle.  Sharing holds across the whole worksheet, every program block in it, and every other worksheet open in the same Mathcad Prime instance.  Separate Mathcad Prime instances are not affected; each one has its own set of handles.
+
+    Sharing has two effects.  First, an ``AS_free`` call releases the handle for every call that shares it, and any later call that still uses it returns a Custom Error.  Second, everything stored in the handle (its current state point, its mixture fractions, and any phase set by ``AS_specify_phase``) is shared too, with no error to show it.  Two "separate" handles for the same pair are really one state, so updating one changes what the other returns, and any later ``AS_factory`` call with the same pair clears a phase set by ``AS_specify_phase``.  These guidelines avoid both effects:
+
+    * **Pattern 1 (program blocks) is the recommended pattern for all working worksheets.**  Each program block creates its handle, uses it, and frees it before the next region is calculated, so nothing else is still using the handle when ``AS_free`` runs.  Any number of program blocks in one worksheet can use the same ``Backend``/``Fluids`` pair this way, as long as they run one after another.  Use only one ``AS_factory`` call and one ``AS_free`` call per pair in each block.  To work with two state points of the same fluid, update the handle to the first point, save the needed results in local variables, then update it to the second point.
+
+      * **If a block stops on an error** before reaching ``AS_free``, its handle stays open, and the next ``AS_factory`` call with the same pair returns it with that block's last state point and mixture fractions (only a phase set by ``AS_specify_phase`` is cleared).  For that reason, every block that uses a mixture should set its fractions with ``AS_set_mole_fractions``/``AS_set_mass_fractions`` right after ``AS_factory``, and should update the handle to its own state point before reading any results.
+
+      * **A phase envelope** built by ``AS_build_phase_envelope`` also stays with the handle (see the note under that function), so a block that uses one should build it itself, after setting its fractions.  A retained envelope also affects blocks that never build one: their pressure/temperature updates on the mixture use it to decide the phase, and can give wrong results with no error.  If a block that builds a phase envelope stops on an error, fix the error, then close and restart Mathcad Prime before trusting results from any block that uses the same ``Backend``/``Fluids`` pair; restarting releases every handle.
+
+    * **Don't nest program blocks** that use the same ``Backend``/``Fluids`` pair.  A program block, or a user-defined function built from one, must not be called from inside another program block that holds a handle for the same pair: the inner block's ``AS_free`` releases the outer block's handle, and its updates change the outer block's state.
+
+    * **Pattern 2 is intended only for testing** a sequence of Low-Level calls one step at a time before moving it into a program block.  Use only one ``AS_factory`` call per ``Backend``/``Fluids`` pair, and don't use ``AS_free`` with this pattern; the handle is cleaned up when Mathcad Prime closes.
+
+      * If a worksheet builds a phase envelope with pattern 2, removes those regions, and adds a program block for the same ``Backend``/``Fluids`` pair, close and restart Mathcad Prime before using results, as the previous pattern 2 phase envelope will still be attached.
+
+    * **Don't mix the two patterns** for the same ``Backend``/``Fluids`` pair in one worksheet.  A program block's ``AS_free`` also releases the top-level handle from pattern 2, and every later call that uses that handle returns a Custom Error.
+
+    * **Don't use the same** ``Backend``/``Fluids`` **pair in two worksheets open in the same Mathcad Prime instance.**  Open worksheets are calculated independently but share one copy of the CoolProp DLL, so one worksheet can free or change the handle while the other worksheet is still using it.  Open such worksheets in separate Mathcad Prime instances instead.
 
 
 ----
@@ -521,7 +551,7 @@ Where,
 * `Trigger` is unused. Just pass a dummy integer (``0``), or see ``AS_mole_fractions_liquid``'s note on ``Trigger`` for a better choice.
 
 .. note::
-    **Why this is useful:** confirms whether the current point is actually in the two-phase region before calling ``AS_get_sat_liquid``/``AS_get_sat_vapor``/``AS_mole_fractions_liquid``/``AS_mole_fractions_vapor`` rather than relying on those raising a Custom Error (``LOWLEVEL_ERROR``) to find out after the fact.
+    **Why this is useful:** confirms whether the current point is actually in the two-phase region before calling ``AS_get_sat_liquid``/``AS_get_sat_vapor``/``AS_mole_fractions_liquid``/``AS_mole_fractions_vapor``.  Outside that region, ``AS_mole_fractions_liquid``/``AS_mole_fractions_vapor`` raise a Custom Error, but ``AS_get_sat_liquid``/``AS_get_sat_vapor`` may return an invalid value with no error.
 
 
 ----
@@ -529,9 +559,12 @@ Where,
 AS_free
 -------
 
-Releases a Low-Level state handle created by ``AS_factory``.  Calling this function is optional as unreleased handles are automatically cleaned up when Mathcad closes.  It is intended for use as the last statement of a Mathcad program block (see above).::
+Releases a Low-Level state handle created by ``AS_factory``.  Calling this function is optional as unreleased handles are automatically cleaned up when Mathcad closes.  It is intended for use as the last call in a Mathcad program block, just before the block's return value (see above).::
 
     AS_free(Handle)
+
+.. note::
+    ``AS_free`` should only be used as the last call in a program block (pattern 1), just before the block's return value.  Save results in local variables first; the return value must not use the freed handle.  The handle is released for every call that shares it, not just the program block that calls ``AS_free``, so a top-level handle from pattern 2 with the same ``Backend``/``Fluids`` is released too.  See the **Handles are shared** warning above.
 
 
 ----
@@ -646,7 +679,7 @@ Where,
     iPQ \leftarrow AS\_input\_pair\_index("PQ\_INPUTS") \\
     iT \leftarrow AS\_param\_index("T") \\
     i\rho \leftarrow AS\_param\_index("Dmolar") \\
-    h := AS\_update(h,\ iPQ,\ P,\ Q) \\
+    h \leftarrow AS\_update(h,\ iPQ,\ P,\ Q) \\
     Dmolar \leftarrow AS\_get(h,\ i\rho) \\
     T \leftarrow AS\_get(h,\ iT) \\
     AS\_free(h) \\
@@ -773,6 +806,9 @@ Where,
 * `Handle` is a handle returned by ``AS_factory``.
 * `Level` (string) controls how much extra refining is done between traced points: ``"none"`` (**CoolProp's own recommendation**; skips refining), ``"fine"`` (default tolerances; any value other than ``"none"``/``"veryfine"`` behaves the same way), or ``"veryfine"`` (tighter tolerances, more points).
 
+.. note::
+    The traced envelope stays with the handle until it is rebuilt.  Changing the mixture fractions with ``AS_set_mole_fractions``/``AS_set_mass_fractions`` does not clear it, and neither does ``AS_update``.  Pressure/temperature updates on a mixture use a built envelope to decide the phase, so an envelope traced for a different composition can give wrong results with no error.  Call ``AS_build_phase_envelope`` again after any change to the fractions.
+
 
 ----
 
@@ -865,7 +901,7 @@ Where,
 AS_list_handles / AS_list_states
 --------------------------------
 
-An introspection pair (mainly useful for debugging) that lists every Low-Level state currently open anywhere in the worksheet, i.e. every live handle from an ``AS_factory`` call that hasn't been released via ``AS_free`` (or superseded by a later call to ``AS_factory`` with the same Backend/Fluids, per its memoization).::
+An introspection pair (mainly useful for debugging) that lists every Low-Level state currently open in the Mathcad Prime instance (in this worksheet and in any other worksheet open in the same instance), i.e. every live handle from an ``AS_factory`` call that hasn't been released via ``AS_free``.::
 
     AS_list_handles(Trigger)
     AS_list_states(Trigger)
@@ -1129,3 +1165,13 @@ A simple example of a call to ``PropsSI`` using variables with units is,
 
 .. note::
     Technically, if input variables are not "stripped" of units, they will be passed as values in Mathcad's default Base Units, which are SI.  This is compatible with CoolProp's base units of SI and will work.  However, units still have to be applied to the result and units should be stripped explicitely, as shown above since Mathcad allows the Base Units to be changed.  This will guarantee consistency of units between Mathcad and CoolProp.
+
+.. note::
+    For water and steam only, a faster direct IF97 add-in is also available.  See :ref:`mathcadprime` for the download, installation, and a timing comparison with the calls described above.
+
+.. raw:: html
+
+    <div style="width: 100%; height: 2px; background-color: #72727254; margin-top: 2rem; margin-bottom: 0px; display: block; clear: both;"></div>
+    <p style="margin-top: 4px; margin-bottom: 2rem; font-style: italic;">
+        Page Last Updated and verified: 12-06-2026
+    </p>
