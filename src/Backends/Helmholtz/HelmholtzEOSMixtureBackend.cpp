@@ -405,7 +405,7 @@ struct ReplacedCubic
         solve_cubic(c3, c2, c1, c0, N, z[0], z[1], z[2]);
         candidates.insert(candidates.end(), z.begin(), z.begin() + std::clamp(N, 0, 3));
         N = 0;
-        solve_cubic(1, P * (s - 1) - 1, A * P - P * s - P * P * (s - q), -A * P * P + q * P * P * (1 + P), N, z[0], z[1], z[2]);
+        solve_cubic(1, P * (s - 1) - 1, A * P - P * s - P * P * (s - q), -A * P * P - q * P * P * (1 + P), N, z[0], z[1], z[2]);
         for (int i = 0; i < std::clamp(N, 0, 3); ++i) {
             candidates.push_back(P / z.at(i));
         }

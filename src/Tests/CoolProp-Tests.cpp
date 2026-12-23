@@ -12595,6 +12595,7 @@ TEST_CASE("States with a replaced residual model do not share the fluid's supera
             std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", name));
             const double Tc = AS->T_critical();
             const double Tmin = dynamic_cast<HelmholtzEOSMixtureBackend&>(*AS).get_components().at(0).EOS().sat_min_liquid.T;
+            int QS_solved = 0;
             for (const double x : {0.02, 0.3, 0.6, 0.9}) {
                 const double T = Tmin + x * (Tc - Tmin);
                 for (const double Q : {0.2, 0.5, 0.8}) {
@@ -12613,8 +12614,10 @@ TEST_CASE("States with a replaced residual model do not share the fluid's supera
                 } catch (const CoolPropBaseError&) {
                     continue;  // no exact path yet: an error is allowed, another state is not
                 }
+                ++QS_solved;
                 CHECK(AS->T() == Catch::Approx(T).epsilon(1e-6));
             }
+            CHECK(QS_solved >= 1);
         }
     }
     SECTION("neither an -SRK state nor a non-unit fraction builds the fluid's caloric curves") {

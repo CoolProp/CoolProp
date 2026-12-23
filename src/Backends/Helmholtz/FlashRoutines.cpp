@@ -5438,7 +5438,11 @@ void FlashRoutines::HS_flash(HelmholtzEOSMixtureBackend& HEOS) {
             } catch (...) {  // NOLINT(bugprone-empty-catch) -- treat as "no superancillary"
             }
         }
-        if (!hs_disabled_na && HEOS.is_pure_or_pseudopure && !superanc_available) {
+        // Nor may a replaced model with no saturation curve at all (Xiang-Deiters, COO-249): the
+        // legacy path below solves the saturation states itself.  SRK and PR have their exact dome.
+        const EquationOfState& EOS0 = HEOS.get_components().at(0).EOS();
+        const bool replaced_without_dome = EOS0.residual_replaced() && !(HEOS.is_pure() && EOS0.alphar.cubic.enabled);
+        if (!hs_disabled_na && HEOS.is_pure_or_pseudopure && !superanc_available && !replaced_without_dome) {
             const double h_t = HEOS._hmolar, s_t = HEOS._smolar;
             bool ok = false;
             try {
