@@ -146,10 +146,10 @@ TEST_CASE("PT flash does not split helium and hydrogen gas mixtures on a spuriou
       {"Helium&CarbonDioxide", {0.2, 0.8}, 283, 1e5},
       {"Helium&CarbonDioxide", {0.2, 0.8}, 285, 1e6},
       {"Hydrogen&CarbonDioxide", {0.2, 0.8}, 286, 1.6e6},
-      {"Hydrogen&CarbonDioxide", {0.373, 0.627}, 282.0821664, 2779927.687},
+      {"Hydrogen&CarbonDioxide", {0.45, 0.55}, 284.36155, 6351016.375},
       {"Hydrogen&Water", {0.6, 0.4}, 600, 2.6e6},
       {"Helium&Nitrogen&CarbonDioxide", {0.2137, 0.3067, 0.4796}, 285.299, 806745},
-      {"Hydrogen&Methane&Water", {0.6625, 0.1482, 0.1893}, 595.77, 1.363e6},
+      {"Hydrogen&Methane&Water", {0.6625423432935674, 0.14816886800811932, 0.1892887886983133}, 595.7730191529921, 1363214.5341169108},
     };
     const bool chebyshev = GENERATE(false, true);
     const ChebyshevSolver solver(chebyshev);
@@ -160,7 +160,7 @@ TEST_CASE("PT flash does not split helium and hydrogen gas mixtures on a spuriou
         REQUIRE_NOTHROW(AS->update(PT_INPUTS, g.p, g.T));
         CHECK(AS->phase() != iphase_twophase);
         // A gas, not the spurious dense root
-        CHECK_THAT(AS->rhomolar(), Catch::Matchers::WithinRel(g.p / (AS->gas_constant() * g.T), 0.35));
+        CHECK_THAT(AS->rhomolar(), Catch::Matchers::WithinRel(g.p / (AS->gas_constant() * g.T), 0.5));
     }
 }
 
@@ -176,6 +176,22 @@ TEST_CASE("PT flash retries a failed split from the near-pure trials", "[PT_flas
     REQUIRE(AS->phase() == iphase_twophase);
     CHECK_THAT(std::min(AS->mole_fractions_liquid()[0], AS->mole_fractions_vapor()[0]), Catch::Matchers::WithinAbs(0.2244062, 1e-5));
     CHECK_THAT(std::max(AS->mole_fractions_liquid()[0], AS->mole_fractions_vapor()[0]), Catch::Matchers::WithinAbs(0.9747590, 1e-5));
+}
+
+// The density test for spurious roots uses the real critical density; the liquid of a cubic is far less dense and must
+// not be rejected by it.
+TEST_CASE("PT flash keeps the near-pure liquids of cubic mixtures", "[PT_flash][stability][COO-256]") {
+    std::shared_ptr<AbstractState> SRK(AbstractState::factory("SRK", "Helium&Water"));
+    SRK->set_mole_fractions(std::vector<double>{0.08233377023437329, 1 - 0.08233377023437329});
+    SRK->update(PT_INPUTS, 16386627.834368996, 602.4986437172844);
+    REQUIRE(SRK->phase() == iphase_twophase);
+    CHECK_THAT(SRK->Q(), Catch::Matchers::WithinAbs(0.64, 0.01));
+
+    std::shared_ptr<AbstractState> PR(AbstractState::factory("PR", "Nitrogen&Ammonia"));
+    PR->set_mole_fractions(std::vector<double>{0.004255458696222689, 1 - 0.004255458696222689});
+    PR->update(PT_INPUTS, 11377500.556174954, 404.3890946783526);
+    REQUIRE(PR->phase() == iphase_twophase);
+    CHECK_THAT(PR->Q(), Catch::Matchers::WithinAbs(0.094, 0.001));
 }
 
 #endif

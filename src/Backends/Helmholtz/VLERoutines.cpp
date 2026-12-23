@@ -2294,16 +2294,18 @@ static CoolPropDbl solve_trial_rho_warm(HelmholtzEOSMixtureBackend& phase, CoolP
     return rg;
 }
 
-// Guards the near-pure trials against spurious density roots.  The equations of state of CO2, water and methane have
+// Guards the near-pure trials against spurious density roots.  The equations of state of CO2, water, methane, propane have
 // mechanically stable roots near rho_c well below Tc (CO2: 1.03 to 1.07 rho_c around 0.93 Tc), inside the two-phase loop,
 // with an absurdly low fugacity: a near-pure trial that lands there "finds" a split in an ordinary gas (He/CO2 at 283 K,
 // 1 bar) with 1e-300 helium in the "liquid", and its Gibbs energy is even lower than that of the gas.  A pure component
 // below its Tc has no phase between its saturated densities, estimated with Guggenheim's corresponding-states equation,
 // rho/rho_c = 1 + 0.75 (1-Tr) +- 1.75 (1-Tr)^(1/3); for the liquid it exceeds the real one by at most 5 % for Ne, Ar, N2,
 // CH4, CO2, water, propane and decane between 0.5 Tc and 0.999 Tc.  Halfway from rho_c to them leaves room for metastable
-// states.  True for a mixture that is not nearly pure (below 99 %), and above Tc.
+// states.  True for a mixture that is not nearly pure (below 99 %), above Tc, and for a cubic,
+// which has no such roots and whose saturated and critical densities are not those of the real fluid.
 bool StabilityRoutines::plausible_near_pure_density(const HelmholtzEOSMixtureBackend& HEOS, const std::vector<CoolPropDbl>& w, CoolPropDbl T,
                                                     CoolPropDbl rho, bool liquid_only) {
+    if (!HEOS.can_have_spurious_density_roots()) return true;
     const auto it = std::max_element(w.begin(), w.end());
     if (it == w.end() || !(*it > 0.99)) return true;
     const auto i = static_cast<std::size_t>(it - w.begin());
