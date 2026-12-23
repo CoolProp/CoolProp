@@ -133,4 +133,49 @@ TEST_CASE("PT flash keeps the helium + methane split found through a Wilson tria
     }
 }
 
+// CO2 and water have spurious, mechanically stable density roots near rho_c below Tc, with a very low fugacity.  A near-pure
+// trial that accepts one "finds" a split with 1e-20 to 1e-300 helium in the "liquid" of an ordinary gas.
+TEST_CASE("PT flash does not split helium and hydrogen gas mixtures on a spurious density root", "[PT_flash][stability][COO-256]") {
+    struct Gas
+    {
+        const char* fluids;
+        std::vector<double> z;
+        double T, p;
+    };
+    const std::vector<Gas> gases = {
+      {"Helium&CarbonDioxide", {0.2, 0.8}, 283, 1e5},
+      {"Helium&CarbonDioxide", {0.2, 0.8}, 285, 1e6},
+      {"Hydrogen&CarbonDioxide", {0.2, 0.8}, 286, 1.6e6},
+      {"Hydrogen&CarbonDioxide", {0.373, 0.627}, 282.0821664, 2779927.687},
+      {"Hydrogen&Water", {0.6, 0.4}, 600, 2.6e6},
+      {"Helium&Nitrogen&CarbonDioxide", {0.2137, 0.3067, 0.4796}, 285.299, 806745},
+      {"Hydrogen&Methane&Water", {0.6625, 0.1482, 0.1893}, 595.77, 1.363e6},
+    };
+    const bool chebyshev = GENERATE(false, true);
+    const ChebyshevSolver solver(chebyshev);
+    for (const auto& g : gases) {
+        CAPTURE(chebyshev, g.fluids, g.T, g.p);
+        std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", g.fluids));
+        AS->set_mole_fractions(g.z);
+        REQUIRE_NOTHROW(AS->update(PT_INPUTS, g.p, g.T));
+        CHECK(AS->phase() != iphase_twophase);
+        // A gas, not the spurious dense root
+        CHECK_THAT(AS->rhomolar(), Catch::Matchers::WithinRel(g.p / (AS->gas_constant() * g.T), 0.35));
+    }
+}
+
+// The Wilson trial finds this mid-dome instability but hands over a start from which no split converges; only the retry
+// from the near-pure trials does.
+TEST_CASE("PT flash retries a failed split from the near-pure trials", "[PT_flash][stability][COO-256]") {
+    const bool chebyshev = GENERATE(false, true);
+    const ChebyshevSolver solver(chebyshev);
+    CAPTURE(chebyshev);
+    std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", "Helium&Argon"));
+    AS->set_mole_fractions(std::vector<double>{0.6, 0.4});
+    REQUIRE_NOTHROW(AS->update(PT_INPUTS, 760e6, 151));
+    REQUIRE(AS->phase() == iphase_twophase);
+    CHECK_THAT(std::min(AS->mole_fractions_liquid()[0], AS->mole_fractions_vapor()[0]), Catch::Matchers::WithinAbs(0.2244062, 1e-5));
+    CHECK_THAT(std::max(AS->mole_fractions_liquid()[0], AS->mole_fractions_vapor()[0]), Catch::Matchers::WithinAbs(0.9747590, 1e-5));
+}
+
 #endif

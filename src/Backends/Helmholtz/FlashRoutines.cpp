@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <utility>
 #include "CoolProp/CoolProp.h"
 #include "HelmholtzEOSMixtureBackend.h"
 #include "HelmholtzEOSBackend.h"
@@ -326,6 +327,10 @@ void FlashRoutines::PT_flash_mixtures(HelmholtzEOSMixtureBackend& HEOS) {
                 if (ValidNumber(b) && b > 0 && b < 1) o.beta = b;
             }
             CoolProp::SaturationSolvers::PTflash_twophase solver(HEOS, o);
+            auto plausible_phases = [&]() -> bool {
+                return StabilityRoutines::plausible_near_pure_density(HEOS, o.x, o.T, o.rhomolar_liq, false)
+                       && StabilityRoutines::plausible_near_pure_density(HEOS, o.y, o.T, o.rhomolar_vap, false);
+            };
             // Verify a split before publishing it (used by the speculative Wilson-seeded path and by the
             // recovery of a genuine instability below): a non-trivial spread, material balance, both
             // phases at the target pressure, and equal fugacities to `tol`.
@@ -348,6 +353,8 @@ void FlashRoutines::PT_flash_mixtures(HelmholtzEOSMixtureBackend& HEOS) {
                     for (std::size_t i = 0; i < o.z.size(); ++i)
                         spread = std::max(spread, std::abs(o.x[i] - o.y[i]));
                     if (!(spread >= std::max(1e-6, tol))) return false;
+                    // A nearly pure phase on a spurious density root of its main component balances fugacities too
+                    if (!plausible_phases()) return false;
                     // Material balance: the accepted (x, y, beta) must reconstruct the feed,
                     // z_i = (1-beta)*x_i + beta*y_i, for EVERY component.  Equal fugacities and
                     // phase-pressure consistency do not imply this on the loose recovery path,
@@ -411,8 +418,8 @@ void FlashRoutines::PT_flash_mixtures(HelmholtzEOSMixtureBackend& HEOS) {
                         const CoolProp::ScopedImposedPhase freeV(*HEOS.SatV, iphase_not_imposed);
                         CoolProp::SaturationSolvers::successive_substitution_guessrho(HEOS, xr, yr, rL, rV, o.z, 80, 1e-11);
                     }
-                    o.x = xr;
-                    o.y = yr;
+                    o.x = std::move(xr);
+                    o.y = std::move(yr);
                     o.rhomolar_liq = rL;
                     o.rhomolar_vap = rV;
                     o.beta = seeded_beta(o);
@@ -552,7 +559,8 @@ void FlashRoutines::PT_flash_mixtures(HelmholtzEOSMixtureBackend& HEOS) {
                         // phase density solve" for Amarillo natural gas at ~180 K, 5-10 MPa), treat it like a
                         // non-converged split -- recover or fall back to single phase -- rather than throw where
                         // the flash used to answer.  Only the feed's root or that of the trial which found the
-                        // instability counts as guard-dependent; any other split-solver failure still throws,
+                        // instability counts as guard-dependent; any other split-solver failure still throws
+                        // (unless the near-pure trials of split_from_near_pure lead to a split),
                         // except on the path below.  A flash-first instability the trial search cannot reproduce
                         // is EXTRA whatever the failure: without flash-first the flash would have answered single
                         // phase here, so recover or fall back rather than throw.  o.nonconvergence is that of the
@@ -584,6 +592,8 @@ void FlashRoutines::PT_flash_mixtures(HelmholtzEOSMixtureBackend& HEOS) {
                     }
                 }
             }
+            // The split solver can slide onto a spurious root from a sound near-pure trial (H2/CO2 at 282.1 K, 2.8 MPa)
+            if (do_twophase && stability_tester.unstable_by_iterating_trial() && !plausible_phases()) do_twophase = false;
         }
 
         if (do_twophase) {

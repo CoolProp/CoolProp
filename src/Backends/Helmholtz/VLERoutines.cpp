@@ -2294,6 +2294,27 @@ static CoolPropDbl solve_trial_rho_warm(HelmholtzEOSMixtureBackend& phase, CoolP
     return rg;
 }
 
+// Guards the near-pure trials against spurious density roots.  The equations of state of CO2, water and methane have
+// mechanically stable roots near rho_c well below Tc (CO2: 1.03 to 1.07 rho_c around 0.93 Tc), inside the two-phase loop,
+// with an absurdly low fugacity: a near-pure trial that lands there "finds" a split in an ordinary gas (He/CO2 at 283 K,
+// 1 bar) with 1e-300 helium in the "liquid", and its Gibbs energy is even lower than that of the gas.  A pure component
+// below its Tc has no phase between its saturated densities, estimated with Guggenheim's corresponding-states equation,
+// rho/rho_c = 1 + 0.75 (1-Tr) +- 1.75 (1-Tr)^(1/3); for the liquid it exceeds the real one by at most 5 % for Ne, Ar, N2,
+// CH4, CO2, water, propane and decane between 0.5 Tc and 0.999 Tc.  Halfway from rho_c to them leaves room for metastable
+// states.  True for a mixture that is not nearly pure (below 99 %), and above Tc.
+bool StabilityRoutines::plausible_near_pure_density(const HelmholtzEOSMixtureBackend& HEOS, const std::vector<CoolPropDbl>& w, CoolPropDbl T,
+                                                    CoolPropDbl rho, bool liquid_only) {
+    const auto it = std::max_element(w.begin(), w.end());
+    if (it == w.end() || !(*it > 0.99)) return true;
+    const auto i = static_cast<std::size_t>(it - w.begin());
+    const double Tc = HEOS.get_fluid_constant(i, iT_critical), rhoc = HEOS.get_fluid_constant(i, irhomolar_critical);
+    if (!(T < Tc) || !ValidNumber(rhoc) || !(rhoc > 0)) return true;
+    const double theta = 1 - T / Tc, mean = 0.75 * theta, half_width = 1.75 * std::cbrt(theta);
+    const bool liquid = rho > rhoc * (1 + 0.5 * (mean + half_width));
+    const bool vapor = rho < rhoc * (1 + 0.5 * (mean - half_width));
+    return liquid || (vapor && !liquid_only);
+}
+
 // True if every trial mole number Y_i is finite.  The TPD updates take exp(d_i - ln phi_i(y));
 // at a spurious density root ln phi_i can be O(1e4) (e.g. the deep alpha^r well near delta ~ 1
 // of GERG-2008 methane/ethane at 162.6 K, 12.2 MPa), and a GDEM extrapolation (factor up to 19)
@@ -2635,7 +2656,8 @@ void StabilityRoutines::StabilityEvaluationClass::check_stability_michelsen() {
         // global search can hand it a metastable vapor-like root (SRK near-pure water at 298 K, 5 bar:
         // ~225 mol/m3), whose fugacities pull the trial straight back to the feed.  Evaluating a
         // trial at a root other than its lowest-Gibbs one can only RAISE tm, so this start can at
-        // worst miss an instability (the vapor-like trials cover that side), never invent one.
+        // worst miss an instability (the vapor-like trials cover that side), never invent one -- provided
+        // the root is a physical one, see plausible_near_pure_density.
         CoolPropDbl rho_warm = -1;
         const bool ideal_gas_start = trials[t].near_pure && trials[t].vapor_like;
         const bool liquid_start = trials[t].near_pure && !trials[t].vapor_like;
@@ -2689,7 +2711,7 @@ void StabilityRoutines::StabilityEvaluationClass::check_stability_michelsen() {
                 if (liquid_start && rho_warm < 0) {
                     try {
                         const CoolPropDbl rl = HEOS.SatV->solver_rho_Tp(the_T, the_p);  // liquid imposed above
-                        if (ValidNumber(rl) && rl > 0) rho_warm = rl;
+                        if (ValidNumber(rl) && rl > 0 && StabilityRoutines::plausible_near_pure_density(HEOS, y_norm, the_T, rl, true)) rho_warm = rl;
                     } catch (const CoolProp::CoolPropBaseError&) {  // NOLINT(bugprone-empty-catch)
                         // no liquid root: fall back to the guarded global solve below
                     }
@@ -2698,6 +2720,13 @@ void StabilityRoutines::StabilityEvaluationClass::check_stability_michelsen() {
                     solve_trial_rho_warm(*HEOS.SatV, the_T, the_p, rho_warm, true, &_trial_guard_replaced);
                 } catch (...) {
                     ss_decided = true;
+                    break;
+                }
+
+                // Also later on, and in the light trial, an iterating trial can drift to a spurious root of a nearly pure
+                // component.  Abandon it there: no evidence of instability.
+                if (trials[t].iterate && !StabilityRoutines::plausible_near_pure_density(HEOS, y_norm, the_T, rho_warm, false)) {
+                    ss_decided = ss_stable = true;
                     break;
                 }
 
@@ -2834,6 +2863,11 @@ void StabilityRoutines::StabilityEvaluationClass::check_stability_michelsen() {
         bool trial_unstable = false;
         bool trial_ok = minimize_tpd(Y, ln_f_z, the_T, the_p, trial_unstable, trials[t].iterate ? rho_warm : -1);
         if (!trial_ok && !trials[t].near_pure) any_uncertain = true;  // could not conclude this trial -> not a clean "stable"
+        if (trial_ok && trial_unstable && trials[t].iterate) {
+            // SatV is at the state the minimizer ended on
+            trial_unstable =
+              StabilityRoutines::plausible_near_pure_density(HEOS, HEOS.SatV->get_mole_fractions(), the_T, HEOS.SatV->rhomolar(), false);
+        }
         if (trial_ok) {
             if (trial_unstable) {
                 _stable = false;

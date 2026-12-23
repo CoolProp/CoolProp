@@ -363,6 +363,13 @@ recorded history of finished or abandoned work were dropped (they remain in
   feed), and stopping before the minimizer.  Detection is not enough: check that the
   split solver converges from the trial.  Test against tie-lines traced without a
   flash (`CoolProp-Tests-HeliumPTFlash.cpp`); a QT flash misses most He/Ar dew points.
+- **A lower Gibbs energy does not prove a new split is real** (COO-256).
+  CO2, water and methane have mechanically stable, spurious density roots at
+  1.0 to 1.13 rho_c well below Tc with an absurdly low fugacity.  A near-pure trial
+  that lands on one splits an ordinary gas (He/CO2 at 283 K, 1 bar), balances
+  fugacities and pressures, and lowers G.  A before/after sweep judged on G scored
+  these as gains.  Judge new splits on the density of any phase that is over 99 %
+  pure (`plausible_near_pure_density`), and include low-pressure gas in the sweep.
 
 ## Fluid data, superancillaries and transport
 
