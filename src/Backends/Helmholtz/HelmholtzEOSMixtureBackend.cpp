@@ -41,6 +41,7 @@
 #include "MixtureParameters.h"
 #include "CoolProp/expression/ExpressionCorrelation.h"
 #include "ChebDensitySolver.h"
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <list>
@@ -4958,7 +4959,20 @@ class L0CurveTracer : public FuncWrapper1DWithDeriv
                         // caused by poor low-temperature behavior
                         continue;
                     } else {
-                        theta = Brent(this, theta_last - M_PI / 3.5, theta_last + M_PI / 3.5, DBL_EPSILON, 1e-10, 100);
+                        try {
+                            theta = Brent(this, theta_last - M_PI / 3.5, theta_last + M_PI / 3.5, DBL_EPSILON, 1e-10, 100);
+                        } catch (const std::exception& e) {
+                            // No sign change of L1* in the window.  Once a critical point is found,
+                            // stop tracing and keep it rather than throw it away (COO-156: R452C).
+                            if (N_critical_points == 0) {
+                                throw;
+                            }
+                            if (debug) {
+                                std::cout << "L1* tracer: U-turn re-bracket failed after " << N_critical_points
+                                          << " critical point(s); stopping: " << e.what() << '\n';
+                            }
+                            break;
+                        }
                     }
                 }
             }
@@ -4982,11 +4996,32 @@ class L0CurveTracer : public FuncWrapper1DWithDeriv
             // Only enabled if find_critical_points is true (the default)
             if (i > 0 && M1 * M1_last < 0 && find_critical_points) {
                 double rhomolar = HEOS.rhomolar_reducing() * (delta + delta_new) / 2.0, T = HEOS.T_reducing() / ((tau + tau_new) / 2.0);
-                CoolProp::CriticalState crit = HEOS.calc_critical_point(rhomolar, T);
-                critical_points.push_back(crit);
-                N_critical_points++;
+                CoolProp::CriticalState crit;
+                try {
+                    crit = HEOS.calc_critical_point(rhomolar, T);
+                } catch (const std::exception& e) {
+                    // Same rule as the U-turn above (R503 fails here far along the contour).  The
+                    // trace then ends silently: a stable point beyond this crossing is not found.
+                    if (N_critical_points == 0) {
+                        throw;
+                    }
+                    if (debug) {
+                        std::cout << "L1* tracer: critical point solve failed at a later crossing; stopping: " << e.what() << '\n';
+                    }
+                    break;
+                }
+                // A failed Newton step leaves theta unchanged, so the trace can cross M1* = 0 twice
+                // next to one critical point (R452C); record it once.
+                const bool already_found = std::any_of(critical_points.begin(), critical_points.end(), [&crit](const CoolProp::CriticalState& c) {
+                    return std::abs(c.T - crit.T) <= 1e-8 * crit.T && std::abs(c.rhomolar - crit.rhomolar) <= 1e-8 * crit.rhomolar;
+                });
+                if (!already_found) {
+                    critical_points.push_back(crit);
+                    N_critical_points++;
+                }
                 if (debug) {
-                    std::cout << HEOS.get_mole_fractions()[0] << " " << crit.rhomolar << " " << crit.T << " " << p_MPa << '\n';
+                    std::cout << HEOS.get_mole_fractions().at(0) << " " << crit.rhomolar << " " << crit.T << " " << p_MPa
+                              << (already_found ? " (again)" : "") << '\n';
                 }
             }
 
