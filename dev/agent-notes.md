@@ -351,6 +351,26 @@ recorded history of finished or abandoned work were dropped (they remain in
   a pure-R32/pure-R1234yf "split").  Measure with a sweep over many
   mixtures, not the six blends a fix was tuned on: a threshold rule fitted
   on six blends recovered only half the misses over 203.
+- **Wilson K-factors say nothing about helium** (COO-256).
+  Far above Tc the Wilson "vapor pressure" levels off at `pc*exp(5.373*(1+omega))`,
+  6 MPa for helium: K_He = 1.7 in argon at 129.9 K, 3.27 MPa, against about 42 from
+  the EOS.  Do not gate anything for such a pair on Wilson K, ratios included.  With a
+  critical-temperature ratio above 8 the stability test also runs near-pure trials of
+  the lightest and the heaviest component, AFTER the Wilson ones: running them first
+  was faster but lost He/CH4 splits and published higher-Gibbs ones.  Three things each cost detections
+  there: an ideal-gas density start at hundreds of MPa (add the covolume), GDEM right
+  after the first substitution step from a pure start (it throws the trial onto the
+  feed), and stopping before the minimizer.  Detection is not enough: check that the
+  split solver converges from the trial.  Test against tie-lines traced without a
+  flash (`CoolProp-Tests-HeliumPTFlash.cpp`); a QT flash misses most He/Ar dew points.
+- **A lower Gibbs energy does not prove a new split is real** (COO-256).
+  CO2, water, methane and propane have mechanically stable, spurious density roots at
+  1.0 to 1.13 rho_c well below Tc with an absurdly low fugacity.  A near-pure trial
+  that lands on one splits an ordinary gas (He/CO2 at 283 K, 1 bar), balances
+  fugacities and pressures, and lowers G.  A before/after sweep judged on G scored
+  these as gains.  Judge new splits on the density of any phase that is over 99 %
+  pure (`plausible_near_pure_density`), and include low-pressure gas in the sweep.
+  The band is for real fluids: SRK/PR liquids fall inside it, so cubics skip it.
 
 ## Fluid data, superancillaries and transport
 

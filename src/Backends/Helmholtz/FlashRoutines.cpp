@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <utility>
 #include "CoolProp/CoolProp.h"
 #include "HelmholtzEOSMixtureBackend.h"
 #include "HelmholtzEOSBackend.h"
@@ -326,6 +327,10 @@ void FlashRoutines::PT_flash_mixtures(HelmholtzEOSMixtureBackend& HEOS) {
                 if (ValidNumber(b) && b > 0 && b < 1) o.beta = b;
             }
             CoolProp::SaturationSolvers::PTflash_twophase solver(HEOS, o);
+            auto plausible_phases = [&]() -> bool {
+                return StabilityRoutines::plausible_near_pure_density(HEOS, o.x, o.T, o.rhomolar_liq, false)
+                       && StabilityRoutines::plausible_near_pure_density(HEOS, o.y, o.T, o.rhomolar_vap, false);
+            };
             // Verify a split before publishing it (used by the speculative Wilson-seeded path and by the
             // recovery of a genuine instability below): a non-trivial spread, material balance, both
             // phases at the target pressure, and equal fugacities to `tol`.
@@ -348,6 +353,8 @@ void FlashRoutines::PT_flash_mixtures(HelmholtzEOSMixtureBackend& HEOS) {
                     for (std::size_t i = 0; i < o.z.size(); ++i)
                         spread = std::max(spread, std::abs(o.x[i] - o.y[i]));
                     if (!(spread >= std::max(1e-6, tol))) return false;
+                    // A nearly pure phase on a spurious density root of its main component balances fugacities too
+                    if (!plausible_phases()) return false;
                     // Material balance: the accepted (x, y, beta) must reconstruct the feed,
                     // z_i = (1-beta)*x_i + beta*y_i, for EVERY component.  Equal fugacities and
                     // phase-pressure consistency do not imply this on the loose recovery path,
@@ -387,6 +394,91 @@ void FlashRoutines::PT_flash_mixtures(HelmholtzEOSMixtureBackend& HEOS) {
                 } catch (const CoolProp::CoolPropBaseError&) {
                     return false;
                 }
+            };
+            // Refine a split by successive substitution from (xr, yr, rL, rV) and leave it in o.  True if it verifies.
+            auto recover_split = [&](std::vector<CoolPropDbl> xr, std::vector<CoolPropDbl> yr, CoolPropDbl rL, CoolPropDbl rV) -> bool {
+                bool found = false;
+                try {
+                    // Densities: the stability trial's guarded roots when it recorded them; otherwise a
+                    // guarded cold solve -- the plain global solver can return the unstable middle root
+                    // for a water-rich liquid (GitHub #3448), from which the refinement diverges.
+                    if (!(rL > 0)) {
+                        HEOS.SatL->set_mole_fractions(xr);
+                        rL = CoolProp::SaturationSolvers::solve_rho_Tp_global_stable(*HEOS.SatL, o.T, o.p);
+                    }
+                    if (!(rV > 0)) {
+                        HEOS.SatV->set_mole_fractions(yr);
+                        rV = CoolProp::SaturationSolvers::solve_rho_Tp_global_stable(*HEOS.SatV, o.T, o.p);
+                    }
+                    {
+                        // Neither phase's branch is imposed during the refinement: the "vapor" of a
+                        // liquid-liquid split (a dense CO2-rich phase over water at 290 K, 5.8 MPa) would
+                        // otherwise be forced onto SatV's gas branch and the SS diverge.  Restored after.
+                        const CoolProp::ScopedImposedPhase freeL(*HEOS.SatL, iphase_not_imposed);
+                        const CoolProp::ScopedImposedPhase freeV(*HEOS.SatV, iphase_not_imposed);
+                        CoolProp::SaturationSolvers::successive_substitution_guessrho(HEOS, xr, yr, rL, rV, o.z, 80, 1e-11);
+                    }
+                    o.x = std::move(xr);
+                    o.y = std::move(yr);
+                    o.rhomolar_liq = rL;
+                    o.rhomolar_vap = rV;
+                    o.beta = seeded_beta(o);
+                    if (ValidNumber(o.beta) && o.beta > 0 && o.beta < 1) {
+                        // Second try of the second-order solver, from the refined split.  Successive substitution
+                        // is slow where the phases are alike (He/Ar gas-gas equilibrium at 193 K, 821 MPa: 80 steps
+                        // leave 6e-4 to 2e-2 in x), but it ends close enough for the solver, which went astray
+                        // from the raw trial (COO-256).  If this fails, the refined split itself is judged, as before.
+                        const std::vector<CoolPropDbl> x_ss = o.x, y_ss = o.y;
+                        const CoolPropDbl beta_ss = o.beta;
+                        o.rho_warm_liq_seed = rL;
+                        o.rho_warm_vap_seed = rV;
+                        try {
+                            CoolProp::SaturationSolvers::PTflash_twophase polish(HEOS, o);
+                            polish.solve();
+                            found = o.beta > 0 && o.beta < 1 && verify_split(1e-7);
+                        } catch (const CoolProp::CoolPropBaseError&) {
+                            found = false;
+                        }
+                        if (!found) {
+                            o.x = x_ss;
+                            o.y = y_ss;
+                            o.rhomolar_liq = rL;
+                            o.rhomolar_vap = rV;
+                            o.beta = beta_ss;
+                            found = verify_split(1e-4);
+                        }
+                    }
+                } catch (const CoolProp::CoolPropBaseError&) {
+                    found = false;  // the recovery itself failed
+                }
+                return found;
+            };
+            // Last resort for a feed with very different critical temperatures (COO-256): no split converged from the
+            // trial that found the instability, typically a Wilson trial that starts next to the feed and exits barely
+            // below tm = 0 (He/Ar at 151 K, 760 MPa, mid-dome).  Start again from the iterating near-pure trials.
+            auto split_from_near_pure = [&]() -> bool {
+                if (!stability_tester.iterating_trials_untried()) return false;
+                std::vector<double> xt, yt;
+                double rLt = -1, rVt = -1;
+                try {
+                    stability_tester.set_iterating_trials_only(true);
+                    if (stability_tester.is_stable()) return false;
+                    stability_tester.get_liq(xt, rLt);
+                    stability_tester.get_vap(yt, rVt);
+                    o.x = xt;
+                    o.y = yt;
+                    o.rhomolar_liq = rLt;
+                    o.rhomolar_vap = rVt;
+                    o.beta = 0.5;
+                    o.rho_warm_liq_seed = rLt;
+                    o.rho_warm_vap_seed = rVt;
+                    CoolProp::SaturationSolvers::PTflash_twophase retry(HEOS, o);
+                    retry.solve();
+                    if (o.beta > 0 && o.beta < 1 && verify_split(1e-7)) return true;
+                } catch (const CoolProp::CoolPropBaseError&) {
+                    if (xt.empty() || yt.empty()) return false;  // the stability test itself failed
+                }
+                return recover_split(xt, yt, rLt, rVt);
             };
             if (wilson_seeded) {
                 // The recovery split is speculative (the stability test said "stable"): accept it only
@@ -467,24 +559,23 @@ void FlashRoutines::PT_flash_mixtures(HelmholtzEOSMixtureBackend& HEOS) {
                         // phase density solve" for Amarillo natural gas at ~180 K, 5-10 MPa), treat it like a
                         // non-converged split -- recover or fall back to single phase -- rather than throw where
                         // the flash used to answer.  Only the feed's root or that of the trial which found the
-                        // instability counts as guard-dependent; any other split-solver failure still throws,
+                        // instability counts as guard-dependent; any other split-solver failure still throws
+                        // (unless the near-pure trials of split_from_near_pure lead to a split),
                         // except on the path below.  A flash-first instability the trial search cannot reproduce
                         // is EXTRA whatever the failure: without flash-first the flash would have answered single
                         // phase here, so recover or fall back rather than throw.  o.nonconvergence is that of the
                         // last solve attempted (the retry when one ran).
                         const bool beyond_baseline = use_flash_first_split || stability_tester.unstable_beyond_baseline();
                         if (!o.nonconvergence && !beyond_baseline) {
-                            throw;
-                        }
-                        // Recovery, paid only by a flash whose split failed the gate: the stability test
-                        // PROVED instability (tm < 0), but the second-order solver started from its trial (or from
-                        // the flash-first split, which is then what gets refined) collapsed to the trivial root or
-                        // stalled -- seen for a near-pure water liquid out of CO2 (CO2/H2O 99/1 at 272.7 K, 6.1 MPa:
-                        // converged to x == y).  Refine the stability trial by successive substitution and publish
-                        // it only if it verifies, at the same recovery tolerance as the Wilson-seeded path;
-                        // otherwise single phase, as before.
-                        do_twophase = false;
-                        try {
+                            if (!split_from_near_pure()) throw;
+                        } else {
+                            // Recovery, paid only by a flash whose split failed the gate: the stability test
+                            // PROVED instability (tm < 0), but the second-order solver started from its trial (or from
+                            // the flash-first split, which is then what gets refined) collapsed to the trivial root or
+                            // stalled -- seen for a near-pure water liquid out of CO2 (CO2/H2O 99/1 at 272.7 K, 6.1 MPa:
+                            // converged to x == y).  Refine the stability trial by successive substitution and publish
+                            // it only if it verifies, at the same recovery tolerance as the Wilson-seeded path;
+                            // otherwise single phase, as before.
                             std::vector<CoolPropDbl> xr, yr;
                             CoolPropDbl rL = -1, rV = -1;
                             if (use_flash_first_split) {
@@ -496,37 +587,13 @@ void FlashRoutines::PT_flash_mixtures(HelmholtzEOSMixtureBackend& HEOS) {
                                 stability_tester.get_liq(xr, rL);
                                 stability_tester.get_vap(yr, rV);
                             }
-                            // Densities: the stability trial's guarded roots when it recorded them; otherwise a
-                            // guarded cold solve -- the plain global solver can return the unstable middle root
-                            // for a water-rich liquid (GitHub #3448), from which the refinement diverges.
-                            if (!(rL > 0)) {
-                                HEOS.SatL->set_mole_fractions(xr);
-                                rL = CoolProp::SaturationSolvers::solve_rho_Tp_global_stable(*HEOS.SatL, o.T, o.p);
-                            }
-                            if (!(rV > 0)) {
-                                HEOS.SatV->set_mole_fractions(yr);
-                                rV = CoolProp::SaturationSolvers::solve_rho_Tp_global_stable(*HEOS.SatV, o.T, o.p);
-                            }
-                            {
-                                // Neither phase's branch is imposed during the refinement: the "vapor" of a
-                                // liquid-liquid split (a dense CO2-rich phase over water at 290 K, 5.8 MPa) would
-                                // otherwise be forced onto SatV's gas branch and the SS diverge.  Restored after.
-                                const CoolProp::ScopedImposedPhase freeL(*HEOS.SatL, iphase_not_imposed);
-                                const CoolProp::ScopedImposedPhase freeV(*HEOS.SatV, iphase_not_imposed);
-                                CoolProp::SaturationSolvers::successive_substitution_guessrho(HEOS, xr, yr, rL, rV, o.z, 80, 1e-11);
-                            }
-                            o.x = xr;
-                            o.y = yr;
-                            o.rhomolar_liq = rL;
-                            o.rhomolar_vap = rV;
-                            o.beta = seeded_beta(o);
-                            do_twophase = ValidNumber(o.beta) && o.beta > 0 && o.beta < 1 && verify_split(1e-4);
-                        } catch (const CoolProp::CoolPropBaseError&) {
-                            do_twophase = false;  // recovery itself failed: single phase, as before
+                            do_twophase = recover_split(xr, yr, rL, rV) || split_from_near_pure();
                         }
                     }
                 }
             }
+            // The split solver can slide onto a spurious root from a sound near-pure trial (H2/CO2 at 282.1 K, 2.8 MPa)
+            if (do_twophase && stability_tester.unstable_by_iterating_trial() && !plausible_phases()) do_twophase = false;
         }
 
         if (do_twophase) {

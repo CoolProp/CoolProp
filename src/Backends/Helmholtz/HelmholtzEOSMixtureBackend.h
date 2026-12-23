@@ -771,6 +771,11 @@ class HelmholtzEOSMixtureBackend : public AbstractState
         TWO_STATIONARY_POINTS_FOUND
     };
     virtual StationaryPointReturnFlag solver_dpdrho0_Tp(CoolPropDbl T, CoolPropDbl p, CoolPropDbl rhomax, CoolPropDbl& light, CoolPropDbl& heavy);
+    /// True if the equation of state can have mechanically stable density roots that are no phase, between the
+    /// saturated densities of a pure component (see StabilityRoutines::plausible_near_pure_density)
+    [[nodiscard]] virtual bool can_have_spurious_density_roots() const {
+        return true;
+    }
     virtual CoolPropDbl solver_rho_Tp_global(CoolPropDbl T, CoolPropDbl p, CoolPropDbl rhomax);
 };
 

@@ -715,6 +715,11 @@ using SaturationSolvers::ScopedImposedPhase;  // also used by the stability and 
 
 namespace StabilityRoutines {
 
+/// False when a nearly pure phase (composition w, molar density rho) sits between the saturated densities of its main
+/// component below that component's Tc -- a spurious density root, not a phase.  liquid_only: also false for a vapor.
+bool plausible_near_pure_density(const HelmholtzEOSMixtureBackend& HEOS, const std::vector<CoolPropDbl>& w, CoolPropDbl T, CoolPropDbl rho,
+                                 bool liquid_only);
+
 /** \brief Evaluate phase stability
      *
      * Implements Michelsen (1982) TPD stability analysis with successive substitution,
@@ -733,13 +738,16 @@ class StabilityEvaluationClass
 
    private:
     bool _stable;
-    bool _uncertain;             ///< stability verdict was non-conclusive (minimize_tpd could not decide)
-    bool _near_pure;             ///< the instability (if any) was found by a near-pure trial phase
-    bool _guard_replaced;        ///< the instability (if any) relied on a root the #3448 guard replaced (feed or that trial)
-    bool _feed_guard_replaced;   ///< the guard replaced the feed's density root in this test
-    bool _trial_guard_replaced;  ///< the guard replaced a density root of the trial currently being evaluated
-    bool _flash_first;           ///< the instability was found by the flash-first successive substitution
-    bool _flash_first_enabled;   ///< run the flash-first successive substitution (on by default)
+    bool _uncertain;               ///< stability verdict was non-conclusive (minimize_tpd could not decide)
+    bool _near_pure;               ///< the instability (if any) was found by a near-pure trial phase
+    bool _guard_replaced;          ///< the instability (if any) relied on a root the #3448 guard replaced (feed or that trial)
+    bool _feed_guard_replaced;     ///< the guard replaced the feed's density root in this test
+    bool _trial_guard_replaced;    ///< the guard replaced a density root of the trial currently being evaluated
+    bool _flash_first;             ///< the instability was found by the flash-first successive substitution
+    bool _flash_first_enabled;     ///< run the flash-first successive substitution (on by default)
+    bool _iterating_only = false;  ///< run only the iterating near-pure trials (off by default)
+    bool _has_iterating = false;   ///< the critical temperatures of the feed call for the iterating near-pure trials
+    bool _by_iterating = false;    ///< the instability (if any) was found by an iterating near-pure trial
     /// the instability was found by an opposite-branch trial (COO-193)
     bool _opposite_branch = false;
     bool debug;
@@ -812,7 +820,8 @@ class StabilityEvaluationClass
      * @param is_unstable Set to true if TPD minimum is negative
      * @return true if minimization succeeded, false on solver failure
      */
-    bool minimize_tpd(std::vector<CoolPropDbl>& Y, const std::vector<CoolPropDbl>& ln_f_z, CoolPropDbl the_T, CoolPropDbl the_p, bool& is_unstable);
+    bool minimize_tpd(std::vector<CoolPropDbl>& Y, const std::vector<CoolPropDbl>& ln_f_z, CoolPropDbl the_T, CoolPropDbl the_p, bool& is_unstable,
+                      CoolPropDbl rho_start = -1);
 
     /** \brief Set which stability routine to use */
     void set_use_michelsen(bool value) {
@@ -857,6 +866,20 @@ class StabilityEvaluationClass
     /// is constructed per flash, so the setting does not outlive that flash.
     void set_flash_first_enabled(bool enabled) {
         _flash_first_enabled = enabled;
+    }
+    /// Run only the iterating near-pure trials in the next is_stable() call (COO-256): the flash retries with
+    /// them when no split could be converged from another trial.
+    void set_iterating_trials_only(bool enabled) {
+        _iterating_only = enabled;
+    }
+    /// True when the instability was found by an iterating near-pure trial (COO-256)
+    [[nodiscard]] bool unstable_by_iterating_trial() const {
+        return !_stable && _by_iterating;
+    }
+    /// True when such a retry can bring something new: the feed has iterating near-pure trials, and the
+    /// instability was found by something else.  Refers to the last is_stable() call.
+    [[nodiscard]] bool iterating_trials_untried() const {
+        return _has_iterating && !_by_iterating;
     }
     /// True when an instability was found that the stability test would not have reached before the
     /// near-pure trials, the opposite-branch trials and the #3448 density guard existed: found by a near-pure or an

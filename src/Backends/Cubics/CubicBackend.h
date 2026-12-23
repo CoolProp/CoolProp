@@ -330,6 +330,10 @@ class AbstractCubicBackend : public HelmholtzEOSMixtureBackend
     /// Solve for rho = f(T,p) with an explicit phase specification (avoids state mutation)
     CoolPropDbl solver_rho_Tp(CoolPropDbl T, CoolPropDbl p, phases phase);
 
+    /// A cubic has at most three density roots, and the middle one is mechanically unstable
+    [[nodiscard]] bool can_have_spurious_density_roots() const override {
+        return false;
+    }
     CoolPropDbl solver_rho_Tp_global(CoolPropDbl T, CoolPropDbl p, CoolPropDbl rhomax) override;
 
     /// Update the state used to calculate the tangent-plane-distance
