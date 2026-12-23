@@ -663,7 +663,9 @@ class HelmholtzEOSMixtureBackend : public AbstractState
     void calc_Tmin_sat(CoolPropDbl& Tmin_satL, CoolPropDbl& Tmin_satV);
     void calc_pmin_sat(CoolPropDbl& pmin_satL, CoolPropDbl& pmin_satV);
 
-    /// The unique stable critical point of a mixture; throws if there is not exactly one
+    /// The one stable critical point that the search found; throws if it found none or several.
+    /// Once a critical point is found, the search ends silently if it cannot re-bracket the contour
+    /// or solve a later crossing (COO-156), so a further point beyond that is not reported.
     CriticalState calc_unique_stable_critical_point();
     CoolPropDbl calc_T_critical() override;
     CoolPropDbl calc_p_critical() override;
