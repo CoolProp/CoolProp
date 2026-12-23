@@ -529,7 +529,11 @@ void REFPROPMixtureBackend::set_REFPROP_fluids(const std::vector<std::string>& f
                 if (get_config_bool(REFPROP_DONT_ESTIMATE_INTERACTION_PARAMETERS) && ierr == -117) {
                     throw ValueError(format("Interaction parameter estimation has been disabled: %s", herr.data()));
                 }
-                set_mole_fractions(std::vector<CoolPropDbl>(x.begin(), x.begin() + N));
+                // Only the first load takes the composition from the file: a reload
+                // must not replace one that the caller has set since.
+                if (!_mole_fractions_set) {
+                    set_mole_fractions(std::vector<CoolPropDbl>(x.begin(), x.begin() + N));
+                }
                 if (get_config_bool(REFPROP_USE_PENGROBINSON)) {
                     int iflag = 2;  // Tell REFPROP to use Peng-Robinson;
                     PREOSdll(&iflag);

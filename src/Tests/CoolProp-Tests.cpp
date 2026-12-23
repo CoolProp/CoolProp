@@ -7918,6 +7918,22 @@ TEST_CASE("REFPROP reference state errors are raised and the named fluid is used
         propane->update(CoolProp::PQ_INPUTS, 101325.0, 0.0);
         CHECK(propane->hmolar() == Catch::Approx(h_default));
     }
+    SECTION("a reload keeps the composition set on a predefined mixture") {
+        std::unique_ptr<CoolProp::AbstractState> mix(CoolProp::AbstractState::factory("REFPROP", "R410A.MIX"));
+        const std::vector<CoolPropDbl> z{0.3, 0.7};  // not the composition in the file
+        mix->set_mole_fractions(z);
+        mix->update(CoolProp::PT_INPUTS, 101325.0, 300.0);
+        const double molar_mass = mix->molar_mass();
+        SECTION("after a failed load") {
+            CHECK_THROWS_AS(CoolProp::set_reference_stateS("REFPROP::NOT_A_FLUID", "DEF"), CoolProp::ValueError);
+        }
+        SECTION("after another fluid was loaded") {
+            propane->update(CoolProp::PQ_INPUTS, 101325.0, 0.0);
+        }
+        mix->update(CoolProp::PT_INPUTS, 101325.0, 300.0);
+        CHECK(mix->get_mole_fractions() == z);
+        CHECK(mix->molar_mass() == Catch::Approx(molar_mass));
+    }
     SECTION("the reference state goes to the named fluid") {
         CoolProp::set_reference_stateS("REFPROP::PROPANE", "NBP");
         propane->update(CoolProp::PQ_INPUTS, 101325.0, 0.0);
