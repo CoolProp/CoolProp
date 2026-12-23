@@ -938,7 +938,8 @@ void FlashRoutines::QS_flash(HelmholtzEOSMixtureBackend& HEOS) {
     if (!HEOS.is_pure_or_pseudopure) {
         throw NotImplementedError("QS_flash not ready for mixtures");
     }
-    if (std::abs(HEOS.smolar() - HEOS.get_state("reducing").smolar) < 0.001) {
+    // The reducing state's entropy is the original EOS's, so it says nothing about a replaced model
+    if (!HEOS.get_components().at(0).EOS().residual_replaced() && std::abs(HEOS.smolar() - HEOS.get_state("reducing").smolar) < 0.001) {
         HEOS._p = HEOS.p_critical();
         HEOS._T = HEOS.T_critical();
         HEOS._rhomolar = HEOS.rhomolar_critical();

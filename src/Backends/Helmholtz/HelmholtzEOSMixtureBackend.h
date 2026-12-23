@@ -153,6 +153,10 @@ class HelmholtzEOSMixtureBackend : public AbstractState
     std::optional<SuperancSatPoint> replaced_cubic_saturation_at_p(CoolPropDbl p);
     /// The same where one of the two coexisting densities equals rhomolar
     std::optional<SuperancSatPoint> replaced_cubic_saturation_at_rho(CoolPropDbl rhomolar);
+    /// Give this state's copy of such a fluid the cubic's own critical point and lowest saturation
+    /// states (critical and triple states, ptriple, sat_min_*): the flashes decide the phase from
+    /// them, and the original fluid's do not match (COO-249).  No effect on any other fluid.
+    void adopt_replaced_cubic_states();
 
     /// Lazily build saturation superancillaries for caloric properties (h_sat, s_sat,
     /// both liquid and vapor branches) using the existing rho_sat superancillary's

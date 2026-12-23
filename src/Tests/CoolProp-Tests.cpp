@@ -12438,6 +12438,11 @@ TEST_CASE("States with a replaced residual model do not share the fluid's supera
         CHECK_THROWS_AS(AS->update(QT_INPUTS, 0, 1.001 * EOS.reduce.T), ValueError);
         CHECK_THROWS_AS(AS->update(PQ_INPUTS, 1.001 * EOS.reduce.p, 0), ValueError);
         CHECK_THROWS_AS(AS->update(PQ_INPUTS, 1e-3, 0), ValueError);
+        // MM's own critical temperature (518.75 K) is above the cubic's (518.70 K)
+        std::shared_ptr<AbstractState> MM(AbstractState::factory("HEOS", "MM-SRK"));
+        const double Tc_cubic = dynamic_cast<HelmholtzEOSMixtureBackend&>(*MM).get_components().at(0).EOS().reduce.T;
+        CHECK_THROWS_AS(MM->update(QT_INPUTS, 0, Tc_cubic + 0.01), ValueError);
+        CHECK_NOTHROW(MM->update(QT_INPUTS, 0, Tc_cubic - 0.01));
     }
     SECTION("flashes of a replaced cubic take their phase from its own saturation curve") {
         std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", "Water-SRK"));
@@ -12454,24 +12459,85 @@ TEST_CASE("States with a replaced residual model do not share the fluid's supera
         AS->update(HmolarP_INPUTS, 0.75 * hL + 0.25 * hV, p);
         CHECK(AS->T() == Catch::Approx(Tsat).epsilon(1e-9));
         CHECK(AS->Q() == Catch::Approx(0.25).epsilon(1e-6));
-        // Density with a caloric input or pressure: two-phase, liquid, vapor, supercritical
-        for (const auto& [T, Q_or_rho] :
-             std::vector<std::pair<double, double>>{{375, 0.3}, {600, 0.5}, {646, 0.5}, {400, 40000}, {640, 100}, {700, 20000}}) {
-            CAPTURE(T, Q_or_rho);
-            if (Q_or_rho <= 1) {
-                AS->update(QT_INPUTS, Q_or_rho, T);
-            } else {
-                AS->update(DmolarT_INPUTS, Q_or_rho, T);
+    }
+    SECTION("a replaced cubic decides the phase from its own critical point and lowest saturation state") {
+        // The original fluid's critical point, triple-point pressure and triple-point
+        // densities used to decide the phase.  They differ from the cubic's: in Tc for R134a,
+        // MM and Methanol, in the liquid density at the triple point for PR Argon and
+        // Hydrogen; R1233ZD(E) is only in the cubic library and has none.
+        for (const std::string name : {"R134a-SRK", "MM-PengRobinson", "Methanol-SRK", "Argon-PengRobinson", "Hydrogen-SRK", "Water-SRK",
+                                       "Water-PengRobinson", "R1233ZD(E)-SRK"}) {
+            CAPTURE(name);
+            std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", name));
+            auto& H = dynamic_cast<HelmholtzEOSMixtureBackend&>(*AS);
+            const auto& fluid = H.get_components().at(0);
+            const double Tc = AS->T_critical(), pc = AS->p_critical(), rhoc = AS->rhomolar_critical();
+            // The critical point satisfies the cubic's conditions, and every route returns it
+            CAPTURE(Tc, pc, rhoc);
+            CHECK(Tc == Catch::Approx(fluid.EOS().reduce.T).epsilon(1e-12));
+            CHECK(H.calc_pressure_nocache(Tc, rhoc) == Catch::Approx(pc).epsilon(1e-9));
+            CHECK(std::abs(H.calc_pressure_nocache(Tc, 1.01 * rhoc) / pc - 1) < 1e-4);
+            CHECK(std::abs(H.calc_pressure_nocache(Tc, 0.99 * rhoc) / pc - 1) < 1e-4);
+            CHECK_NOTHROW(AS->update(PQ_INPUTS, pc, 0));
+            CHECK(AS->rhomolar() == Catch::Approx(rhoc).epsilon(1e-6));
+            CHECK_NOTHROW(AS->update(PT_INPUTS, pc, Tc));
+            CHECK(AS->rhomolar() == Catch::Approx(rhoc).epsilon(1e-6));
+
+            const double Tmin = std::max<double>(fluid.EOS().sat_min_liquid.T, 0.4 * Tc);
+            for (const double x : {0.02, 0.3, 0.7, 0.95, 0.999}) {
+                const double T = Tmin + x * (Tc - Tmin);
+                CAPTURE(T);
+                AS->update(QT_INPUTS, 0, T);
+                const double psat = AS->p(), rhoL = AS->rhomolar();
+                AS->update(QT_INPUTS, 1, T);
+                const double rhoV = AS->rhomolar();
+                CAPTURE(psat, rhoL, rhoV);
+                // Either side of the saturation pressure.  A melting line, where the fluid has
+                // one, is still the fluid's own and can refuse the liquid.
+                if (!AS->has_melting_line()) {
+                    AS->update(PT_INPUTS, 1.05 * psat, T);
+                    CHECK(AS->rhomolar() >= rhoL);
+                }
+                AS->update(PT_INPUTS, 0.95 * psat, T);
+                CHECK(AS->rhomolar() <= rhoV);
+                // Density with T, a caloric property or pressure, inside the dome
+                for (const double Q : {0.1, 0.5, 0.9}) {
+                    CAPTURE(Q);
+                    const double rho = 1 / (Q / rhoV + (1 - Q) / rhoL);
+                    AS->update(DmolarT_INPUTS, rho, T);
+                    CHECK(AS->phase() == iphase_twophase);
+                    CHECK(AS->Q() == Catch::Approx(Q).epsilon(1e-6));
+                    CHECK(AS->p() == Catch::Approx(psat).epsilon(1e-9));
+                    const double h = AS->hmolar(), entropy = AS->smolar(), u = AS->umolar();
+                    for (const auto& [pair, v1, v2] : std::vector<std::tuple<input_pairs, double, double>>{{DmolarHmolar_INPUTS, rho, h},
+                                                                                                           {DmolarSmolar_INPUTS, rho, entropy},
+                                                                                                           {DmolarUmolar_INPUTS, rho, u},
+                                                                                                           {DmolarP_INPUTS, rho, psat},
+                                                                                                           {HmolarP_INPUTS, h, psat},
+                                                                                                           {PSmolar_INPUTS, psat, entropy}}) {
+                        CAPTURE(get_input_pair_short_desc(pair));
+                        CHECK_NOTHROW(AS->update(pair, v1, v2));
+                        CHECK(AS->T() == Catch::Approx(T).epsilon(1e-6));
+                        CHECK(AS->p() == Catch::Approx(psat).epsilon(1e-5));
+                    }
+                }
             }
-            const double rho = AS->rhomolar(), h = AS->hmolar(), s = AS->smolar(), u = AS->umolar(), pT = AS->p();
-            AS->update(DmolarHmolar_INPUTS, rho, h);
-            CHECK(AS->T() == Catch::Approx(T).epsilon(1e-6));
-            AS->update(DmolarSmolar_INPUTS, rho, s);
-            CHECK(AS->T() == Catch::Approx(T).epsilon(1e-6));
-            AS->update(DmolarUmolar_INPUTS, rho, u);
-            CHECK(AS->T() == Catch::Approx(T).epsilon(1e-6));
-            AS->update(DmolarP_INPUTS, rho, pT);
-            CHECK(AS->T() == Catch::Approx(T).epsilon(1e-6));
+            // Single-phase density at p and T is a stable root of the EOS, on both sides of pc and Tc
+            for (const double Tr : {0.6, 0.9, 1.0001, 1.2, 2.0}) {
+                for (const double pr : {1e-4, 0.3, 1.001, 5.0, 30.0}) {
+                    if (AS->has_melting_line() && Tr < 1) {
+                        continue;
+                    }
+                    CAPTURE(Tr, pr);
+                    const double T = Tr * Tc, p = pr * pc;
+                    CHECK_NOTHROW(AS->update(PT_INPUTS, p, T));
+                    CHECK(H.calc_pressure_nocache(T, AS->rhomolar()) == Catch::Approx(p).epsilon(1e-8));
+                    CHECK(AS->first_partial_deriv(iP, iDmolar, iT) > 0);
+                }
+            }
+            // Below the critical temperature but inside the original fluid's supercritical region
+            AS->update(DmolarT_INPUTS, rhoc, Tc - 0.05);
+            CHECK(AS->phase() == iphase_twophase);
         }
     }
     SECTION("neither an -SRK state nor a non-unit fraction builds the fluid's caloric curves") {
