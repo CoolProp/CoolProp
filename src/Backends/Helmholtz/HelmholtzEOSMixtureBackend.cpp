@@ -41,8 +41,8 @@
 #include "MixtureParameters.h"
 #include "CoolProp/expression/ExpressionCorrelation.h"
 #include "ChebDensitySolver.h"
-#include <algorithm>
 #include <atomic>
+#include <algorithm>
 #include <cstdlib>
 #include <list>
 #include <map>
