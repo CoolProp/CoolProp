@@ -68,6 +68,27 @@ If the two keys do not make an input pair, ``up.pair`` is
 ``coolprop.input_pairs.INPUT_PAIR_INVALID``.  An unknown key makes
 ``get_parameter_index`` and ``generate_update_pair`` throw.
 
+Imposing the Phase
+==================
+
+When you know which phase a state is in, ``specify_phase`` skips the phase
+determination of the flash; ``unspecify_phase`` turns it back on.  This matters
+most for mixtures, whose PT flash otherwise runs a stability analysis: for
+Propane/Butane 0.8/0.2 (mass) above its cricondenbar, a PT flash took about
+0.2--0.4 ms without and 12--20 µs with ``iphase_supercritical`` in a Release build
+under Node, with the same result.  An imposed phase that does not hold at the state
+gives a metastable or failed solution, so impose it only where you know it::
+
+    const AS = coolprop.factory("HEOS", "Propane&Butane");
+    AS.set_mass_fractions([0.8, 0.2]);
+    AS.specify_phase(coolprop.phases.iphase_supercritical);
+    for (const T of [250, 300, 350]) {
+        AS.update(coolprop.input_pairs.PT_INPUTS, 80e5, T);
+        console.log(T, AS.hmass());
+    }
+    AS.unspecify_phase();
+    AS.delete();
+
 Errors
 ======
 

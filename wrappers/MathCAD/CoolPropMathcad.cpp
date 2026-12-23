@@ -232,22 +232,46 @@ static inline LRESULT CheckRealArrayOrError(LPCCOMPLEXARRAY val, int position) {
     return 0;
 }
 
+// Helper: Find the next occurrence of delimiter d in a string, starting at pos.
+// A pipe that directly follows ')' is part of a derivative name, i.e. "d(Hmass)/d(T)|P", and not a delimiter.
+static inline std::size_t FindNextDelimiter(const std::string& instr, char d, std::size_t pos = 0) {
+    std::size_t i = instr.find(d, pos);
+    while (d == '|' && i != std::string::npos && i > 0 && instr[i - 1] == ')') {
+        i = instr.find(d, i + 1);
+    }
+    return i;
+}
+
 // Helper: Determine which of the valid delimiters were passed in a String.
-static inline char FindDelimiter(std::string instr) {
+static inline char FindDelimiter(const std::string& instr) {
     unsigned int nDelims = 0;                              // Delimiter count
-    static char dType = '\0';                              // Initialize to 'null' character, which will be returned if no delimiters are found.
+    char dType = '\0';                                     // Null character, returned if no delimiters are found
     static const char dels[] = {' ', ',', '&', ';', '|'};  // Valid delimiters list
 
-    for (char d : dels) {                          // Loop through valid delimiters
-        if (instr.find(d) != std::string::npos) {  //   If found
-            nDelims++;                             //      increment
-            dType = d;                             //      and save the delimiter type
+    for (char d : dels) {                                        // Loop through valid delimiters
+        if (FindNextDelimiter(instr, d) != std::string::npos) {  //   If found
+            nDelims++;                                           //      increment
+            dType = d;                                           //      and save the delimiter type
         }
     }
 
-    if (nDelims > 1) dType = 'E';  // Multiple delimiters found, return 'null'E' character to trigger error
+    if (nDelims > 1) dType = 'E';  // Multiple delimiters found, return 'E' to trigger an error
 
     return dType;  // Return the delimiter type found, or '\0' if none, or 'E' if multiple
+}
+
+// Helper: Split a string of output names on the delimiter returned by FindDelimiter(), keeping derivative names whole.
+static inline std::vector<std::string> SplitOutputNames(const std::string& instr, char del) {
+    std::vector<std::string> names;
+    std::size_t start = 0;
+    std::size_t end = FindNextDelimiter(instr, del);
+    while (end != std::string::npos) {
+        names.push_back(instr.substr(start, end - start));
+        start = end + 1;
+        end = FindNextDelimiter(instr, del, start);
+    }
+    names.push_back(instr.substr(start));  // Last (or only) name
+    return names;
 }
 
 // This code executes the user function CP_get_global_param_string, which is a wrapper for
@@ -555,7 +579,7 @@ static LRESULT CP_PropsSImulti(LPCOMPLEXARRAY Prop,         // pointer to the re
                                    "comma, semicolon, ampersand, or pipe.");
         return MAKELRESULT(BAD_PARAMETER, 1);
     }
-    const std::vector<std::string> OutNames = strsplit(OutStr, del);
+    const std::vector<std::string> OutNames = SplitOutputNames(OutStr, del);
 
     //Parse the fluid string to check for multiple fluids for multi-fluid support, splitting on the delimiter character
     std::string backend, fluid;

@@ -436,8 +436,26 @@ class EquationOfState
    private:
     std::string superancillaries_str;
     std::shared_ptr<SuperAncillary_t> superancillaries;  ///< The superancillaries
+    /// True once the residual part was replaced (-SRK / -PengRobinson names, change_EOS)
+    bool m_residual_replaced = false;
 
    public:
+    /// Mark the residual Helmholtz energy as replaced by another model, and drop this
+    /// copy's saturation data that the flashes use as the answer, not as a guess: the
+    /// superancillary and the critical-region spline.  Both belong to the fluid's own
+    /// EOS.  The superancillary (and the caloric curves built into it) is also shared
+    /// by every copy of the fluid, so a replaced model must neither read it nor build
+    /// into it (COO-249).
+    void mark_residual_replaced() {
+        m_residual_replaced = true;
+        superancillaries.reset();
+        superancillaries_str.clear();
+        critical_region_splines.enabled = false;
+    }
+    /// Whether the residual part is no longer the fluid's own EOS
+    [[nodiscard]] bool residual_replaced() const {
+        return m_residual_replaced;
+    }
     SimpleState reduce,  ///< Reducing state used for the EOS (usually, but not always, the critical point)
       sat_min_liquid,    ///< The saturated liquid state at the minimum saturation temperature
       sat_min_vapor,     ///< The saturated vapor state at the minimum saturation temperature
@@ -600,6 +618,16 @@ class CoolPropFluid
         return EOSVector[0];
     }  ///< Get a reference to the equation of state
     std::vector<EquationOfState> EOSVector;  ///< The equations of state that could be used for this fluid
+
+    /// The fluid's own critical and lowest saturation states
+    struct OwnStates
+    {
+        SimpleState crit, triple_liquid, triple_vapor, sat_min_liquid, sat_min_vapor;
+        double ptriple, Ttriple;
+    };
+    /// Set while a cubic that replaced the residual part has put its states in their place
+    /// (HelmholtzEOSMixtureBackend::adopt_replaced_cubic_states, COO-249)
+    std::optional<OwnStates> own_states;
 
     std::string name;  ///< The name of the fluid
     std::string

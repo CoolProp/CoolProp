@@ -27,6 +27,7 @@
 #include "HelmholtzEOSBackend.h"
 #include "Fluids/FluidLibrary.h"
 #include "Backends/Cubics/GeneralizedCubic.h"
+#include "CoolProp/superancillary/cubicsuperancillary.h"
 #include "CoolProp/numerics/Solvers.h"
 #include "CoolProp/numerics/MatrixMath.h"
 #include "boost/math/tools/toms748_solve.hpp"
@@ -41,6 +42,7 @@
 #include "MixtureParameters.h"
 #include "CoolProp/expression/ExpressionCorrelation.h"
 #include "ChebDensitySolver.h"
+#include <array>
 #include <atomic>
 #include <algorithm>
 #include <cstdlib>
@@ -135,6 +137,7 @@ void HelmholtzEOSMixtureBackend::set_components(const std::vector<CoolPropFluid>
         // class anyway.  Make that explicit.
         _reducing = HelmholtzEOSMixtureBackend::calc_reducing_state_nocache(mole_fractions);
         _gas_constant = HelmholtzEOSMixtureBackend::calc_gas_constant();
+        adopt_replaced_cubic_states();
     } else {
         // Set the mixture parameters - binary pair reducing functions, departure functions, F_ij, etc.
         set_mixture_parameters();
@@ -163,9 +166,20 @@ void HelmholtzEOSMixtureBackend::set_mole_fractions(const std::vector<CoolPropDb
     if (mf.size() != N) {
         throw ValueError(format("size of mole fraction vector [%d] does not equal that of component vector [%d]", mf.size(), N));
     }
+    // A one-component state has one valid composition.  Any other value used to be
+    // accepted and evaluated with the fluid's EOS, and the first such state could build
+    // the fluid's process-wide caloric superancillaries from it (COO-249).
+    if (N == 1 && !(std::abs(mf.at(0) - 1) <= 1e-10)) {
+        throw ValueError(format("the mole fraction of a one-component state must be 1; got %.17g", static_cast<double>(mf.at(0))));
+    }
     // Copy values without reallocating memory
-    this->mole_fractions = mf;  // Most effective copy
-    this->resize(N);            // No reallocation of this->mole_fractions happens
+    if (N == 1) {
+        const std::vector<CoolPropDbl> one(1, 1.0);  // exactly 1, within the tolerance above
+        this->mole_fractions = one;
+    } else {
+        this->mole_fractions = mf;  // Most effective copy
+    }
+    this->resize(N);  // No reallocation of this->mole_fractions happens
     clear_comp_change();
 };
 void HelmholtzEOSMixtureBackend::sync_linked_states(const HelmholtzEOSMixtureBackend* const source) {
@@ -326,7 +340,282 @@ std::shared_ptr<EquationOfState::SuperAncillary_t> HelmholtzEOSMixtureBackend::g
     return components[0].EOS().get_superanc();
 }
 
+namespace {
+/// The SRK or Peng-Robinson EOS that replaced a pure fluid's residual part, seen through the
+/// cubics' superancillary, which is tabulated in Ttilde = R*T*b/a(T).
+struct ReplacedCubic
+{
+    shared_ptr<AbstractCubic> cubic;
+    int code = CubicSuperAncillary::UNKNOWN_CODE;
+    /// The state's gas constant over the cubic's.  The coexisting densities depend only on
+    /// alphar, but p = rho*R*T*(1 + delta*dalphar/ddelta) carries the state's R.
+    double R_ratio = 1;
+
+    [[nodiscard]] double Tc() const {
+        return cubic->get_Tc().at(0);
+    }
+    /// Densities and pressure at T; false outside the table (or for a non-finite T)
+    bool eval(double T, HelmholtzEOSMixtureBackend::SuperancSatPoint& out) const {
+        using namespace CubicSuperAncillary;
+        const std::vector<double> x(1, 1.0);
+        const double am = cubic->am_term(cubic->get_Tr() / T, x, 0), bm = cubic->bm_term(x);
+        double Ttilde = cubic->get_R_u() * T * bm / am;
+        // T = Tc can land a few ulp above the end of the table, which is the critical point
+        const double Ttilde_max = get_Ttilde_max(code);
+        if (Ttilde > Ttilde_max && Ttilde <= Ttilde_max * (1 + 1e-12)) {
+            Ttilde = Ttilde_max;
+        }
+        // Written as !(... && ...) so that NaN counts as outside
+        if (!(Ttilde >= get_Ttilde_min(code) && Ttilde <= Ttilde_max)) {
+            return false;
+        }
+        out = HelmholtzEOSMixtureBackend::SuperancSatPoint{T, supercubic(code, RHOL_CODE, Ttilde) / bm, supercubic(code, RHOV_CODE, Ttilde) / bm,
+                                                           R_ratio * supercubic(code, P_CODE, Ttilde) * am / (bm * bm)};
+        return true;
+    }
+    /// The end of the table, at the critical temperature
+    [[nodiscard]] HelmholtzEOSMixtureBackend::SuperancSatPoint critical() const {
+        HelmholtzEOSMixtureBackend::SuperancSatPoint sat{};
+        if (!eval(Tc(), sat)) {
+            throw ValueError("The cubic EOS has no saturation state at its critical temperature");
+        }
+        return sat;
+    }
+    /// Density at (T, p) of the given phase, from the polynomial form of the cubic; std::nullopt
+    /// where the cubic has no root of that phase.  With y = b*rho, P = p*b/(R*T), A = a/(b*R*T):
+    /// P = y/(1 - y) - A*y^2/((1 + D1*y)(1 + D2*y)).
+    [[nodiscard]] std::optional<double> rho_Tp(double T, double p, phases phase) const {
+        const std::vector<double> x(1, 1.0);
+        const double am = cubic->am_term(cubic->get_Tr() / T, x, 0), bm = cubic->bm_term(x), RT = cubic->get_R_u() * T;
+        const double P = p / R_ratio * bm / RT, A = am / (bm * RT);
+        // (D1 + D2) and D1*D2: 1 and 0 for SRK, 2 and -1 for Peng-Robinson
+        const double s = (code == CubicSuperAncillary::SRK_CODE) ? 1 : 2, q = (code == CubicSuperAncillary::SRK_CODE) ? 0 : -1;
+        const double c3 = q + A + P * q, c2 = s - A - P * (q - s), c1 = 1 - P * (s - 1), c0 = -P;
+        // P(y) of the EOS itself, and its derivative
+        const auto P_of_y = [&](double y) {
+            const double d = 1 + s * y + q * y * y;
+            return std::make_pair(y / (1 - y) - A * y * y / d, 1 / ((1 - y) * (1 - y)) - A * y * (2 + s * y) / (d * d));
+        };
+        // Neither polynomial form is well conditioned everywhere: in y, c3 vanishes where the
+        // attraction does (SRK nitrogen near 1030 K); in Z = P/y, liquid roots are tiny at low
+        // p.  So take the roots of both and the ideal gas as candidates, polish, and keep only
+        // those that reproduce P on a mechanically stable branch.
+        std::vector<double> candidates{P};
+        int N = 0;
+        std::array<double, 3> z{NAN, NAN, NAN};
+        solve_cubic(c3, c2, c1, c0, N, z.at(0), z.at(1), z.at(2));
+        candidates.insert(candidates.end(), z.begin(), z.begin() + std::clamp(N, 0, 3));
+        N = 0;
+        solve_cubic(1, P * (s - 1) - 1, A * P - P * s - P * P * (s - q), -A * P * P - q * P * P * (1 + P), N, z.at(0), z.at(1), z.at(2));
+        for (int i = 0; i < std::clamp(N, 0, 3); ++i) {
+            candidates.push_back(P / z.at(i));
+        }
+        std::vector<double> roots;
+        for (double y : candidates) {
+            for (int k = 0; k < 50 && std::isfinite(y); ++k) {
+                const double step = (((c3 * y + c2) * y + c1) * y + c0) / ((3 * c3 * y + 2 * c2) * y + c1);
+                y -= step;
+                if (!(std::abs(step) > 1e-15 * std::abs(y))) {
+                    break;
+                }
+            }
+            if (!(y > 0 && y < 1)) {
+                continue;
+            }
+            const auto [Py, dPdy] = P_of_y(y);
+            // The liquid pressure is a small difference of terms of order y/(1 - y)
+            if (std::abs(Py - P) <= 1e-10 * std::abs(P) + 1e-14 * y / (1 - y) && dPdy > 0) {
+                roots.push_back(y / bm);
+            }
+        }
+        if (roots.empty()) {
+            return std::nullopt;
+        }
+        const auto [lo, hi] = std::minmax_element(roots.begin(), roots.end());
+        const bool subcritical = T < Tc();
+        const double rhoc = critical().rhomolarL;
+        if (phase == iphase_liquid || phase == iphase_supercritical_liquid) {
+            // Below Tc a lone root on the vapor side is not a liquid
+            return (subcritical && *hi < rhoc) ? std::nullopt : std::optional<double>(*hi);
+        }
+        if (phase == iphase_gas || phase == iphase_supercritical_gas || phase == iphase_supercritical) {
+            return (subcritical && *lo > rhoc) ? std::nullopt : std::optional<double>(*lo);
+        }
+        return std::nullopt;
+    }
+    /// T, or the lowest temperature of the table if T is below it
+    [[nodiscard]] double clamp_to_table(double T) const {
+        HelmholtzEOSMixtureBackend::SuperancSatPoint sat{};
+        if (T > 0 && eval(T, sat)) {
+            return T;
+        }
+        double outside = T, inside = Tc();
+        for (int i = 0; i < 200 && inside - outside > 1e-12 * inside; ++i) {
+            const double mid = 0.5 * (outside + inside);
+            (eval(mid, sat) ? inside : outside) = mid;
+        }
+        return inside;
+    }
+    /// The saturation point where resid is zero.  resid must be positive at Tc and decrease
+    /// monotonically with decreasing T; what and value only name the input in errors.
+    template <typename Residual>
+    HelmholtzEOSMixtureBackend::SuperancSatPoint solve(const Residual& resid, const char* what, CoolPropDbl value) const {
+        HelmholtzEOSMixtureBackend::SuperancSatPoint sat{};
+        auto f = [&](double T) {
+            if (!eval(T, sat)) {
+                throw ValueError(format("The %s [%0.10Lg] is outside the saturation range of the cubic EOS", what, value));
+            }
+            return resid(sat);
+        };
+        const double Tend = clamp_to_table(0);
+        double Thi = Tc(), fhi = f(Thi), Tlo = std::max(0.95 * Thi, Tend), flo = f(Tlo);
+        while (flo > 0 && Tlo > Tend) {
+            Thi = Tlo;
+            fhi = flo;
+            Tlo = std::max(0.95 * Tlo, Tend);
+            flo = f(Tlo);
+        }
+        if (!(flo <= 0 && fhi >= 0)) {
+            throw ValueError(format("The %s [%0.10Lg] is outside the saturation range of the cubic EOS", what, value));
+        }
+        std::uintmax_t max_iter = 100;
+        boost::math::tools::eps_tolerance<double> tol(50);
+        const auto [Ta, Tb] = boost::math::tools::toms748_solve(f, Tlo, Thi, flo, fhi, tol, max_iter);
+        if (!tol(Ta, Tb)) {
+            throw ValueError(format("The saturation temperature of the cubic EOS did not converge for %s [%0.10Lg]", what, value));
+        }
+        f(0.5 * (Ta + Tb));  // leaves the converged point in sat
+        return sat;
+    }
+};
+
+std::optional<ReplacedCubic> get_replaced_cubic(HelmholtzEOSMixtureBackend& HEOS) {
+    if (!HEOS.is_pure()) {
+        return std::nullopt;
+    }
+    const EquationOfState& EOS = HEOS.get_components().at(0).EOS();
+    if (!EOS.residual_replaced() || !EOS.alphar.cubic.enabled) {
+        return std::nullopt;
+    }
+    ReplacedCubic rc;
+    rc.cubic = EOS.alphar.cubic.get_cubic();
+    if (std::dynamic_pointer_cast<SRK>(rc.cubic)) {
+        rc.code = CubicSuperAncillary::SRK_CODE;
+    } else if (std::dynamic_pointer_cast<PengRobinson>(rc.cubic)) {
+        rc.code = CubicSuperAncillary::PR_CODE;
+    } else {
+        return std::nullopt;
+    }
+    rc.R_ratio = static_cast<double>(HEOS.gas_constant()) / rc.cubic->get_R_u();
+    return rc;
+}
+}  // namespace
+
+void HelmholtzEOSMixtureBackend::adopt_replaced_cubic_states() {
+    if (N != 1) {
+        return;
+    }
+    CoolPropFluid& fluid = components.at(0);
+    EquationOfState& EOS = fluid.EOS();
+    // Start from the fluid's own states whatever was adopted before: another change_EOS may go to
+    // a model with no exact saturation, or to the other cubic
+    if (fluid.own_states) {
+        fluid.crit = fluid.own_states->crit;
+        fluid.triple_liquid = fluid.own_states->triple_liquid;
+        fluid.triple_vapor = fluid.own_states->triple_vapor;
+        EOS.sat_min_liquid = fluid.own_states->sat_min_liquid;
+        EOS.sat_min_vapor = fluid.own_states->sat_min_vapor;
+        EOS.ptriple = fluid.own_states->ptriple;
+        EOS.Ttriple = fluid.own_states->Ttriple;
+    }
+    const auto rc = get_replaced_cubic(*this);
+    if (!rc) {
+        return;
+    }
+    fluid.own_states =
+      CoolPropFluid::OwnStates{fluid.crit, fluid.triple_liquid, fluid.triple_vapor, EOS.sat_min_liquid, EOS.sat_min_vapor, EOS.ptriple, EOS.Ttriple};
+    const auto fill = [this](SimpleState& state, CoolPropDbl T, CoolPropDbl p, CoolPropDbl rhomolar) {
+        state.T = static_cast<double>(T);
+        state.p = static_cast<double>(p);
+        state.rhomolar = static_cast<double>(rhomolar);
+        state.hmolar = static_cast<double>(calc_hmolar_nocache(T, rhomolar));
+        state.smolar = static_cast<double>(calc_smolar_nocache(T, rhomolar));
+    };
+    const SuperancSatPoint crit = rc->critical();
+    fill(fluid.crit, crit.T, crit.p, crit.rhomolarL);
+    // The lowest saturation temperature stays the fluid's (a cubic has no triple point); fluids
+    // that exist only in the cubic library have none, and start at their lower limit
+    double Tmin = EOS.sat_min_liquid.T;
+    if (!ValidNumber(Tmin) || !(Tmin > 0)) {
+        Tmin = EOS.limits.Tmin;
+    }
+    SuperancSatPoint low{};
+    if (!rc->eval(rc->clamp_to_table(Tmin), low)) {
+        throw ValueError("The cubic EOS has no saturation state at its lowest temperature");
+    }
+    fill(EOS.sat_min_liquid, low.T, low.p, low.rhomolarL);
+    fill(EOS.sat_min_vapor, low.T, low.p, low.rhomolarV);
+    fluid.triple_liquid = EOS.sat_min_liquid;
+    fluid.triple_vapor = EOS.sat_min_vapor;
+    EOS.ptriple = low.p;
+    if (!ValidNumber(EOS.Ttriple) || !(EOS.Ttriple > 0)) {
+        EOS.Ttriple = low.T;
+    }
+}
+
+std::optional<HelmholtzEOSMixtureBackend::SuperancSatPoint> HelmholtzEOSMixtureBackend::replaced_cubic_saturation_at_T(CoolPropDbl T) {
+    const auto rc = get_replaced_cubic(*this);
+    if (!rc) {
+        return std::nullopt;
+    }
+    SuperancSatPoint sat{};
+    if (!rc->eval(T, sat)) {
+        throw ValueError(format("Temperature [%0.10Lg K] is outside the saturation range of the cubic EOS (critical at %0.10g K)", T, rc->Tc()));
+    }
+    return sat;
+}
+
+std::optional<HelmholtzEOSMixtureBackend::SuperancSatPoint> HelmholtzEOSMixtureBackend::replaced_cubic_saturation_at_p(CoolPropDbl p) {
+    const auto rc = get_replaced_cubic(*this);
+    if (!rc) {
+        return std::nullopt;
+    }
+    SuperancSatPoint sat = rc->critical();
+    // Absorb round-off at the critical pressure, and no more
+    if (!(std::abs(p / sat.p - 1) <= 1e-10)) {
+        if (!(p > 0 && p < sat.p)) {
+            throw ValueError(format("Pressure [%0.10Lg Pa] is not between zero and the critical pressure of the cubic EOS [%0.10Lg Pa]", p, sat.p));
+        }
+        sat = rc->solve([p](const SuperancSatPoint& s) { return static_cast<double>(log(s.p / p)); }, "pressure", p);
+    }
+    sat.p = p;
+    return sat;
+}
+
+std::optional<HelmholtzEOSMixtureBackend::SuperancSatPoint> HelmholtzEOSMixtureBackend::replaced_cubic_saturation_at_rho(CoolPropDbl rhomolar) {
+    const auto rc = get_replaced_cubic(*this);
+    if (!rc) {
+        return std::nullopt;
+    }
+    const SuperancSatPoint crit = rc->critical();
+    // At the critical end of the table the two densities agree to about 1e-12, not exactly
+    if (std::abs(rhomolar - crit.rhomolarL) <= 1e-9 * crit.rhomolarL) {
+        return crit;
+    }
+    if (!(rhomolar > 0)) {
+        throw ValueError(format("Density [%Lg mol/m3] must be positive", rhomolar));
+    }
+    const bool liquid = rhomolar > crit.rhomolarL;
+    // Both residuals are positive at Tc and fall towards low T, as solve() expects
+    return rc->solve([rhomolar, liquid](
+                       const SuperancSatPoint& s) { return static_cast<double>(liquid ? log(rhomolar / s.rhomolarL) : log(s.rhomolarV / rhomolar)); },
+                     "density", rhomolar);
+}
+
 std::optional<HelmholtzEOSMixtureBackend::SuperancSatPoint> HelmholtzEOSMixtureBackend::superanc_saturation_at_p(CoolPropDbl p) {
+    if (auto sat = replaced_cubic_saturation_at_p(p)) {
+        return sat;
+    }
     if (!get_config_bool(ENABLE_SUPERANCILLARIES) || !is_pure()) {
         return std::nullopt;
     }
@@ -344,6 +633,9 @@ std::optional<HelmholtzEOSMixtureBackend::SuperancSatPoint> HelmholtzEOSMixtureB
 }
 
 std::optional<HelmholtzEOSMixtureBackend::SuperancSatPoint> HelmholtzEOSMixtureBackend::superanc_saturation_at_T(CoolPropDbl T) {
+    if (auto sat = replaced_cubic_saturation_at_T(T)) {
+        return sat;
+    }
     if (!get_config_bool(ENABLE_SUPERANCILLARIES) || !is_pure()) {
         return std::nullopt;
     }
@@ -574,6 +866,7 @@ void HelmholtzEOSMixtureBackend::calc_change_EOS(const std::size_t i, const std:
             ac->set_Tr(Tc);
             ac->set_rhor(rhomolarc);
             EOS.alphar.cubic = ResidualHelmholtzGeneralizedCubic(ac);
+            EOS.mark_residual_replaced();  // no superancillary, no shared caches (COO-249)
         } else if (EOS_name == "XiangDeiters") {
 
             // Get the parameters for the EOS
@@ -587,12 +880,14 @@ void HelmholtzEOSMixtureBackend::calc_change_EOS(const std::size_t i, const std:
             EOS.alphar.empty_the_EOS();
             // Set the Xiang & Deiters contribution
             EOS.alphar.XiangDeiters = ResidualHelmholtzXiangDeiters(Tc, pc, rhomolarc, acentric, R);
+            EOS.mark_residual_replaced();  // no superancillary, no shared caches (COO-249)
         } else {
             throw ValueError(format("EOS name [%s] is invalid; valid options are SRK, Peng-Robinson, XiangDeiters", EOS_name.c_str()));
         }
     } else {
         throw ValueError(format("Index [%d] is invalid", i));
     }
+    adopt_replaced_cubic_states();
     // Now do the same thing to the saturated liquid and vapor instances if possible
     if (this->SatL) SatL->change_EOS(i, EOS_name);
     if (this->SatV) SatV->change_EOS(i, EOS_name);
@@ -1955,8 +2250,9 @@ void HelmholtzEOSMixtureBackend::p_phase_determination_pure_or_pseudopure(int ot
         // First try the superancillaries, use them to determine the state if you can
         {
             const auto sat = superanc_saturation_at_p(_p);
-            // A superancillary is available, it will be used to determine the phase
-            if (sat) {
+            // A superancillary is available, it will be used to determine the phase.  Other than for
+            // T, that takes SatL and SatV, which a saturation sub-state does not have.
+            if (sat && (other == iT || (SatL && SatV))) {
                 auto Tsat = sat->T;
                 auto rhoL = sat->rhomolarL;
                 auto rhoV = sat->rhomolarV;
@@ -1980,6 +2276,9 @@ void HelmholtzEOSMixtureBackend::p_phase_determination_pure_or_pseudopure(int ot
                     } else {
                         this->_phase = iphase_twophase;
                     }
+                }
+                if (!SatL || !SatV) {
+                    throw ValueError(format("T [%0.10Lg K] is the saturation temperature at p [%0.10Lg Pa]: the phase is not defined", value, _p));
                 }
                 SatL->update_TDmolarP_unchecked(Tsat, rhoL, psat);
                 SatV->update_TDmolarP_unchecked(Tsat, rhoV, psat);
@@ -2429,8 +2728,10 @@ void HelmholtzEOSMixtureBackend::T_phase_determination_pure_or_pseudopure(int ot
     {
         {
             const auto sat = superanc_saturation_at_T(_T);
-            // A superancillary is available, it will be used to determine the phase
-            if (sat) {
+            // A superancillary is available, it will be used to determine the phase.  Other than for
+            // p and D, that takes SatL and SatV, which a saturation sub-state does not have.
+            const bool have_substates = SatL && SatV;
+            if (sat && (other == iP || other == iDmolar || have_substates)) {
                 auto rhoL = sat->rhomolarL;
                 auto rhoV = sat->rhomolarV;
                 auto psat = sat->p;
@@ -2462,6 +2763,11 @@ void HelmholtzEOSMixtureBackend::T_phase_determination_pure_or_pseudopure(int ot
                     } else if (Q >= 1) {
                         _phase = iphase_gas;
                         _Q = 1000;
+                    } else if (!have_substates) {
+                        // A saturation sub-state holds one phase: stay homogeneous, on the nearer branch
+                        const bool liquid = value > 0.5 * (rhoL + rhoV);
+                        _phase = liquid ? iphase_liquid : iphase_gas;
+                        _Q = liquid ? -1000 : 1000;
                     } else {
                         _phase = iphase_twophase;
                         _p = psat;
@@ -3348,6 +3654,16 @@ CoolPropDbl HelmholtzEOSMixtureBackend::solver_rho_Tp(CoolPropDbl T, CoolPropDbl
         // Use the phase index in the class
         phase = _phase;
 
+    // A replaced cubic has its density in closed form; the guesses and brackets below come from the
+    // original fluid's ancillaries, which can lie outside the cubic's range altogether (COO-249)
+    if (const auto rc = get_replaced_cubic(*this)) {
+        if (const auto rho = rc->rho_Tp(static_cast<double>(T), static_cast<double>(p), phase)) {
+            // Like the iterations below, leave the state at the solution
+            update_DmolarT_direct(*rho, T);
+            return *rho;
+        }
+    }
+
     if (rhomolar_guess < 0)  // Not provided
     {
         // Calculate a guess value using SRK equation of state
@@ -4033,8 +4349,10 @@ CoolPropDbl HelmholtzEOSMixtureBackend::calc_chemical_potential(std::size_t i) {
             return _Q * SatV->chemical_potential(i) + (1 - _Q) * SatL->chemical_potential(i);
         }
     } else if (isHomogeneousPhase()) {
-        double Tci = get_fluid_constant(i, iT_critical);
-        double rhoci = get_fluid_constant(i, irhomolar_critical);
+        // The reference state of alpha0 in calc_alpha0_deriv_nocache: the reducing state for a pure
+        // fluid (a replaced cubic has its own critical density), the critical state in a mixture
+        double Tci = get_fluid_constant(i, is_pure_or_pseudopure ? iT_reducing : iT_critical);
+        double rhoci = get_fluid_constant(i, is_pure_or_pseudopure ? irhomolar_reducing : irhomolar_critical);
         double dnar_dni__const_T_V_nj = MixtureDerivatives::dnalphar_dni__constT_V_nj(*this, i, xN_flag);
         double dna0_dni__const_T_V_nj =
           components[i].EOS().alpha0.base(tau() * (Tci / T_reducing()), delta() / (rhoci / rhomolar_reducing())) + 1 + log(mole_fractions[i]);

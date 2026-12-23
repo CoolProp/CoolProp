@@ -938,7 +938,8 @@ void FlashRoutines::QS_flash(HelmholtzEOSMixtureBackend& HEOS) {
     if (!HEOS.is_pure_or_pseudopure) {
         throw NotImplementedError("QS_flash not ready for mixtures");
     }
-    if (std::abs(HEOS.smolar() - HEOS.get_state("reducing").smolar) < 0.001) {
+    // The reducing state's entropy is the original EOS's, so it says nothing about a replaced model
+    if (!HEOS.get_components().at(0).EOS().residual_replaced() && std::abs(HEOS.smolar() - HEOS.get_state("reducing").smolar) < 0.001) {
         HEOS._p = HEOS.p_critical();
         HEOS._T = HEOS.T_critical();
         HEOS._rhomolar = HEOS.rhomolar_critical();
@@ -1181,6 +1182,16 @@ void FlashRoutines::QS_flash_with_guesses(HelmholtzEOSMixtureBackend& HEOS, cons
     HEOS._phase = iphase_twophase;
 }
 
+void FlashRoutines::load_saturation_point(HelmholtzEOSMixtureBackend& HEOS, const HelmholtzEOSMixtureBackend::SuperancSatPoint& sat) {
+    HEOS.SatL->update_TDmolarP_unchecked(sat.T, sat.rhomolarL, sat.p);
+    HEOS.SatV->update_TDmolarP_unchecked(sat.T, sat.rhomolarV, sat.p);
+    const CoolPropDbl Q = HEOS.Q();
+    HEOS._T = sat.T;
+    HEOS._p = sat.p;
+    HEOS._rhomolar = 1 / (Q / sat.rhomolarV + (1 - Q) / sat.rhomolarL);
+    HEOS._phase = iphase_twophase;
+}
+
 void FlashRoutines::QT_flash(HelmholtzEOSMixtureBackend& HEOS) {
     HelmholtzEOSMixtureBackend::check_input_quality_value(HEOS.Q());
     CoolPropDbl T = HEOS._T;
@@ -1217,6 +1228,14 @@ void FlashRoutines::QT_flash(HelmholtzEOSMixtureBackend& HEOS) {
         CoolPropDbl Tmin_satL = NAN, Tmin_satV = NAN, Tmin_sat = NAN;
         HEOS.calc_Tmin_sat(Tmin_satL, Tmin_satV);
         Tmin_sat = std::max(Tmin_satL, Tmin_satV) - 1e-13;
+
+        // SRK / Peng-Robinson in place of the fluid's own residual part: exact, no iteration
+        if (is_in_closed_range(Tmin_sat - 0.1, Tmax_sat, T) || CoolProp::get_config_bool(DONT_CHECK_PROPERTY_LIMITS)) {
+            if (const auto sat = HEOS.replaced_cubic_saturation_at_T(T)) {
+                load_saturation_point(HEOS, *sat);
+                return;
+            }
+        }
 
         // Get a reference to keep the code a bit cleaner
         const CriticalRegionSplines& splines = HEOS.components[0].EOS().critical_region_splines;
@@ -1539,6 +1558,15 @@ void FlashRoutines::PQ_flash(HelmholtzEOSMixtureBackend& HEOS) {
             CoolPropDbl pmin_satL = NAN, pmin_satV = NAN, pmin_sat = NAN;
             HEOS.calc_pmin_sat(pmin_satL, pmin_satV);
             pmin_sat = std::max(pmin_satL, pmin_satV);
+
+            // SRK / Peng-Robinson in place of the fluid's own residual part: exact, no classic solver.
+            // It enforces the cubic's own critical pressure, so only the lower limit is checked here.
+            if (HEOS._p >= pmin_sat * 0.999999 || CoolProp::get_config_bool(DONT_CHECK_PROPERTY_LIMITS)) {
+                if (const auto sat = HEOS.replaced_cubic_saturation_at_p(HEOS._p)) {
+                    load_saturation_point(HEOS, *sat);
+                    return;
+                }
+            }
 
             // Check for being AT the critical point
             if (is_in_closed_range(pmax_sat * (1 - 1e-10), pmax_sat * (1 + 1e-10), static_cast<CoolPropDbl>(HEOS._p))) {
@@ -2601,7 +2629,14 @@ void FlashRoutines::HSU_D_flash(HelmholtzEOSMixtureBackend& HEOS, parameters oth
             optionsD.omega = 1;
             optionsD.use_logdelta = false;
             optionsD.max_iterations = 200;
-            for (int i_try = 0; i_try < 7; i_try++) {
+            const auto cubic_sat = HEOS.replaced_cubic_saturation_at_rho(HEOS._rhomolar);
+            if (cubic_sat) {
+                HEOS.SatL->update_TDmolarP_unchecked(cubic_sat->T, cubic_sat->rhomolarL, cubic_sat->p);
+                HEOS.SatV->update_TDmolarP_unchecked(cubic_sat->T, cubic_sat->rhomolarV, cubic_sat->p);
+                // The branch the density lies on
+                Sat = (std::abs(cubic_sat->rhomolarL - HEOS._rhomolar) < std::abs(cubic_sat->rhomolarV - HEOS._rhomolar)) ? HEOS.SatL : HEOS.SatV;
+            }
+            for (int i_try = 0; !cubic_sat && i_try < 7; i_try++) {
                 try {
                     if (HEOS._rhomolar > HEOS.rhomolar_critical()) {
                         optionsD.imposed_rho = SaturationSolvers::saturation_D_pure_options::IMPOSED_RHOL;
@@ -2654,8 +2689,13 @@ void FlashRoutines::HSU_D_flash(HelmholtzEOSMixtureBackend& HEOS, parameters oth
                     // Use logarithm of delta as independent variables
                     optionsPHSU.use_logdelta = false;
 
-                    // Actually call the solver
-                    SaturationSolvers::saturation_PHSU_pure(HEOS, HEOS._p, optionsPHSU);
+                    if (const auto sat = HEOS.replaced_cubic_saturation_at_p(HEOS._p)) {
+                        HEOS.SatL->update_TDmolarP_unchecked(sat->T, sat->rhomolarL, sat->p);
+                        HEOS.SatV->update_TDmolarP_unchecked(sat->T, sat->rhomolarV, sat->p);
+                    } else {
+                        // Actually call the solver
+                        SaturationSolvers::saturation_PHSU_pure(HEOS, HEOS._p, optionsPHSU);
+                    }
 
                     // Load the outputs
                     HEOS._phase = iphase_twophase;
@@ -5155,6 +5195,15 @@ bool hs_inside_dome(HS_SA_t& sa, double T, double rho) {
     return rho > sa.eval_sat(T, 'D', 1) && rho < sa.eval_sat(T, 'D', 0);
 }
 
+// The same against whichever saturation curve is at hand: the superancillary, or the exact one of a
+// cubic that replaced the residual part (COO-249).  False where there is none.
+bool hs_inside_known_dome(HelmholtzEOSMixtureBackend& H, HS_SA_t* sa, double T, double rho) {
+    if (sa != nullptr) return hs_inside_dome(*sa, T, rho);
+    if (!H.is_pure() || T >= H.T_critical()) return false;
+    const auto sat = H.replaced_cubic_saturation_at_T(T);
+    return sat && rho > sat->rhomolarV && rho < sat->rhomolarL;
+}
+
 // Shift a target h/s into a MeltingCaloric's stamped build frame (mirror of
 // hs_h_to_cache/hs_s_to_cache, reading the melting caloric's own stamp).
 double meltcal_s_to_cache(HelmholtzEOSMixtureBackend& H, const MeltingCaloric& mc, double s_t) {
@@ -5190,7 +5239,7 @@ bool hs_leg_melting(HelmholtzEOSMixtureBackend& H, const MeltingCaloric& mc, dou
 // root means the input is actually two-phase, so reject it -- the dispatcher then
 // falls through to the two-phase solve.
 bool hs_cascade(HelmholtzEOSMixtureBackend& H, HS_SA_t* sa, double h_t, double s_t, double& T_out, double& rho_out) {
-    auto good = [&](double T, double rho) { return hs_accept(H, T, rho, h_t, s_t) && !(sa != nullptr && hs_inside_dome(*sa, T, rho)); };
+    auto good = [&](double T, double rho) { return hs_accept(H, T, rho, h_t, s_t) && !hs_inside_known_dome(H, sa, T, rho); };
     // Run one leg; on success commit T_out/rho_out.  A leg whose rootfind wanders
     // out of the EOS domain can throw -- that just defers to the next leg.
     auto run = [&](auto&& leg) -> bool {
@@ -5220,9 +5269,7 @@ bool hs_cascade(HelmholtzEOSMixtureBackend& H, HS_SA_t* sa, double h_t, double s
     if (!meltcal_disabled && get_config_bool(ENABLE_MELTING_CALORIC_HS)) {
         if (auto mc = get_melting_caloric_cached(H)) {
             const double melt_Tmin = mc->curve_Tmin();
-            auto good_melt = [&](double T, double rho) {
-                return hs_accept(H, T, rho, h_t, s_t, melt_Tmin) && !(sa != nullptr && hs_inside_dome(*sa, T, rho));
-            };
+            auto good_melt = [&](double T, double rho) { return hs_accept(H, T, rho, h_t, s_t, melt_Tmin) && !hs_inside_known_dome(H, sa, T, rho); };
             auto run_melt = [&](auto&& leg) -> bool {
                 try {
                     double T = 0, rho = 0;
@@ -5391,7 +5438,11 @@ void FlashRoutines::HS_flash(HelmholtzEOSMixtureBackend& HEOS) {
             } catch (...) {  // NOLINT(bugprone-empty-catch) -- treat as "no superancillary"
             }
         }
-        if (!hs_disabled_na && HEOS.is_pure_or_pseudopure && !superanc_available) {
+        // Nor may a replaced model with no saturation curve at all (Xiang-Deiters, COO-249): the
+        // legacy path below solves the saturation states itself.  SRK and PR have their exact dome.
+        const EquationOfState& EOS0 = HEOS.get_components().at(0).EOS();
+        const bool replaced_without_dome = EOS0.residual_replaced() && !(HEOS.is_pure() && EOS0.alphar.cubic.enabled);
+        if (!hs_disabled_na && HEOS.is_pure_or_pseudopure && !superanc_available && !replaced_without_dome) {
             const double h_t = HEOS._hmolar, s_t = HEOS._smolar;
             bool ok = false;
             try {
