@@ -3680,6 +3680,13 @@ CoolPropDbl HelmholtzEOSMixtureBackend::solver_rho_Tp(CoolPropDbl T, CoolPropDbl
             if (is_pure_or_pseudopure) {
                 // It's liquid at subcritical pressure, we can use ancillaries as guess value
                 auto _rhoLancval = static_cast<CoolPropDbl>(components[0].ancillaries.rhoL.evaluate(T));
+                // The ancillary is NaN above its own reducing temperature, which for several fluids lies
+                // below Tc: seed from the superancillary there.
+                if (!ValidNumber(_rhoLancval) && is_pure() && get_config_bool(ENABLE_SUPERANCILLARIES)) {
+                    if (auto superanc = get_superanc()) {
+                        _rhoLancval = superanc->eval_sat(T, 'D', 0);
+                    }
+                }
                 try {
                     // First we try with Halley's method starting at saturated liquid
                     rhomolar = Halley(resid, _rhoLancval, 1e-8, 100);
@@ -3863,6 +3870,15 @@ CoolPropDbl HelmholtzEOSMixtureBackend::solver_rho_Tp(CoolPropDbl T, CoolPropDbl
     };
     try {
         double rhomolar = householder_onto_state(rhomolar_guess, 20);
+        // Just above Tc and close to pc, Householder4 can land on a spurious dense root of the multiparameter
+        // EOS. There the isotherm is monotonic and the physical density is below 3 rho_c, so a root that is
+        // mechanically unstable or denser than that is rejected and solved again inside that bracket.
+        if (is_pure() && T > T_critical() && T < 1.02 * T_critical() && p < 1.2 * p_critical()
+            && (rhomolar > 3 * rhomolar_critical() || first_partial_deriv(iP, iDmolar, iT) <= 0)) {
+            rhomolar = Brent(resid, 1e-10, 3 * rhomolar_critical(), DBL_EPSILON, 1e-8, 100);
+            update_DmolarT_direct(rhomolar, T);
+            return rhomolar;
+        }
         if (phase == iphase_liquid) {
             double dpdrho = first_partial_deriv(iP, iDmolar, iT);
             double d2pdrho2 = second_partial_deriv(iP, iDmolar, iT, iDmolar, iT);
