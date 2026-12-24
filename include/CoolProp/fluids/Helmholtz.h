@@ -652,6 +652,11 @@ class ResidualHelmholtzGeneralizedCubic : public BaseHelmholtzTerm
         z = std::vector<double>(1, 1);  // Init the vector to [1.0]
     };
 
+    /// The cubic EOS this term evaluates (nullptr when not enabled)
+    [[nodiscard]] const shared_ptr<AbstractCubic>& get_cubic() const {
+        return m_abstractcubic;
+    }
+
     void all(const CoolPropDbl& tau, const CoolPropDbl& delta, HelmholtzDerivatives& derivs) throw() override;
 };
 
