@@ -351,6 +351,14 @@ recorded history of finished or abandoned work were dropped (they remain in
   a pure-R32/pure-R1234yf "split").  Measure with a sweep over many
   mixtures, not the six blends a fix was tuned on: a threshold rule fitted
   on six blends recovered only half the misses over 203.
+- **A mixture test that fails on one platform only is usually a knife edge
+  that rounding tips, not a wrong value** (COO-242: near-duplicate envelope
+  points, tipped by a ~1e-13 change in alpha^r).  Reproduce in
+  `docker run --platform linux/amd64 ubuntu:26.04` with `-march=x86-64-v3`
+  (see above), dump the Helmholtz values bit for bit on both platforms, then
+  perturb the input by k·1e-13 and count failures (COO-242: 79/909 on the
+  branch, 0/909 on master, scattered in k).  Trace the solver from the seed
+  backward.
 
 ## Fluid data, superancillaries and transport
 
