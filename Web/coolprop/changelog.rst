@@ -12,11 +12,15 @@ Changelog for CoolProp
 Breaking Changes:
 
 * C++ ``IncompressibleFluid``: ``T_rho`` and ``T_c`` (and so the ``D,P``, ``H,P`` and ``P,S`` inputs) now also need ``IncompressibleFluid::validate()`` on a fluid assembled in C++, as the derivatives and integrals already did in 8.1.0.  Fluids loaded from JSON, including through ``add_fluids_as_JSON``, are unaffected.  ``IncompressibleData`` (new ``ddT2``) and ``IncompressibleFluid`` (new ``data_version``) change their layout, so C++ code that uses them must be rebuilt.  ``add_fluids_as_JSON("INCOMP", ...)`` now rejects a ``saturation_pressure`` fit of a type ``psat()`` cannot evaluate, such as a Chebyshev entry; such a fluid used to load and then fail on every state above ``TminPsat``.
+* Results or errors that existing code may depend on change; see Performance and Bug fixes for these and other changes: incompressible ``Cpmass``, enthalpy and entropy (`#3591 <https://github.com/CoolProp/CoolProp/pull/3591>`__); ``-SRK``/``-PengRobinson``/``change_EOS`` saturation, critical and phase results, and a mole fraction other than 1 in any one-component HEOS, ``SRK`` or ``PR`` state, which now raises (`#3635 <https://github.com/CoolProp/CoolProp/pull/3635>`__); two-phase derivatives of tabular mixtures, now refused (`#3634 <https://github.com/CoolProp/CoolProp/pull/3634>`__); Javascript errors, now a plain ``Error`` instead of ``CppException`` (`#3608 <https://github.com/CoolProp/CoolProp/pull/3608>`__).
 
 New features:
 
 * Javascript: ``get_parameter_index`` and ``generate_update_pair``, to reuse one ``AbstractState`` with ``PropsSI``-style keys (`#3606 <https://github.com/CoolProp/CoolProp/pull/3606>`__).
 * ``BoundedNewton`` in the C++ solver library (``CoolProp/numerics/Solvers.h``): Newton's method kept inside a sign-change bracket, which bisects whenever a step would leave the bracket or does not shrink fast enough.  Like ``Brent`` it needs opposite signs at the two ends, unless an end is already a root, and raises an error otherwise; it never evaluates the function outside the interval.
+* CoolProp for Google Sheets: ``PROPSSI``, ``PROPS1SI`` and ``HAPROPSSI`` as custom functions, from an Apps Script library and a template to copy; see :ref:`GoogleSheets` (`#3616 <https://github.com/CoolProp/CoolProp/pull/3616>`__).
+* Javascript: ``AbstractState`` has ``specify_phase`` and ``unspecify_phase`` (`#3632 <https://github.com/CoolProp/CoolProp/pull/3632>`__).
+* Mathcad: ``PropsSImulti`` returns derivative outputs such as ``d(Hmass)/d(T)|P`` (`#3638 <https://github.com/CoolProp/CoolProp/issues/3638>`__, `#3639 <https://github.com/CoolProp/CoolProp/pull/3639>`__), and a separate IF97-only add-in for Mathcad Prime is shipped (`#3624 <https://github.com/CoolProp/CoolProp/pull/3624>`__).
 
 Performance:
 
@@ -27,7 +31,7 @@ Performance:
   * For 19 fluids, including ``DowQ``, ``DowJ``, the ``HC`` and ``P*`` series and ``Water`` below 278 K, every update threw and caught an exception in the liquid-phase check below ``TminPsat``; that alone cost about 1.3 microseconds per call, and a single property on ``DowQ`` is now 29 to 41 times faster.
   * The ``h,p``, ``p,s`` and ``D,p`` inversions use Newton's method with the exact derivative inside a bracket (``BoundedNewton``), the same way for both kinds of fit, instead of Brent's method over the whole temperature range (and, for ``D,p`` on the classic fits, ``Polynomial2DFrac::solve_limits``).  The ``h,p`` and ``p,s`` flashes start from a constant-heat-capacity estimate and need about 3.4 iterations at any pressure up to 500 bar.
 
-  Enthalpy, entropy and the other outputs at given ``T,p`` are unchanged from 8.1.0 apart from the last bits: Chebyshev values can differ in the last bit, and on platforms that fuse multiply-adds (aarch64) any fitted value can differ by a few units in the last place.
+  The faster evaluation changes the outputs at given ``T,p`` only in the last bits (see Bug fixes for the changes to ``Cpmass``, enthalpy, entropy and reference states): Chebyshev values can differ in the last bit, and on platforms that fuse multiply-adds (aarch64) any fitted value can differ by a few units in the last place.
 
 Bug fixes:
 
@@ -40,8 +44,81 @@ Bug fixes:
 * HEOS mixture viscosity and thermal conductivity raise an error naming the component when a pure component, evaluated at the mixture's (T, rho), gives a negative or non-finite value, instead of returning NaN (``PropsSI`` raised with an empty message).  This happens for R32-rich R32/R1234yf liquid such as ``R454B.mix`` (`#3595 <https://github.com/CoolProp/CoolProp/issues/3595>`__).
 * Errors instead of garbage or hangs: ``fugacity_coefficient``/``fugacity``/``chemical_potential`` with a component index past the end; VTPR ``set_mole_fractions`` with a wrong-length vector (it kept the rejected vector); phase-envelope refinement and finalization of short envelopes or with a maximum at an end; ``HAPropsSI`` with an entropy below dry air's above the boiling point (it hung); a superancillary whose eigenvalue solve fails.
 * BICUBIC/TTSE mixtures: outputs after a two-phase P,S / D,P / D,T / S,T update no longer read outside the phase-envelope arrays; ``first_two_phase_deriv`` and ``first_two_phase_deriv_splined`` are refused (they read the pure-fluid saturation table through the mixture's indices). Both could return a value from unrelated memory.
-* HEOS ``-SRK``/``-PengRobinson`` names and ``change_EOS``: saturation is the replacement EOS's own (exact for SRK and PR; it was the original fluid's), and these states cannot build the fluid's shared caloric or melting caches; one-component states refuse mole fractions other than 1.
+* HEOS ``-SRK``/``-PengRobinson`` names and ``change_EOS``: saturation is the replacement EOS's own (exact for SRK and PR; it was the original fluid's), and these states cannot build the fluid's shared caloric or melting caches; one-component states refuse mole fractions other than 1.  Pseudo-pure fluids such as ``R410A-SRK`` still use the original ancillaries at Q = 0 and 1.
 * ``chemical_potential`` of a pure fluid equals its molar Gibbs energy.  It was off for the fluids whose critical and reducing states differ, among them ``Air`` (about 170 J/mol), ``Methanol``, ``Helium`` and ``R134a``.
+* Linux shared library, Java and C# wrappers and tarball need only glibc 2.28; the 8.1.0 files needed 2.43 and did not load on most distributions (`#3611 <https://github.com/CoolProp/CoolProp/issues/3611>`__, `#3615 <https://github.com/CoolProp/CoolProp/pull/3615>`__).
+* Saturation states of ``MD3M`` no longer crash on macOS: out-of-bounds access in the superancillary extrema search (`#3598 <https://github.com/CoolProp/CoolProp/pull/3598>`__).
+* ``CoolProp::Plot`` (C++ and Python): lines of constant quality of mixtures such as ``R436A`` no longer stop at the cold end with the evaluation budget used up (`#3586 <https://github.com/CoolProp/CoolProp/issues/3586>`__, `#3589 <https://github.com/CoolProp/CoolProp/pull/3589>`__).
+* HEOS mixtures: the critical-point search keeps the points it found when a later step fails (``R452C.mix`` raised), so a further point beyond that step is not reported; phase-envelope refinement no longer inserts near-duplicate points (`#3623 <https://github.com/CoolProp/CoolProp/pull/3623>`__).
+* Superancillaries added with ``add_fluids_as_JSON`` may have a degree other than 12, which read out of bounds or gave wrong enthalpy, entropy and internal energy; liquid and vapor expansions that do not match are rejected when the caloric curves are built (`#3605 <https://github.com/CoolProp/CoolProp/pull/3605>`__).
+* Mathcad: a valid single-output ``PropsSImulti`` call no longer fails after an earlier call with mixed delimiters (`#3637 <https://github.com/CoolProp/CoolProp/pull/3637>`__).
+
+Contributors to this release (everyone with a merged PR since 8.1.0):
+`ibell <https://github.com/ibell>`_, `jowr <https://github.com/jowr>`_, `henningjp <https://github.com/henningjp>`_, `lucas-santos-f <https://github.com/lucas-santos-f>`_, `majimtor <https://github.com/majimtor>`_, `jakobreichert <https://github.com/jakobreichert>`_, `gagomat <https://github.com/gagomat>`_, `oleksandrhlushchenko-spec <https://github.com/oleksandrhlushchenko-spec>`_
+
+Issues closed:
+
+* `#178 <https://github.com/CoolProp/CoolProp/issues/178>`__ : Interesting error for critical inputs
+* `#1373 <https://github.com/CoolProp/CoolProp/issues/1373>`__ : Calculation of fugacity coefficients for pure substances is partially defect
+* `#1851 <https://github.com/CoolProp/CoolProp/issues/1851>`__ : Unable to calculate thermal conductivity for parahydrogen
+* `#2656 <https://github.com/CoolProp/CoolProp/issues/2656>`__ : Difference between normal hydrogen and a 75:25 mixture of orthohydrogen and parahydrogen in Refprop and CoolProp
+* `#3530 <https://github.com/CoolProp/CoolProp/issues/3530>`__ : [ISSUE] (Docs) Wrapper Documentation Inconsistent with SourceForge Builds
+* `#3531 <https://github.com/CoolProp/CoolProp/issues/3531>`__ : [ISSUE] HEOS R454B: H-P flash fails at full-precision inputs but succeeds after rounding
+* `#3556 <https://github.com/CoolProp/CoolProp/issues/3556>`__ : preflight.sh silently skips the Catch2 tests with multi-config generators (Visual Studio)
+* `#3577 <https://github.com/CoolProp/CoolProp/issues/3577>`__ : Incompressible backend: Cp is not dH/dT at constant p (difference grows with pressure)
+* `#3586 <https://github.com/CoolProp/CoolProp/issues/3586>`__ : CoolProp.Plot: lines of constant quality of R436A stop with the evaluation budget used up
+* `#3594 <https://github.com/CoolProp/CoolProp/issues/3594>`__ : Google Sheets custom function via WebAssembly in Apps Script: findings, build bugs, and what it needs
+* `#3595 <https://github.com/CoolProp/CoolProp/issues/3595>`__ : [ISSUE] Regression in 8.1.0: liquid viscosity of R32/R1234yf mixtures (e.g. R454B) returns NaN / PropsSI raises an empty error
+* `#3596 <https://github.com/CoolProp/CoolProp/issues/3596>`__ : [Issue] Dev docs build failing since #3574: sphinxcontrib.mermaid missing from devdocs image
+* `#3597 <https://github.com/CoolProp/CoolProp/issues/3597>`__ : [ISSUE] PT flash of cubic mixtures (PR, SRK) up to several hundred times slower in 8.1.0 for gas states with two density roots
+* `#3599 <https://github.com/CoolProp/CoolProp/issues/3599>`__ : [ISSUE] PropyleneGlycol superancillary gives wrong saturation pressure and vapor density below ~320 K
+* `#3611 <https://github.com/CoolProp/CoolProp/issues/3611>`__ : 8.1.0 Linux shared library requires glibc 2.43 (built on ubuntu-latest = Ubuntu 26.04)
+* `#3638 <https://github.com/CoolProp/CoolProp/issues/3638>`__ : Mathcad: PropsSImulti cannot return derivative outputs because the pipe is also a delimiter
+
+Pull requests merged:
+
+* `#3458 <https://github.com/CoolProp/CoolProp/pull/3458>`__ : Changelog: locale-independent number parsing (#3432, #3455)
+* `#3567 <https://github.com/CoolProp/CoolProp/pull/3567>`__ : perf(incomp): faster incompressible evaluation and bracketed Newton inversions
+* `#3582 <https://github.com/CoolProp/CoolProp/pull/3582>`__ : ci(deps)(deps): Bump actions/setup-java from 6.2.0 to 6.3.0 in the actions group
+* `#3583 <https://github.com/CoolProp/CoolProp/pull/3583>`__ : chore: open the 8.2.0dev cycle
+* `#3584 <https://github.com/CoolProp/CoolProp/pull/3584>`__ : Octave: RHEL 9 Flatpak docs and simpler ~/.octaverc install (COO-197)
+* `#3587 <https://github.com/CoolProp/CoolProp/pull/3587>`__ : ci(deps): Bump @vitest/mocker and vitest in /wrappers/GUI
+* `#3589 <https://github.com/CoolProp/CoolProp/pull/3589>`__ : fix(plot): mass-balance check in the quality-line samplers; floor the tracer step (#3586)
+* `#3590 <https://github.com/CoolProp/CoolProp/pull/3590>`__ : fix(ci): stop preflight skipping the Catch2 tests with multi-config generators
+* `#3591 <https://github.com/CoolProp/CoolProp/pull/3591>`__ : fix(incomp): Cp is the slope of h at constant p; reference state inside the range
+* `#3592 <https://github.com/CoolProp/CoolProp/pull/3592>`__ : docs(R): update R wrapper page, fix example NULL output, MSYS2 UCRT64 (COO-166)
+* `#3593 <https://github.com/CoolProp/CoolProp/pull/3593>`__ : docs(PHP): rewrite wrapper page for current Ubuntu, PHP 8.5, SWIG 4.4 (COO-167)
+* `#3598 <https://github.com/CoolProp/CoolProp/pull/3598>`__ : fix(superancillary): out-of-bounds access when locating extrema
+* `#3600 <https://github.com/CoolProp/CoolProp/pull/3600>`__ : fix(cubic): mixture density solve follows its guess instead of searching for critical points (#3597)
+* `#3601 <https://github.com/CoolProp/CoolProp/pull/3601>`__ : fix(superanc): regenerate all superancillaries accurate to the triple point; tests that keep it so (#3599)
+* `#3602 <https://github.com/CoolProp/CoolProp/pull/3602>`__ : fix(transport): mixture viscosity/conductivity raise instead of returning NaN (#3595)
+* `#3603 <https://github.com/CoolProp/CoolProp/pull/3603>`__ : fix(js): build with Emscripten 7 (__EMSCRIPTEN__ guard, missing <iterator>)
+* `#3604 <https://github.com/CoolProp/CoolProp/pull/3604>`__ : docs(agent-notes): fitcheb inject now writes canonical JSON; drop the re-serialize step
+* `#3605 <https://github.com/CoolProp/CoolProp/pull/3605>`__ : fix(superanc): fail closed on non-degree-12 caloric builds and failed eigen solves (COO-172)
+* `#3606 <https://github.com/CoolProp/CoolProp/pull/3606>`__ : feat(js): bind get_parameter_index and generate_update_pair
+* `#3608 <https://github.com/CoolProp/CoolProp/pull/3608>`__ : fix(js): restore the wasm stack and free C++ exceptions that escape to JS
+* `#3610 <https://github.com/CoolProp/CoolProp/pull/3610>`__ : ci(deps): Bump cookie from 0.18.1 to 0.18.3 in /wrappers/GUI/src-tauri
+* `#3615 <https://github.com/CoolProp/CoolProp/pull/3615>`__ : ci: build every released Linux binary in manylinux_2_28 (glibc 2.28 floor)
+* `#3616 <https://github.com/CoolProp/CoolProp/pull/3616>`__ : feat(sheets): CoolProp for Google Sheets as an Apps Script library (COO-227)
+* `#3617 <https://github.com/CoolProp/CoolProp/pull/3617>`__ : Errors instead of garbage or hangs: fugacity index, VTPR fractions, phase envelope edges, HAPropsSI entropy hang
+* `#3619 <https://github.com/CoolProp/CoolProp/pull/3619>`__ : Fix master: keep the #3617 tests inside the ENABLE_CATCH guard
+* `#3621 <https://github.com/CoolProp/CoolProp/pull/3621>`__ : preflight: compile Catch2 sources the way non-Catch builds do (catch-guard)
+* `#3623 <https://github.com/CoolProp/CoolProp/pull/3623>`__ : fix(mixtures): envelope refinement inserts no near-duplicate points; critical-point tracer keeps what it found (COO-242, COO-156)
+* `#3624 <https://github.com/CoolProp/CoolProp/pull/3624>`__ : ci(mathcad): ship a direct IF97-only Mathcad Prime add-in (COO-211)
+* `#3625 <https://github.com/CoolProp/CoolProp/pull/3625>`__ : docs(mathcad): Warn users that AS_factory handles are shared (COO-215)
+* `#3626 <https://github.com/CoolProp/CoolProp/pull/3626>`__ : docs(develop): Add the Example Backend code and output (COO-169)
+* `#3627 <https://github.com/CoolProp/CoolProp/pull/3627>`__ : Add thermo-props.com to "Projects Using CoolProp"
+* `#3631 <https://github.com/CoolProp/CoolProp/pull/3631>`__ : Add HP Calculation tools to projects list
+* `#3632 <https://github.com/CoolProp/CoolProp/pull/3632>`__ : feat(js): bind AbstractState.specify_phase and unspecify_phase
+* `#3633 <https://github.com/CoolProp/CoolProp/pull/3633>`__ : ci(clang-format): Check .cc, .cxx, .hh, and .hxx files too (COO-247)
+* `#3634 <https://github.com/CoolProp/CoolProp/pull/3634>`__ : Tabular mixtures: refuse two-phase derivatives; cache envelope indices after two-phase updates (COO-250)
+* `#3635 <https://github.com/CoolProp/CoolProp/pull/3635>`__ : Replaced EOS models (-SRK, -PengRobinson, change_EOS): their own saturation, and no shared caches (COO-249)
+* `#3636 <https://github.com/CoolProp/CoolProp/pull/3636>`__ : docs(mathcad): Update CustFunc XML function list [ci skip]
+* `#3637 <https://github.com/CoolProp/CoolProp/pull/3637>`__ : fix(mathcad): Reset the delimiter type on each FindDelimiter call
+* `#3639 <https://github.com/CoolProp/CoolProp/pull/3639>`__ : fix(mathcad): Return derivative outputs from PropsSImulti
+* `#3640 <https://github.com/CoolProp/CoolProp/pull/3640>`__ : ci(deps)(deps): Bump pypa/cibuildwheel from 4.3.5 to 4.4.0 in the actions group
+* `#3641 <https://github.com/CoolProp/CoolProp/pull/3641>`__ : ci(deps-dev): Bump vite from 8.3.5 to 8.4.4 in /wrappers/GUI
+* `#3644 <https://github.com/CoolProp/CoolProp/pull/3644>`__ : ci(deps): Bump probe-image-size from 7.4.0 to 7.5.0 in /wrappers/GUI
 
 8.1.0
 -----
