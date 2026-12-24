@@ -19,8 +19,8 @@
 TEST_CASE("Pure-fluid HmassP flash round-trips near the critical point", "[flash][near_critical]") {
     struct Case
     {
-        std::string fluid;
-        double T, rhomass;
+        std::string fluid{};
+        double T{}, rhomass{};
     };
     const auto c = GENERATE(Case{"R40", 417.3018, 427.1},       // ancillary NaN window
                             Case{"Methanol", 512.8661, 337.8},  // ancillary NaN window
