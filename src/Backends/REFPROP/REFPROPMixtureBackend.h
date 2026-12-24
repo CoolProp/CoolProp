@@ -89,6 +89,9 @@ class REFPROPMixtureBackend : public AbstractState
     static std::size_t instance_counter;
     /// Guarded by REFPROP_mutex()
     static bool _REFPROP_supported;
+    /// Why the last load failed; empty unless _REFPROP_supported is false.
+    /// Guarded by REFPROP_mutex()
+    static std::string _REFPROP_load_error;
     std::vector<CoolPropDbl> mole_fractions_long_double;  // read-only
     std::vector<double> mole_fractions, mass_fractions;
     std::vector<double> mole_fractions_liq, mole_fractions_vap;
@@ -244,6 +247,8 @@ class REFPROPMixtureBackend : public AbstractState
     /// without it, a load that failed before the right path was set would
     /// keep REFPROP unavailable for the rest of the process.
     static void forget_REFPROP_load_failure();
+    /// Load REFPROP if needed; throw a ValueError with the reason if that fails.
+    static void require_REFPROP();
 
     std::string fluid_param_string(const std::string& ParamName) override;
 
