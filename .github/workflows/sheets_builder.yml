@@ -1,0 +1,80 @@
+name: Google Sheets library
+
+# Builds the CoolProp Apps Script library (wrappers/GoogleSheets), tests it against a
+# reference build of the same commit with every fluid built in, and uploads the files
+# release_all_files.yml collects.  Deploying to Apps Script is a separate, manual step
+# (wrappers/GoogleSheets/release.sh), since it needs a maintainer's Google login.
+
+on:
+  push:
+    branches: [ 'master', 'main', 'develop' ]
+    tags: [ 'v*' ]
+  pull_request:
+    paths:
+      - 'wrappers/GoogleSheets/**'
+      - 'src/**'
+      - 'include/**'
+      - 'dev/fluids/**'
+      - 'dev/mixtures/**'
+      - 'dev/incompressible_liquids/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/sheets_builder.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/develop' && !startsWith(github.ref, 'refs/tags/') }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: emscripten/emsdk@sha256:73aece2e0ab748487945ad117b79fc4d277e9f656e54fc800a9b1a0a6562715b # 7.0.1
+      options: --user 1001
+
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Cache CPM packages
+      uses: actions/cache@v6
+      with:
+        path: ${{ github.workspace }}/.cpm_cache
+        key: cpm-${{ runner.os }}-${{ hashFiles('cmake/dependencies.cmake') }}
+        restore-keys: |
+          cpm-${{ runner.os }}-
+
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 24
+
+    - name: Build the library and the reference build
+      shell: bash
+      run: |
+        set -euo pipefail
+        # The checkout is owned by another uid than the container user.
+        git config --global --add safe.directory "$GITHUB_WORKSPACE"
+        wrappers/GoogleSheets/build.sh "$RUNNER_TEMP/sheets" --reference
+
+    - name: Test against the reference build
+      shell: bash
+      run: node wrappers/GoogleSheets/test_library.cjs "$RUNNER_TEMP/sheets"
+
+    - name: Assemble the release files
+      shell: bash
+      run: |
+        set -euo pipefail
+        out=install_root/GoogleSheets
+        mkdir -p "$out/library" "$out/sheet"
+        cp "$RUNNER_TEMP"/sheets/library/* "$out/library/"
+        cp wrappers/GoogleSheets/sheet/Code.js wrappers/GoogleSheets/sheet/make_manifest.py "$out/sheet/"
+        cp wrappers/GoogleSheets/README.md "$out/"
+
+    - name: Archive artifacts
+      if: ${{ !env.ACT }} # skip during local actions testing
+      uses: actions/upload-artifact@v7
+      with:
+        name: GoogleSheets
+        path: install_root/GoogleSheets

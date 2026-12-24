@@ -770,7 +770,14 @@ class JSONFluidLibrary
         fluid.transport.viscosity_rhosr.c_liq = cpjson::get_double_array(viscosity, "c_liq");
         fluid.transport.viscosity_rhosr.c_vap = cpjson::get_double_array(viscosity, "c_vap");
         fluid.transport.viscosity_rhosr.rhosr_critical = cpjson::get_double(viscosity, "rhosr_critical");
-        fluid.transport.viscosity_rhosr.x_crossover = cpjson::get_double(viscosity, "x_crossover");
+        const double x_crossover = cpjson::get_double(viscosity, "x_crossover");
+        // The logistic switch is 1/2 at x = x_crossover and x -> 0 in the dilute gas, so
+        // x_crossover <= 0 puts at least half of the liquid branch into the zero-density
+        // limit and eta no longer tends to eta_dilute.  NaN and infinity are rejected too.
+        if (!ValidNumber(x_crossover) || x_crossover <= 0) {
+            throw ValueError(format("rhosr-CS x_crossover must be positive and finite, got %g for fluid %s", x_crossover, fluid.name.c_str()));
+        }
+        fluid.transport.viscosity_rhosr.x_crossover = x_crossover;
         fluid.transport.viscosity_using_rhosr = true;
     }
 
@@ -1354,6 +1361,8 @@ class JSONFluidLibrary
                         ac->set_Tr(Tc);
                         ac->set_rhor(rhomolarc);
                         fluid.EOSVector[0].alphar.cubic = ResidualHelmholtzGeneralizedCubic(ac);
+                        // Not the fluid's own EOS any more: no superancillary, no shared caches
+                        fluid.EOSVector.at(0).mark_residual_replaced();
                         return fluid;
                     } else {
                         // Let's look in the library of cubic EOS
@@ -1396,9 +1405,17 @@ class JSONFluidLibrary
                         E.R_u = get_config_double(R_U_CODATA);
                         E.sat_min_liquid.T = _HUGE;
                         E.sat_min_liquid.p = _HUGE;
+                        // Same practical bounds CubicBackend::calc_Tmin/calc_Tmax/calc_pmax use;
+                        // left unset, the range checks on this fluid read whatever the stack held
+                        // (ANT-2026-BEY35K4J)
+                        E.limits.Tmin = 0.3 * vals.Tc;
+                        E.limits.Tmax = 10.0 * vals.Tc;
+                        E.limits.pmax = 100.0 * vals.pc;
+                        E.limits.rhomax = 0;  // nothing reads limits.rhomax
                         E.reduce.T = vals.Tc;
                         E.reduce.p = vals.pc;
                         E.reduce.rhomolar = ac->get_rhor();
+                        E.mark_residual_replaced();  // a cubic, not a multiparameter EOS; nothing shared to reach
                         fluid.EOSVector.push_back(E);
                         fluid.EOS().alphar.cubic = ResidualHelmholtzGeneralizedCubic(ac);
                         fluid.EOS().alpha0 = vals.alpha0;

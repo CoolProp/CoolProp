@@ -19,6 +19,7 @@
 #   ./dev/ci/preflight.sh --skip=install-headers        # subset
 #   ./dev/ci/preflight.sh --skip=incomp-sanity          # subset
 #   ./dev/ci/preflight.sh --skip=shellcheck,actionlint  # subset
+#   ./dev/ci/preflight.sh --skip=catch-guard            # subset
 #   ./dev/ci/preflight.sh --jobs=4       # cap parallelism (default: all cores)
 #
 # Tools resolved at runtime:
@@ -31,7 +32,8 @@
 #   - shellcheck       : uvx shellcheck-py, changed *.sh only, warning+
 #   - actionlint       : uvx actionlint-py + shellcheck-py, changed
 #                         .github/workflows/*.yml only
-#   - Catch2 tests     : ./build_catch/CatchTestRunner with tag scope
+#   - Catch2 tests     : CatchTestRunner from build_catch/ (or
+#                        build_catch/Release/) with tag scope
 #                        auto-selected from the changed paths, sharded
 #                        across --jobs cores by dev/ci/run-catch-sharded.sh;
 #                        BENCHMARK bodies run once, as in CI
@@ -439,6 +441,7 @@ fi
 # ---------- check 2: build CatchTestRunner ---------------------------
 
 step "build CatchTestRunner"
+CATCH_BUILT=0
 if skip_check build; then
     skip "build" "--skip=build"
 elif ! ensure_build_dir build_catch "$PF_LOGDIR/configure-build_catch.log" \
@@ -455,12 +458,52 @@ else
     # <pipeline>` was false and the gate reported the build as PASSING.
     # Grepping the last 5 lines was independently unreliable -- a link
     # error, an OOM kill or a cmake usage error need not print "error:".
-    if cmake --build build_catch --target CatchTestRunner -j"$JOBS" >"$PF_LOGDIR/build.log" 2>&1; then
+    #
+    # --config Release: multi-config generators (Visual Studio, Ninja
+    # Multi-Config) ignore CMAKE_BUILD_TYPE and build Debug without it.
+    # Single-config generators ignore --config.
+    if cmake --build build_catch --config Release --target CatchTestRunner -j"$JOBS" >"$PF_LOGDIR/build.log" 2>&1; then
         ok "build CatchTestRunner"
+        CATCH_BUILT=1
     else
         tail -20 "$PF_LOGDIR/build.log"
         fail "build (see $PF_LOGDIR/build.log)"
     fi
+fi
+
+# ---------- check 2a: Catch2 sources compile without ENABLE_CATCH ----
+#
+# Non-Catch targets (the Python module, the docs build) compile the same
+# sources and headers with their Catch2 code hidden behind ENABLE_CATCH.
+# Catch code outside that guard still builds in CatchTestRunner, so the
+# build step above cannot see it: PR #3617 broke master's wheels this way.
+# check-catch-guard-compile.py compiles each changed ENABLE_CATCH source
+# -fsyntax-only with its CatchTestRunner flags minus ENABLE_CATCH and the
+# Catch2/multicomplex include directories; a changed header that mentions
+# Catch2 makes it check every such source (about 45 s on 8 cores).  It
+# fails closed on Catch-related sources it cannot check.
+
+step "Catch2 sources compile without ENABLE_CATCH"
+if skip_check catch-guard; then
+    skip "catch-guard" "--skip=catch-guard"
+elif [ "${#ALL_CPP_ARR[@]}" -eq 0 ]; then
+    skip "catch-guard" "no C/C++ files in diff"
+elif [ ! -f build_catch/compile_commands.json ]; then
+    # CMakeLists.txt forces CMAKE_EXPORT_COMPILE_COMMANDS, so after the build
+    # step this file exists; it can only be missing when the build was skipped
+    if skip_check build; then
+        skip "catch-guard" "--skip=build and build_catch/compile_commands.json missing"
+    else
+        fail "catch-guard (build_catch/compile_commands.json missing after the build step)"
+    fi
+elif ! command -v python3 >/dev/null 2>&1; then
+    fail "catch-guard (python3 not on PATH)"
+elif python3 dev/ci/check-catch-guard-compile.py --jobs "$JOBS" build_catch/compile_commands.json "${ALL_CPP_ARR[@]}" \
+    >"$PF_LOGDIR/catch-guard.log" 2>&1; then
+    ok "catch-guard ($(tail -1 "$PF_LOGDIR/catch-guard.log"))"
+else
+    tail -25 "$PF_LOGDIR/catch-guard.log" || true
+    fail "catch-guard (see $PF_LOGDIR/catch-guard.log)"
 fi
 
 # ---------- check 2b: JSON symbol-leak gate (shared library) ---------
@@ -531,9 +574,26 @@ fi
 # ---------- check 3: Catch2 tests with auto-selected tag scope -------
 
 step "Catch2 tests"
+# The runner lands in build_catch/ with a single-config generator, and in
+# build_catch/Release/ with a multi-config one (Visual Studio, Ninja
+# Multi-Config) or with MinGW under MSYS2, where CMakeLists.txt groups the
+# outputs by build type.  Debug/ is not searched: the build step builds
+# Release, so a runner there would be a stale one.
+CATCH_RUNNER=""
+for _r in ./build_catch/{,Release/}CatchTestRunner{,.exe}; do
+    if [ -f "$_r" ] && [ -x "$_r" ]; then
+        CATCH_RUNNER="$_r"
+        break
+    fi
+done
 if skip_check tests; then
     skip "tests" "--skip=tests"
-elif [ ! -x ./build_catch/CatchTestRunner ]; then
+elif [ -z "$CATCH_RUNNER" ] && [ "$CATCH_BUILT" = 1 ]; then
+    # The build passed, so the runner is somewhere this does not look.  This
+    # used to be a skip, and a skip passes the gate: a Visual Studio build
+    # went green without running a single test (#3556).
+    fail "tests (CatchTestRunner built, but not found in build_catch/ or build_catch/Release/)"
+elif [ -z "$CATCH_RUNNER" ]; then
     skip "tests" "CatchTestRunner not built"
 else
     # Tag scope selection: ~[slow] ALWAYS, plus the tags of EVERY path rule
@@ -627,6 +687,7 @@ else
         add_tags "[melting]"
     fi
     TAG_FILTER="~[slow]${EXTRA_TAGS:+,$EXTRA_TAGS}"
+    echo "  runner: $CATCH_RUNNER"
     echo "  tag filter: $TAG_FILTER"
     echo "  $REFPROP_NOTE"
     # Gate on the runner's EXIT CODE, not on grepping its output.  The old
@@ -655,7 +716,7 @@ else
     # stderr or the status is what lets a gate fail open.
     test_logdir="$PF_LOGDIR/tests"
     mkdir "$test_logdir"
-    if ! listed_tests=$(./build_catch/CatchTestRunner "$TAG_FILTER" \
+    if ! listed_tests=$("$CATCH_RUNNER" "$TAG_FILTER" \
                             --list-tests --verbosity quiet); then
         fail "tests (could not list cases for filter '$TAG_FILTER' -- is the runner intact?)"
     else
@@ -680,7 +741,7 @@ else
         # paths in [caching] run only inside BENCHMARK).  Running each body
         # once costs ~1 s over skipping them once the run is sharded.
         elif mkdir "$test_logdir/shards" \
-             && ./dev/ci/run-catch-sharded.sh ./build_catch/CatchTestRunner "$TAG_FILTER" "$matched" "$JOBS" "$test_logdir/shards" \
+             && ./dev/ci/run-catch-sharded.sh "$CATCH_RUNNER" "$TAG_FILTER" "$matched" "$JOBS" "$test_logdir/shards" \
                  --warn UnmatchedTestSpec \
                  --benchmark-samples 1 --benchmark-no-analysis --benchmark-warmup-time 0 \
                  >"$test_logdir/summary.txt" 2>&1; then
@@ -738,7 +799,12 @@ else
     #   - a finding line that does not parse is kept, not dropped.
     printf '%s\n' "$CHANGED_RANGES" >"$PF_LOGDIR/changed-ranges.tsv"
     CPPCHECK_RC=0
+    # --library=dev/ci/cppcheck/catch2.cfg defines the Catch2 TEST_CASE macros;
+    # without it cppcheck misparses them inside a namespace and drops the whole
+    # file with syntaxError (COO-137).  A missing cfg makes cppcheck exit 1 and
+    # log failedToLoadCfg at line 0, which the line-0 rule below keeps: fails.
     cppcheck --enable=warning --error-exitcode=1 --quiet --inline-suppr --language=c++ --std=c++17 \
+             --library=dev/ci/cppcheck/catch2.cfg \
              --suppress=missingIncludeSystem --suppress=unknownMacro \
              --template='{file}\t{line}\t{severity}\t{id}\t{message}' \
              "${ALL_CPP_ARR[@]}" 2>"$PF_LOGDIR/cppcheck.log" || CPPCHECK_RC=$?
@@ -789,6 +855,9 @@ else
     CLANG_TIDY_NOISE_CHECKS=(
         cppcoreguidelines-avoid-do-while
         cert-err58-cpp
+        # The same check as cert-err58-cpp under its newer name; LLVM 21 lists it
+        # first, so every new Catch2 TEST_CASE registration was reported as signal
+        bugprone-throwing-static-initialization
         modernize-avoid-c-arrays
         cppcoreguidelines-init-variables
         cppcoreguidelines-pro-bounds-pointer-arithmetic

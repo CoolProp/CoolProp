@@ -13,7 +13,7 @@ set(app_name ${project_name})
 # 8.0.0b1 (a beta pre-release), "dev" -> 8.0.0.dev0, "" -> 8.0.0 (final).
 # Keep a numeric version for CMake's project/package version machinery.
 set(COOLPROP_VERSION_MAJOR 8)
-set(COOLPROP_VERSION_MINOR 1)
+set(COOLPROP_VERSION_MINOR 2)
 set(COOLPROP_VERSION_PATCH 0)
 set(COOLPROP_VERSION_REVISION dev)
 set(COOLPROP_VERSION_NUMERIC
@@ -492,6 +492,24 @@ list(APPEND APP_SOURCES ${SVD_SOURCES} ${REGION_SOURCES} ${SBTL_SOURCES} ${SVDSB
 
 # Add the miniz source file
 list(APPEND APP_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/externals/miniz-3.1.1/miniz.c")
+# miniz calls ftello/fseeko on x86_64 Linux, macOS and FreeBSD.  glibc declares
+# them only under a POSIX/large-file feature macro, and a strict -std=c99/c11
+# (a parent project that sets CMAKE_C_EXTENSIONS OFF, e.g.
+# dev/ci/cmake-consumer) turns off the implicit _DEFAULT_SOURCE.  GCC 14+ makes
+# the resulting implicit declaration a hard error.  _LARGEFILE_SOURCE declares
+# exactly those two functions and, unlike _POSIX_C_SOURCE, does not suppress
+# _DEFAULT_SOURCE in non-strict builds, so nothing else in miniz changes
+# (miniz's platform branch keys on __USE_LARGEFILE64, which this does not set).
+# macOS and FreeBSD declare both functions under -std=c99 anyway.  Not covered:
+# musl with a strict consumer, which hides fseeko unless _POSIX_C_SOURCE,
+# _XOPEN_SOURCE, _GNU_SOURCE or _BSD_SOURCE is set.  Do not edit the vendored
+# miniz.c for this.
+if(NOT MSVC)
+  set_property(
+    SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/externals/miniz-3.1.1/miniz.c"
+    APPEND
+    PROPERTY COMPILE_DEFINITIONS _LARGEFILE_SOURCE)
+endif()
 
 # For each enabled backend, grab its files
 foreach(backend ${COOLPROP_ENABLED_BACKENDS})
@@ -1372,6 +1390,14 @@ endif()
 
 if(COOLPROP_OCTAVE_MODULE)
 
+  # Default to Release: an unoptimized build is markedly slower to load
+  # (and has failed a memory boundary on MSYS2). An explicit -DCMAKE_BUILD_TYPE=Debug
+  # still overrides this.
+  if("${CMAKE_BUILD_TYPE}" STREQUAL "")
+    set(CMAKE_BUILD_TYPE Release)
+  endif()
+  message(STATUS "Octave build: CMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}")
+
   # Must have SWIG and Octave
   find_package(SWIG REQUIRED)
   include(${SWIG_USE_FILE})
@@ -1445,19 +1471,27 @@ if(COOLPROP_OCTAVE_MODULE)
   endif()
 
   if(WIN32)
-    include_directories($ENV{OCTAVE_ROOT}/include)
-    include_directories(
-      $ENV{OCTAVE_ROOT}/include/octave-${OCTAVE_VERSION}/octave)
     set_target_properties(CoolProp PROPERTIES COMPILE_FLAGS "-fpermissive")
-    swig_link_libraries(CoolProp octave octinterp)
-    set_target_properties(
-      CoolProp
-      PROPERTIES
-        LINK_FLAGS
-        "-L$ENV{OCTAVE_ROOT}/mingw64/lib/octave/${OCTAVE_VERSION} -L$ENV{OCTAVE_ROOT}"
-    )
+    if(MINGW AND DEFINED ENV{MSYSTEM})
+      # MSYS2 (e.g. UCRT64) Octave: find_package(Octave) has already located
+      # the headers (OCTAVE_INCLUDE_DIRS, added above) and the import
+      # libraries (full paths in OCTAVE_LIBRARIES), so OCTAVE_ROOT is not needed.
+      target_link_libraries(CoolProp ${OCTAVE_LIBRARIES})
+    else()
+      # Old-style Octave for Windows (MinGW zip layout), which needs OCTAVE_ROOT
+      include_directories($ENV{OCTAVE_ROOT}/include)
+      include_directories(
+        $ENV{OCTAVE_ROOT}/include/octave-${OCTAVE_VERSION_STRING}/octave)
+      target_link_libraries(CoolProp octave octinterp)
+      set_target_properties(
+        CoolProp
+        PROPERTIES
+          LINK_FLAGS
+          "-L$ENV{OCTAVE_ROOT}/mingw64/lib/octave/${OCTAVE_VERSION_STRING} -L$ENV{OCTAVE_ROOT}"
+      )
+    endif()
   else()
-    swig_link_libraries(CoolProp ${OCTAVE_LIBRARIES})
+    target_link_libraries(CoolProp ${OCTAVE_LIBRARIES})
   endif()
   coolprop_hide_json_symbols(CoolProp)
 
@@ -1468,11 +1502,37 @@ if(COOLPROP_OCTAVE_MODULE)
   #                   POST_BUILD
   #                   COMMAND "${PYTHON_EXECUTABLE}" example_generator.py Octave "${CMAKE_CURRENT_BINARY_DIR}/Example.m"
   #                   WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/dev/scripts/examples")
+
+  set(COOLPROP_OCTAVE_INSTALL_DIR
+      "Octave/Octave${OCTAVE_VERSION_STRING}_${CMAKE_SYSTEM_NAME}_${BITNESS}bit"
+  )
   install(FILES "${CMAKE_CURRENT_BINARY_DIR}/Example.m" DESTINATION Octave)
-  install(
-    TARGETS ${app_name}
-    DESTINATION
-      Octave/Octave${OCTAVE_VERSION}_${CMAKE_SYSTEM_NAME}_${BITNESS}bit)
+  install(TARGETS ${app_name} DESTINATION "${COOLPROP_OCTAVE_INSTALL_DIR}")
+
+  # Octave's own site .oct directory is frequently root-owned (a Linux distro
+  # package, the Windows installer's Program Files), so instead of needing
+  # elevated privileges to land there, ~/.octaverc is pointed at this install
+  # dir. The logic lives in a helper run as a child process so that a failure
+  # to register only produces a warning. The helper is copied into the build
+  # tree so `cmake --install` does not depend on the source tree still being
+  # present.
+  configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/dev/cmake/register_octave_path.cmake"
+    "${CMAKE_CURRENT_BINARY_DIR}/register_octave_path.cmake"
+    COPYONLY
+  )
+  install(CODE "
+    execute_process(
+      COMMAND \"\${CMAKE_COMMAND}\"
+              \"-DPREFIX=\${CMAKE_INSTALL_PREFIX}\"
+              \"-DSUBDIR=${COOLPROP_OCTAVE_INSTALL_DIR}\"
+              -P \"${CMAKE_CURRENT_BINARY_DIR}/register_octave_path.cmake\"
+      RESULT_VARIABLE octave_register_result
+    )
+    if(NOT octave_register_result EQUAL 0)
+      message(WARNING \"CoolProp.oct was installed, but ~/.octaverc could not be updated (see above). Add the addpath line printed above to Octave's startup file by hand.\")
+    endif()
+  ")
 endif()
 
 if(COOLPROP_CSHARP_MODULE)
@@ -1675,6 +1735,16 @@ if(COOLPROP_R_MODULE)
   swig_link_libraries(CoolProp "${R_LIBRARY}")
   coolprop_hide_json_symbols(CoolProp)
   set_target_properties(CoolProp PROPERTIES OUTPUT_NAME "CoolPropR")
+
+  # With MinGW (MSYS2 UCRT64) the module would otherwise import libstdc++-6.dll,
+  # libgcc_s_seh-1.dll and libwinpthread-1.dll, which R does not find unless the
+  # MSYS2 bin folder is on PATH.  Link them statically so that CoolPropR.dll
+  # loads in a plain CRAN R.
+  if(WIN32 AND MINGW)
+    target_link_options(CoolProp PRIVATE -static-libgcc -static-libstdc++)
+    target_link_libraries(CoolProp -Wl,-Bstatic -lwinpthread
+                          -Wl,-Bdynamic)
+  endif()
 
   # No lib prefix for the shared library
   set_target_properties(CoolProp PROPERTIES PREFIX "")
@@ -2086,9 +2156,26 @@ if(COOLPROP_JAVASCRIPT_MODULE)
   #   set(EMSCRIPTEN_INIT_FLAG "--memory-init-file 1")
   # endif()
 
-  set(CMAKE_EXE_LINKER_FLAGS
-      "-lembind ${EMSCRIPTEN_INIT_FLAG} -s ASSERTIONS=1 -s DISABLE_EXCEPTION_CATCHING=0 -sALLOW_MEMORY_GROWTH=1 -s EXPORT_ES6=1 -s MODULARIZE=1"
-  )
+  # COOLPROP_JAVASCRIPT_APPS_SCRIPT: one synchronous, self-contained script for
+  # Google Apps Script (wrappers/GoogleSheets).  Apps Script has no async
+  # compilation, no ES modules and no fetch, so the wasm is embedded as base64
+  # and instantiated synchronously.  It does not link exception_guard.js (an
+  # untested combination with ASSERTIONS=0 and MODULARIZE=0); the library
+  # instead stops calling AbstractState after a few exceptions per execution.
+  option(COOLPROP_JAVASCRIPT_APPS_SCRIPT
+         "Link the Javascript module for Google Apps Script" OFF)
+  set(COOLPROP_APPS_SCRIPT_OPT
+      "-O2"
+      CACHE STRING "Link optimization level for COOLPROP_JAVASCRIPT_APPS_SCRIPT")
+  if(COOLPROP_JAVASCRIPT_APPS_SCRIPT)
+    set(CMAKE_EXE_LINKER_FLAGS
+        "-lembind ${COOLPROP_APPS_SCRIPT_OPT} -sASSERTIONS=0 -sDISABLE_EXCEPTION_CATCHING=0 -sALLOW_MEMORY_GROWTH=1 -sMODULARIZE=0 -sSINGLE_FILE=1 -sSINGLE_FILE_BINARY_ENCODE=0 -sWASM_ASYNC_COMPILATION=0 -sENVIRONMENT=shell,node"
+    )
+  else()
+    set(CMAKE_EXE_LINKER_FLAGS
+        "-lembind ${EMSCRIPTEN_INIT_FLAG} -s ASSERTIONS=1 -s DISABLE_EXCEPTION_CATCHING=0 -sALLOW_MEMORY_GROWTH=1 -s EXPORT_ES6=1 -s MODULARIZE=1 --pre-js \"${CMAKE_CURRENT_SOURCE_DIR}/wrappers/Javascript/exception_guard.js\""
+    )
+  endif()
   set(CMAKE_BUILD_TYPE Release)
 
   list(APPEND APP_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/CoolPropLib.cpp"
@@ -2097,6 +2184,9 @@ if(COOLPROP_JAVASCRIPT_MODULE)
   add_executable(coolprop ${APP_SOURCES})
   add_dependencies(coolprop generate_headers)
   set_target_properties(coolprop PROPERTIES PREFIX "" SUFFIX .js)
+  # Restores the wasm stack and frees C++ exceptions that escape into JS (COO-231)
+  set_property(TARGET coolprop APPEND PROPERTY LINK_DEPENDS
+               "${CMAKE_CURRENT_SOURCE_DIR}/wrappers/Javascript/exception_guard.js")
   #install (TARGETS coolprop DESTINATION ${CMAKE_INSTALL_PREFIX}/Javascript)
   install(FILES "${CMAKE_CURRENT_BINARY_DIR}/coolprop.js"
           DESTINATION Javascript)
@@ -2334,6 +2424,12 @@ if(COOLPROP_CATCH_MODULE)
   list(APPEND APP_SOURCES
        "${CMAKE_CURRENT_SOURCE_DIR}/src/Tests/CoolProp-Tests-DeltaOnly.cpp")
   list(APPEND APP_SOURCES
+       "${CMAKE_CURRENT_SOURCE_DIR}/src/Tests/CoolProp-Tests-ReducingNDerivs.cpp")
+  list(APPEND APP_SOURCES
+       "${CMAKE_CURRENT_SOURCE_DIR}/src/Tests/CoolProp-Tests-ChebyshevBernstein.cpp")
+  list(APPEND APP_SOURCES
+       "${CMAKE_CURRENT_SOURCE_DIR}/src/Tests/CoolProp-Tests-ChebDensity.cpp")
+  list(APPEND APP_SOURCES
        "${CMAKE_CURRENT_SOURCE_DIR}/src/Tests/CoolProp-Tests-HSU_D.cpp")
   list(APPEND APP_SOURCES
        "${CMAKE_CURRENT_SOURCE_DIR}/src/Tests/CoolProp-Tests-PXcdj.cpp")
@@ -2347,6 +2443,10 @@ if(COOLPROP_CATCH_MODULE)
        "${CMAKE_CURRENT_SOURCE_DIR}/src/Tests/CoolProp-Tests-CubicU.cpp")
   list(APPEND APP_SOURCES
        "${CMAKE_CURRENT_SOURCE_DIR}/src/Tests/CoolProp-Tests-CubicEntropy.cpp")
+  list(APPEND APP_SOURCES
+       "${CMAKE_CURRENT_SOURCE_DIR}/src/Tests/CoolProp-Tests-CubicPFlash.cpp")
+  list(APPEND APP_SOURCES
+       "${CMAKE_CURRENT_SOURCE_DIR}/src/Tests/CoolProp-Tests-CubicMixtureGuess.cpp")
   list(APPEND
        APP_SOURCES
        "${CMAKE_CURRENT_SOURCE_DIR}/src/Tests/CoolProp-Tests-CubicVolumeTranslation.cpp"
@@ -2356,11 +2456,15 @@ if(COOLPROP_CATCH_MODULE)
   list(APPEND APP_SOURCES
        "${CMAKE_CURRENT_SOURCE_DIR}/src/Tests/CoolProp-Tests-WideBoilingSplit.cpp")
   list(APPEND APP_SOURCES
+       "${CMAKE_CURRENT_SOURCE_DIR}/src/Tests/CoolProp-Tests-NearAzeotrope.cpp")
+  list(APPEND APP_SOURCES
        "${CMAKE_CURRENT_SOURCE_DIR}/src/Tests/CoolProp-Tests-NeonMelting.cpp")
   list(APPEND APP_SOURCES
        "${CMAKE_CURRENT_SOURCE_DIR}/src/Tests/CoolProp-Tests-AirMelting.cpp")
   list(APPEND APP_SOURCES
        "${CMAKE_CURRENT_SOURCE_DIR}/src/Tests/CoolProp-Tests-AirCritical.cpp")
+  list(APPEND APP_SOURCES
+       "${CMAKE_CURRENT_SOURCE_DIR}/src/Tests/CoolProp-Tests-MixtureCritical.cpp")
   list(APPEND APP_SOURCES
        "${CMAKE_CURRENT_SOURCE_DIR}/src/Tests/CoolProp-Tests-Michelsen.cpp"
        "${CMAKE_CURRENT_SOURCE_DIR}/src/Tests/CoolProp-Tests-FPUGuard.cpp")
@@ -2376,6 +2480,9 @@ if(COOLPROP_CATCH_MODULE)
        "${CMAKE_CURRENT_SOURCE_DIR}/src/Tests/CoolProp-Tests-Expression.cpp")
   list(APPEND APP_SOURCES
        "${CMAKE_CURRENT_SOURCE_DIR}/src/Tests/CoolProp-Tests-Locale.cpp")
+  # The exported C API, so its length checks are tested directly
+  list(APPEND APP_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/CoolPropLib.cpp"
+       "${CMAKE_CURRENT_SOURCE_DIR}/src/Tests/CoolProp-Tests-CAPI.cpp")
 
   # CATCH TEST, compile everything with catch and set test entry point
   add_executable(CatchTestRunner ${APP_SOURCES})
@@ -2518,9 +2625,6 @@ if(COOLPROP_SNIPPETS)
         ${snippet_exe} PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE
                                   ${CMAKE_CURRENT_BINARY_DIR}/bin)
       # etc for the other available configuration types (MinSizeRel, RelWithDebInfo)
-      set(BIN_PATH "${CMAKE_CURRENT_BINARY_DIR}/bin")
-    else()
-      set(BIN_PATH "${CMAKE_CURRENT_BINARY_DIR}")
     endif()
 
     set_property(
@@ -2528,12 +2632,14 @@ if(COOLPROP_SNIPPETS)
       APPEND_STRING
       PROPERTY COMPILE_FLAGS " -DEXTERNC")
 
-    # Run it and save the output to a file with .output appended
+    # Run it and save the output to a file with .output appended.  TARGET_FILE
+    # is the executable's real path, wherever the generator put it (bin/ with
+    # MSVC, <build type>/ with MSYS2 UCRT64, the build folder otherwise).
     add_custom_command(
       TARGET ${snippet_exe}
       POST_BUILD
       COMMAND
-        ${BIN_PATH}/${snippet_exe} >
+        $<TARGET_FILE:${snippet_exe}> >
         ${CMAKE_CURRENT_SOURCE_DIR}/Web/coolprop/snippets/${snippet_name}.output
     )
 

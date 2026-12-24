@@ -45,6 +45,9 @@ Technology (`NIST <https://www.nist.gov>`_).
    h_\text{ref} &=  0\:\text{J}\,\text{kg}^{-1} & \\
    s_\text{ref} &=  0\:\text{J}\,\text{kg}^{-1}\,\text{K}^{-1} & \\
 
+A fluid that is not valid at 293.15 K uses the nearest end of its temperature
+range instead, see :ref:`Reference State<IncompRefState>`.
+
 .. note::
   If you use a mixture, the reference state gets updated each time you change
   the composition. Any temperature inside the fluid's validity range may be
@@ -53,6 +56,8 @@ Technology (`NIST <https://www.nist.gov>`_).
   divides by the *physical* temperature :math:`T`, not by the centred
   :math:`T_\text{in} = T - T_\text{base}`, so it stays well-defined for every
   :math:`T>0`. Read on :ref:`below<BaseValue>` for the derivation.
+  Through ``PropsSI`` and ``AbstractState`` the reference state is fixed, see
+  :ref:`Reference State<IncompRefState>`.
 
 
 Pure Fluid Examples
@@ -150,6 +155,59 @@ form of percent, ``LiBr-23%``, or as a fraction between 0 and 1, ``LiBr[0.23]``.
   time, mixture solvers are likely to produce errors due to the same reason...
 
 
+.. _IncompRefState:
+
+Reference State
+---------------
+
+The reference state given in the introduction is set by the incompressible
+backend, not by the fluid data: :math:`h = s = 0` at 293.15 K and 101325 Pa, at
+the current composition of the state, or at the nearest end of the fluid's
+temperature range when 293.15 K lies outside it. There is no reference state entry
+in the fluid's JSON file, so a fluid added through ``PureFluids.py`` or
+``SolutionFluids.py`` gets the same reference as all the others.
+
+The reference state cannot be changed through ``PropsSI`` or ``AbstractState``.
+``set_reference_state`` from the :ref:`high-level interface<high_level_set_reference_state>`
+only covers the HEOS and REFPROP backends: CoolProp 5.1 to 8.0.0 return from
+``set_reference_state('INCOMP::MEG', 'IIR')`` without changing anything; later
+versions raise a ``ValueError``.
+
+A few fluids are not valid at 293.15 K: ``LBE``, ``LiqNa``, ``NaK``, ``PBB``,
+``VMA``, the slurries ``IceEA``, ``IceNA`` and ``IcePG``, and the examples
+``ExamplePure`` and ``ExampleSolution``. Their reference temperature is the end
+of their range nearest to 293.15 K: :math:`T_\text{min}` for the high-temperature
+fluids, :math:`T_\text{max}` for the others (``IceNA``: 270 K, ``LiqNa``: 400 K).
+Up to CoolProp 8.1, their zero was placed at 293.15 K by extrapolating the fits,
+which gave values far from zero everywhere in the valid range (for ``IceNA`` a
+reference entropy of 2.4e11 J/kg/K with the default fits).
+
+To use a different reference state, take the enthalpy and entropy at your own
+reference conditions, subtract them from every result, and add them back before
+passing an enthalpy or entropy as an input. Subtract the same enthalpy offset
+from the internal energy. For a mixture, the offsets only hold for the composition
+they were computed at. With :math:`h = s = 0` at 283.15 K and 1 atm for a
+30 % (by mass) ethylene glycol solution:
+
+.. ipython::
+
+    In [1]: from CoolProp.CoolProp import PropsSI
+
+    In [1]: fluid = 'INCOMP::MEG[0.3]'
+
+    In [1]: h0 = PropsSI('H','T',283.15,'P',101325,fluid)
+
+    In [1]: s0 = PropsSI('S','T',283.15,'P',101325,fluid)
+
+    #Enthalpy and entropy at 333.15 K and 1 atm relative to the new reference
+    In [1]: PropsSI('H','T',333.15,'P',101325,fluid) - h0
+
+    In [1]: PropsSI('S','T',333.15,'P',101325,fluid) - s0
+
+    #Temperature for h = 200 kJ/kg on the new scale
+    In [1]: PropsSI('T','H',200000 + h0,'P',101325,fluid)
+
+
   
 Partial Derivatives
 -------------------
@@ -221,10 +279,31 @@ the limits in terms of concentration as well as the freezing temperature.
 Thermodynamics of Incompressible Fluids
 ---------------------------------------
 
-For an incompressible fluid, the specific at constant volume and at constant
-pressure are the same allowing us to drop the subscripts, :math:`c_p=c_v=c`. Using
-temperature :math:`T` and pressure :math:`p` as state variables, we can simplify
-the normal thermodynamic relation as described below. working with brines and
+The fits give the density :math:`\rho(T,x)` and the specific heat capacity
+:math:`c(T,x)`, both independent of pressure, from data at about atmospheric
+pressure :math:`p_0 = 101325` Pa. With :math:`v=1/\rho`, enthalpy and entropy are
+
+.. math::
+
+    h &= \int c \, dT + (p - p_0) \left( v - T \left( \frac{\partial v}{\partial T} \right)_p \right) \\
+    s &= \int \frac{c}{T} \, dT - (p - p_0) \left( \frac{\partial v}{\partial T} \right)_p
+
+The specific heat at constant pressure is the slope of this enthalpy,
+
+.. math::
+
+    c_p = \left( \frac{\partial h}{\partial T} \right)_p = c - (p - p_0) T \frac{\partial^2 v}{\partial T^2}
+        = T \left( \frac{\partial s}{\partial T} \right)_p
+
+which is what CoolProp returns as ``Cpmass``, and what the partial derivatives at
+constant pressure use. At :math:`p_0` it is the fitted :math:`c`; away from it
+the difference is small for liquids, for water at 320 K about 20 J/kg/K at
+100 bar. ``Cvmass`` returns :math:`c`: a volume that depends on temperature only
+has zero isothermal compressibility, so
+:math:`c_p - c_v = T (\partial v / \partial T)_p^2 / (v \kappa_T)` cannot be
+evaluated and the model does not define :math:`c_v`. The internal energy
+:math:`u = h - p v` depends on pressure through the pressure term of :math:`h`.
+When working with brines and
 mixtures, the concentration :math:`x` has to be considered as well. Following
 the same approach as for the compressible fluids, we regard mixtures with different
 compositions as independent fluids. This should be kept in mind when comparing
@@ -324,15 +403,22 @@ because the integral is taken with respect to the physical temperature :math:`T`
 :math:`T_\text{in}`, even though :math:`c` itself is expressed in the centred variable.
 
 To structure the problem, we introduce a variable :math:`D(j,T)`,
-the indefinite integral of :math:`(T-T_\text{base})^j/T` with respect to :math:`T`,
-evaluated at the point :math:`T`. As a first step for simplification, one
-has to expand the binomial :math:`(T-T_{base})^j` to a series before dividing by
-:math:`T` and integrating term by term:
+the indefinite integral of :math:`T_\text{in}^j/T = (T-T_\text{base})^j/T` with
+respect to :math:`T`, evaluated at the point :math:`T`. Writing
+:math:`T = T_\text{in} + T_\text{base}` and dividing the polynomial
+:math:`T_\text{in}^j` by it leaves a polynomial in :math:`T_\text{in}` and a single
+remainder term proportional to :math:`1/T`, so that
 
 .. math::
 
     \left( \frac{\partial s}{\partial T} \right)_p          &= \frac{c\left( x_\text{in},T_\text{in} \right)}{T} \quad\text{so that}\quad \int \left( \frac{\partial s}{\partial T} \right)_p dT = \sum_{i=0}^n x_\text{in}^i \cdot \sum_{j=0}^m C_{c}[i,j] \cdot D(j,T) \\
-    D(j,T)          &= (-1)^j \cdot \ln \left( T \right) \cdot T_{base}^j + \sum_{k=0}^{j-1} \binom{j}{k} \cdot \frac{(-1)^k}{j-k} \cdot T^{j-k} \cdot T_{base}^k
+    D(j,T)          &= \left(-T_{base}\right)^j \cdot \ln \left( T \right) + \sum_{k=0}^{j-1} \frac{\left(-T_{base}\right)^k}{j-k} \cdot T_\text{in}^{j-k}
+
+The polynomial part stays in the centred variable :math:`T_\text{in}`, so CoolProp
+collects it, together with the factors of :math:`\ln(T)`, into two coefficient
+matrices once, when the fluid is loaded. The same is done for the derivative of
+the density and for the integral of the heat capacity used for enthalpy, so that
+every caloric evaluation is a plain polynomial evaluation.
 
 Dividing by the physical :math:`T` rather than :math:`T_\text{in}` is what keeps this
 well-defined at :math:`T = T_\text{base}`: the only term that depends on a logarithm
@@ -355,6 +441,72 @@ freezing temperature have a different, genuine pole in their own functional form
 (at a fit-coefficient-dependent point, not necessarily :math:`T_\text{base}`); that
 case is still handled by a tiny linear interpolation across the pole rather than
 an exact formula, since the function genuinely diverges there.
+
+Chebyshev fits for density and heat capacity
+---------------------------------------------
+
+Most fluids also ship Chebyshev fits of density and heat capacity, and these are
+used by default: their enthalpy and entropy integrals are exact and they have no
+base temperature. The classic polynomial fits described above are still loaded,
+and you can switch back to them with the configuration key
+``INCOMP_PREFER_CHEBYSHEV_CALORIC``, for example to compare the two.
+
+.. code-block:: python
+
+    import CoolProp.CoolProp as CP
+    CP.set_config_bool(CP.INCOMP_PREFER_CHEBYSHEV_CALORIC, False)
+    CP.PropsSI('C', 'T', 300, 'P', 101325, 'INCOMP::MEG[0.3]')  # classic fit
+
+The key affects density, heat capacity, enthalpy, entropy and internal energy
+only. A fluid that ships only one kind of fit uses that fit whatever the
+setting. Each ``AbstractState`` reads the setting once, when it is created, and
+keeps that choice for its whole life, because its reference enthalpy and entropy
+were computed from the selected fits. Change the setting before creating the
+states it should apply to. ``PropsSI`` creates a new state on every call, so it
+follows the setting immediately.
+
+Solving for temperature
+-----------------------
+
+Inputs other than temperature and pressure (``D,P``, ``H,P``, ``P,S``, and heat
+capacity in the C++ ``T_c``) are solved for :math:`T` with the same method for
+the polynomial and the Chebyshev fits:
+
+* The search covers the valid liquid range at that pressure and composition:
+  from :math:`\max(T_{min}, T_{freeze}(p, x))` up to :math:`T_{max}`, or up to the
+  boiling point :math:`T_{sat}(p, x)` where the liquid boils below :math:`T_{max}`.
+  A fit extrapolated below the freezing point or above the boiling point, where
+  enthalpy can even fall with temperature, can therefore not offer a second
+  solution or hide the liquid one. The boiling point is only computed when the
+  search over the full range lands on a boiling state or finds no solution, so
+  it costs nothing in the common case. A state within :math:`2 \cdot 10^{-9}\,T_{max}`
+  of the boiling point (about 1 microkelvin) counts as liquid, so that a state
+  solved for at saturation is accepted even when rounding puts it a few ulp above. An enthalpy, entropy or density that
+  belongs to a boiling state at that pressure raises an error that names the boiling point;
+  other inputs outside the range keep the error of the solver.
+* The function has to change sign over that range, as for Brent's method before.
+  An input outside the range, or a density that a fit with a turning point (water
+  near its density maximum at 277 K) reaches twice, raises an error rather than returning one of the two
+  temperatures. Two exceptions: a value met exactly at an end of the range
+  returns that end, without a search for a second solution inside, and a fit
+  that reaches a value three times can return one of the three.
+* Inside the range, a Newton iteration with the exact derivative is used, kept
+  within a shrinking bracket. For ``H,P`` and ``P,S`` the derivative includes the
+  pressure term, :math:`(\partial h/\partial T)_p = c - p\,T\,\partial^2 v/\partial T^2`
+  and :math:`(\partial s/\partial T)_p = c/T - p\,\partial^2 v/\partial T^2`, so
+  the iteration converges in three to four steps at any pressure (measured
+  on ``MEG[0.35]`` up to 500 bar). It starts from
+  :math:`T_{ref} + (h - h(T_{ref}, p))/c(T_{ref})`, the solution for a constant
+  heat capacity. For the fluids that are not valid at :math:`T_{ref}` (see
+  :ref:`Reference State<IncompRefState>`), :math:`c(T_{ref})` is extrapolated and
+  can be far off; the solution is the same, but it takes more steps.
+
+For a state, CoolProp also puts the composition into each fit once, when the
+composition is set, so that every later evaluation is a sum over temperature
+only. This changes no result: the reduced fits run the same arithmetic in the
+same order and give the same values (to the last bit on x86-64; a compiler may
+fuse multiply-adds differently elsewhere, which changes a value by a few units
+in the last place at most).
 
 .. _Equations:
 
@@ -417,9 +569,9 @@ manufactures, two specific publications provided a lot of data used for the
 incompressible fluids: Åke Melinder's book *Properties of Secondary Working
 Fluids for Indirect Systems* :cite:`Melinder2010` has inspired both, the work on
 pure fluids and aqueous solutions. The second major source of inspiration is the
-`SecCool <https://ipu.dk/products/seccool>`_
+`SecCool <https://www.ipu.dk/refrigeration-software/seccool>`_
 :cite:`Skovrup2013` software, which contains data compiled by Morten Juel
-Skovrup. It is provided free of charge by his employer `IPU <https://ipu.dk>`_.
+Skovrup. It is provided free of charge by his employer `IPU <https://www.ipu.dk/>`_.
 
 
 .. _Pure:
@@ -435,6 +587,11 @@ are secondary heat transfer fluids, but there are also aqueous solutions of
 ammonia :cite:`Melinder2010`, :download:`MAM<../_static/fluid_properties/Incompressibles_reports/MAM_fitreport.pdf>`,
 and lithium bromide :cite:`Patek2006`, :download:`LiBr<../_static/fluid_properties/Incompressibles_reports/LiBr_fitreport.pdf>`,
 which can be used to model absorption chillers.
+The LiBr viscosity is backed by measurements up to 383 K for mass fractions up to
+65 % :cite:`Flessner2023` and from 383 to 473 K for 45 to 65 % :cite:`Lee1990`,
+the thermal conductivity from 293 to 463 K for 30 to 65 % :cite:`DiGuilio1990`.
+Outside these ranges, e.g. in dilute solutions above 383 K or above 65 %, both
+are extrapolations of the fit.
 
 
 .. note::
@@ -484,7 +641,7 @@ freezing temperature: the composition axis is the ice fraction, so the fluid is
 already at solid-liquid equilibrium everywhere in its range and the equilibrium
 temperature is the temperature axis itself, not a separate curve over :math:`x`.
 Asking for ``T_freeze`` on one of them raises rather than returning a number. The implementation is based on the data
-available in `SecCool <https://www.ipu.dk/products/seccool>`_,
+available in `SecCool <https://www.ipu.dk/refrigeration-software/seccool>`_,
 which was originally recorded at the Danish Technological Institute `(DTI) <https://www.dti.dk/>`_.
 
 
@@ -525,7 +682,8 @@ queried, instead of returning made-up values.
 Once you have added your fluid data, you can regenerate the JSON files with the fitted
 parameters by running the script located at ``dev/incompressible_liquids/all_incompressibles.py``.
 Your new fluid is now part of the codebase and should be available to all CoolProp functions as
-soon as you recompile the sources.
+soon as you recompile the sources. Its enthalpy and entropy use the same
+:ref:`reference state<IncompRefState>` as every other incompressible fluid.
 
 Remember that the incompressible fluids are prefixed with the backend name ``INCOMP`` when accessed
 via the ``PropsSI`` function. If you define a new fluid called ``H2O2`` in ``PureFluids.py``, you

@@ -11,9 +11,12 @@
 #include "CoolProp/DataStructures.h"
 #include "CoolProp/Configuration.h"
 
+#include <optional>
 #include <vector>
 
 namespace CoolProp {
+
+struct ChebDensityEntry;  // Chebyshev all-roots density solver for a component set, see solver_rho_Tp_cheb
 
 class FlashRoutines;
 
@@ -122,6 +125,39 @@ class HelmholtzEOSMixtureBackend : public AbstractState
     /// ValueError on mixtures / pseudo-pure fluids.
     std::shared_ptr<EquationOfState::SuperAncillary_t> get_superanc();
 
+    /// A saturation point from a superancillary: temperature, coexisting densities and pressure.
+    struct SuperancSatPoint
+    {
+        CoolPropDbl T, rhomolarL, rhomolarV, p;
+    };
+    /// Evaluate the saturation state at pressure p from this backend's superancillary, or
+    /// return std::nullopt if it has none, in which case the caller falls back to the
+    /// classic ancillaries.  The base implementation uses the EOS-level superancillary
+    /// (when ENABLE_SUPERANCILLARIES is on); backends with their own superancillary
+    /// (e.g. the cubics, #3441) override it.  Throws ValueError if p is above the
+    /// superancillary's numerical critical pressure.  The cubic override also throws below the
+    /// table's minimum pressure, and maps p <= pc(1 + 4 eps) onto the end of the table (the
+    /// critical point) when psat there is within 1e-10 relative of p.
+    virtual std::optional<SuperancSatPoint> superanc_saturation_at_p(CoolPropDbl p);
+    /// The same at temperature T.  The base implementation uses the EOS-level superancillary
+    /// (when ENABLE_SUPERANCILLARIES is on) and throws ValueError above its numerical critical
+    /// temperature; the cubic override throws outside its table.
+    virtual std::optional<SuperancSatPoint> superanc_saturation_at_T(CoolPropDbl T);
+    /// Exact saturation of a pure fluid whose residual part was replaced by SRK or
+    /// Peng-Robinson (-SRK / -PengRobinson names, change_EOS), from the cubics' own
+    /// superancillary; std::nullopt for any other model.  The two functions above use it
+    /// whatever ENABLE_SUPERANCILLARIES says: the classic solvers start from the original
+    /// fluid's ancillaries and return wrong roots for the replaced model (COO-249).
+    /// Throws ValueError outside the superancillary's range.
+    std::optional<SuperancSatPoint> replaced_cubic_saturation_at_T(CoolPropDbl T);
+    std::optional<SuperancSatPoint> replaced_cubic_saturation_at_p(CoolPropDbl p);
+    /// The same where one of the two coexisting densities equals rhomolar
+    std::optional<SuperancSatPoint> replaced_cubic_saturation_at_rho(CoolPropDbl rhomolar);
+    /// Give this state's copy of such a fluid the cubic's own critical point and lowest saturation
+    /// states (critical and triple states, ptriple, sat_min_*): the flashes decide the phase from
+    /// them, and the original fluid's do not match (COO-249).  No effect on any other fluid.
+    void adopt_replaced_cubic_states();
+
     /// Lazily build saturation superancillaries for caloric properties (h_sat, s_sat,
     /// both liquid and vapor branches) using the existing rho_sat superancillary's
     /// piece structure. Each entry in the new ChebyshevApproximation1D is constructed
@@ -145,7 +181,46 @@ class HelmholtzEOSMixtureBackend : public AbstractState
         return get_backend_string(HEOS_BACKEND_MIX);
     }
     shared_ptr<ReducingFunction> Reducing;
+    /// The composition derivatives of the reducing function (ReducingFunction::CompositionDerivatives) at this state's
+    /// composition, computed once per (reducing-function version, x_N flag, composition) and shared by every
+    /// MixtureDerivatives call on this state.  Each was recomputed from scratch at ~20 call sites -- for the GERG-type
+    /// reducing function O(N^3) per first-derivative entry and O(N^3) per Hessian entry, so O(N^4) per fugacity vector
+    /// and O(N^5) per Hessian (COO-124).  The version is unique per object and parameter set (see
+    /// ReducingFunction::get_version), so it identifies the reducing function on its own.  The Hessians are filled only
+    /// when first asked for, so a plain fugacity evaluation does not pay for them.
+    struct ReducingDerivsCache
+    {
+        std::uint64_t version = 0;  // 0: never filled, or being refilled (ReducingFunction versions start at 1)
+        int flag = -1;
+        bool has_hessian = false;
+        std::vector<CoolPropDbl> x;
+        ReducingFunction::CompositionDerivatives d;
+    };
+    ReducingDerivsCache reducing_derivs[2];
+    const ReducingFunction::CompositionDerivatives& get_reducing_derivs(x_N_dependency_flag xN_flag, bool with_hessian = false);
     shared_ptr<ResidualHelmholtz> residual_helmholtz;
+    /// Chebyshev all-roots density solver for this model (configuration CHEBYSHEV_DENSITY_SOLVER), shared between
+    /// backends with the same model; null when unavailable.  Resolved lazily, again after the model changes.
+    shared_ptr<const ChebDensityEntry> cheb_density;
+    bool cheb_density_resolved = false;
+    /// The stable density root [mol/m^3] at (T, p) for the current composition from the Chebyshev solver, or -1 when
+    /// it cannot answer here (disabled, unsupported model, outside its tables, or a root it cannot certify).
+    CoolPropDbl solver_rho_Tp_cheb(CoolPropDbl T, CoolPropDbl p);
+    /// Returned by solver_rho_Tp_cheb_branch when the Chebyshev solver certifies that the branch has no root
+    static constexpr CoolPropDbl CHEB_NO_ROOT_ON_BRANCH = -2;
+    /// The mechanically stable density root [mol/m^3] at (T, p) on the vapor (vapor_branch) or the liquid spinodal
+    /// branch of the current composition's isotherm, from the Chebyshev solver; CHEB_NO_ROOT_ON_BRANCH when it
+    /// certifies that branch has none, -1 when it cannot answer (as solver_rho_Tp_cheb).  Used by the stability
+    /// test to evaluate a trial phase on the branch opposite to the feed's (COO-193).
+    CoolPropDbl solver_rho_Tp_cheb_branch(CoolPropDbl T, CoolPropDbl p, bool vapor_branch);
+
+   private:
+    /// branch: 0 the stable root, 1 the vapor-branch root, 2 the liquid-branch root
+    CoolPropDbl solver_rho_Tp_cheb_impl(CoolPropDbl T, CoolPropDbl p, int branch);
+    bool cheb_R_normalized = true;  ///< gas-constant configuration cheb_density was resolved for
+    double cheb_R_u = 0;
+
+   public:
     PhaseEnvelopeData PhaseEnvelope;
     SimpleState hsat_max;
     SsatSimpleState ssat_max;
@@ -251,6 +326,12 @@ class HelmholtzEOSMixtureBackend : public AbstractState
      */
     void calc_unspecify_phase() override {
         imposed_phase_index = iphase_not_imposed;
+    }
+    /// The phase currently imposed with specify_phase (iphase_not_imposed if none), so a routine that
+    /// imposes a phase temporarily can restore it: e.g. the SatL / SatV sub-backends are created with a
+    /// liquid / gas phase imposed, and clearing that silently changes every later density solve on them.
+    phases imposed_phase() const {
+        return imposed_phase_index;
     }
     CoolPropDbl calc_saturation_ancillary(parameters param, int Q, parameters given, double value) override;
     void calc_ssat_max();
@@ -596,6 +677,10 @@ class HelmholtzEOSMixtureBackend : public AbstractState
     void calc_Tmin_sat(CoolPropDbl& Tmin_satL, CoolPropDbl& Tmin_satV);
     void calc_pmin_sat(CoolPropDbl& pmin_satL, CoolPropDbl& pmin_satV);
 
+    /// The one stable critical point that the search found; throws if it found none or several.
+    /// Once a critical point is found, the search ends silently if it cannot re-bracket the contour
+    /// or solve a later crossing (COO-156), so a further point beyond that is not reported.
+    CriticalState calc_unique_stable_critical_point();
     CoolPropDbl calc_T_critical() override;
     CoolPropDbl calc_p_critical() override;
     CoolPropDbl calc_rhomolar_critical() override;
@@ -903,9 +988,9 @@ class ResidualHelmholtz
     /// Delta-only (see BaseHelmholtzTerm::all_deltaonly): only alphar and the delta-derivatives
     /// (orders 1-4) plus the delta_x_/delta2_x_ convenience products are valid on the result;
     /// tau/mixed fields are left zero and must not be read.  Used by the density-root residuals.
-    /// The delta-fields match all(..., cache_values=false) -- bit-for-bit on orders 0-2, and to
-    /// within a few ULP on orders 3-4 where compiler FMA contraction can differ between the two
-    /// functions (see ResidualHelmholtzNonAnalytic::all_deltaonly in src/Helmholtz.cpp).  This
+    /// The delta-fields match all(..., cache_values=false) to rounding, not bit-for-bit: the two
+    /// functions are compiled separately and can round differently on any order (see
+    /// ResidualHelmholtzNonAnalytic::all_deltaonly in src/Helmholtz.cpp, and COO-182).  This
     /// mirrors the non-cached excess path (get_deriv_nocomp_notcached), the only one delta-only uses.
     virtual HelmholtzDerivatives all_deltaonly(HelmholtzEOSMixtureBackend& HEOS, const std::vector<CoolPropDbl>& mole_fractions, double tau,
                                                double delta) {

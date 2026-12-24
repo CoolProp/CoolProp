@@ -37,8 +37,8 @@
     "jsdom": "^25",
     "license-checker": "^25",
     "typescript": "^5",
-    "vite": "^8.0.16",
-    "vitest": "^4.1.11"
+    "vite": "^8.4.4",
+    "vitest": "^4.1.12"
   },
   "overrides": {
     "protocol-buffers-schema": "3.6.1",

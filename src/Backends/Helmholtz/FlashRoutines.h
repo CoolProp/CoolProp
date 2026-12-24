@@ -73,6 +73,9 @@ class FlashRoutines
     /// @param HEOS The HelmholtzEOSMixtureBackend to be used
     static void QT_flash(HelmholtzEOSMixtureBackend& HEOS);
 
+    /// Load a two-phase state of quality _Q from a saturation point (temperature, coexisting densities, pressure)
+    static void load_saturation_point(HelmholtzEOSMixtureBackend& HEOS, const HelmholtzEOSMixtureBackend::SuperancSatPoint& sat);
+
     /// Flash for given molar entropy and (molar) quality
     /// @param HEOS The HelmholtzEOSMixtureBackend to be used
     static void QS_flash(HelmholtzEOSMixtureBackend& HEOS);

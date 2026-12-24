@@ -4,20 +4,30 @@
 #include "CoolProp/DataStructures.h"
 #include "../Backends/Helmholtz/HelmholtzEOSMixtureBackend.h"
 #include "../Backends/Helmholtz/HelmholtzEOSBackend.h"
+#include "../Backends/Helmholtz/PhaseEnvelopeRoutines.h"
+#include "../Backends/Cubics/VTPRBackend.h"
 #include "../Backends/REFPROP/REFPROPMixtureBackend.h"
+#include "ScopedTablesDirectory.h"
 #include "../Backends/Cubics/CubicBackend.h"
 #include "../Backends/Cubics/UNIFACLibrary.h"
 #include "../Backends/Incompressible/IncompressibleLibrary.h"
 #include "../Backends/Tabular/TabularBackends.h"
 #include "../Backends/Helmholtz/Fluids/FluidLibrary.h"
+#include "../Backends/PCSAFT/PCSAFTLibrary.h"
 #include "../Backends/Helmholtz/TransportRoutines.h"
 #include "CoolProp/fluids/IncompressibleFluid.h"
 #include "CoolProp/superancillary/superancillary.h"
+#include "CoolProp/fluids/MeltingCaloric.h"
 #include "CoolProp/detail/json.h"
+#include "TestUtils.h"
+#include <algorithm>
 #include <atomic>
+#include <cstdlib>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <map>
+#include <new>
 #include <set>
 #include <sstream>
 #include <thread>
@@ -33,6 +43,7 @@
 #    include "CoolProp/detail/tools.h"
 #    include "CoolProp/CoolProp.h"
 #    include "CoolProp/HumidAirProp.h"
+#    include "TestObjects.h"  // ChebyshevCaloricSetting
 
 using namespace CoolProp;
 
@@ -1382,6 +1393,49 @@ TEST_CASE("Transport properties throw inside the two-phase region (#3446)", "[vi
     }
 }
 
+TEST_CASE("Mixture transport refuses a non-physical component value with a message (#3595)", "[viscosity],[conductivity],[transport],[3595]") {
+    // The mixture viscosity model evaluates each pure component at the mixture's (T, rho).  In
+    // R32-rich R454B liquid that puts R1234yf past the pole of its higher-order viscosity term,
+    // where it comes out negative; the log-average then gave a silent NaN, and PropsSI raised
+    // with an empty message.
+    const std::vector<double> z = {0.829247912869081, 0.170752087130919};  // R454B
+    shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory("HEOS", "R32&R1234yf"));
+    AS->set_mole_fractions(z);
+    SECTION("subcooled and saturated liquid throw, naming the component") {
+        for (const auto& inputs : {std::make_pair(CoolProp::PT_INPUTS, 300.0), std::make_pair(CoolProp::PQ_INPUTS, 0.0)}) {
+            if (inputs.first == CoolProp::PT_INPUTS) {
+                AS->update(CoolProp::PT_INPUTS, 2e6, inputs.second);
+            } else {
+                AS->update(CoolProp::PQ_INPUTS, 2e6, inputs.second);
+            }
+            CAPTURE(AS->T(), AS->rhomolar());
+            CHECK_THROWS_WITH(AS->viscosity(), Catch::Matchers::ContainsSubstring("component R1234yf"));
+        }
+    }
+    SECTION("PropsSI fails with a non-empty error string") {
+        const double eta = CoolProp::PropsSI("V", "P", 2e6, "T", 300, "HEOS::R454B.mix");
+        CHECK(!ValidNumber(eta));
+        const std::string err = CoolProp::get_global_param_string("errstring");
+        CAPTURE(err);
+        CHECK_THAT(err, Catch::Matchers::ContainsSubstring("component R1234yf"));
+    }
+    SECTION("states where every component is in range are unaffected") {
+        AS->update(CoolProp::PT_INPUTS, 2e6, 340);  // vapour
+        const double eta_V = AS->viscosity(), lambda_V = AS->conductivity();
+        CHECK(ValidNumber(eta_V));
+        CHECK(eta_V > 0);
+        CHECK(ValidNumber(lambda_V));
+        CHECK(lambda_V > 0);
+        // Conductivity of this liquid is not checked: a component's ECS conformal-state
+        // solver fails there, a separate failure that already raises with a message.
+        AS->set_mole_fractions({0.3, 0.7});  // R1234yf-rich liquid
+        AS->update(CoolProp::PT_INPUTS, 3e6, 280);
+        const double eta_L = AS->viscosity();
+        CHECK(ValidNumber(eta_L));
+        CHECK(eta_L > 0);
+    }
+}
+
 TEST_CASE("R1233zd(E) has a viscosity model (#3330)", "[viscosity],[transport],[3330]") {
     SECTION("the state from the bug report is finite") {
         const double eta = CoolProp::PropsSI("V", "T", 273.15, "Q", 0, "R1233zd(E)");
@@ -1453,7 +1507,7 @@ TEST_CASE("rhosr-CS viscosity honours x_crossover from the fluid file", "[viscos
         fluid["INFO"]["CAS"] = CAS;
         fluid["INFO"]["ALIASES"] = json::array();
         fluid["INFO"]["REFPROP_NAME"] = "N/A";
-        for (const char* key : {"INCHI_KEY", "INCHI_STRING", "SMILES", "CHEMSPIDER_ID", "2DPNG_URL"}) {
+        for (const char* key : {"INCHI_KEY", "INCHI_STRING", "SMILES", "CHEMSPIDER_ID"}) {
             fluid["INFO"].erase(key);
         }
         fluid["TRANSPORT"]["viscosity"]["x_crossover"] = x_crossover;
@@ -1486,6 +1540,69 @@ TEST_CASE("rhosr-CS viscosity honours x_crossover from the fluid file", "[viscos
     // The point of the test: moving the switch must move the result.  This
     // failed before the fix, when the two clones agreed exactly.
     CHECK(std::abs(clone_moved / shipped - 1) > 0.01);
+}
+
+// x = rho*s_r/rhosr_critical goes to 0 in the dilute gas, and the logistic
+// switch equals 1/2 at x = x_crossover.  For x_crossover <= 0 the liquid
+// branch therefore carries at least half the weight at zero density; with the
+// shipped coefficients (c_vap[0] = 0, c_liq[0] = 0.61) eta/eta_dilute tends to
+// 1 + C*(exp(0.305) - 1) instead of 1.  Such a value can only arrive through a
+// fluid file, so the parser must reject it.
+TEST_CASE("rhosr-CS viscosity rejects a non-positive x_crossover", "[viscosity],[transport],[rhosr],[add_one]") {
+    using nlohmann::json;
+
+    json shipped = json::parse(CoolProp::get_fluid_param_string("R1233zd(E)", "JSON"))[0];
+    REQUIRE(shipped["TRANSPORT"]["viscosity"].at("type").get<std::string>() == "rhosr-CS");
+
+    SECTION("parse_rhosr_viscosity") {
+        // parse_rhosr_viscosity is protected on a non-final class; reach it directly.
+        struct Probe : public CoolProp::JSONFluidLibrary
+        {
+            using CoolProp::JSONFluidLibrary::parse_rhosr_viscosity;
+        };
+        Probe probe;
+        CoolProp::CoolPropFluid f;
+        f.name = "Probe";
+        for (double bad : {0.0, -2.0, std::nan(""), std::numeric_limits<double>::infinity()}) {
+            CAPTURE(bad);
+            json visc = shipped["TRANSPORT"]["viscosity"];
+            visc["x_crossover"] = bad;
+            CHECK_THROWS_AS(probe.parse_rhosr_viscosity(visc, f), CoolProp::ValueError);
+            CHECK_THROWS_WITH(probe.parse_rhosr_viscosity(visc, f),
+                              Catch::Matchers::ContainsSubstring("x_crossover must be positive") && Catch::Matchers::ContainsSubstring("Probe"));
+        }
+        // The shipped value, and any positive one, still loads.
+        for (double good : {2.0, 0.5}) {
+            CAPTURE(good);
+            json visc = shipped["TRANSPORT"]["viscosity"];
+            visc["x_crossover"] = good;
+            CoolProp::CoolPropFluid g;
+            g.name = "Probe";
+            CHECK_NOTHROW(probe.parse_rhosr_viscosity(visc, g));
+            CHECK(g.transport.viscosity_rhosr.x_crossover == good);
+            CHECK(g.transport.viscosity_using_rhosr);
+        }
+    }
+
+    SECTION("add_fluids_as_JSON with x_crossover = 0 fails cleanly") {
+        const std::string name = "R1233zdE_XC_ZERO";
+        json fluid = shipped;
+        fluid["INFO"]["NAME"] = name;
+        fluid["INFO"]["CAS"] = "999-99-82";
+        fluid["INFO"]["ALIASES"] = json::array();
+        fluid["INFO"]["REFPROP_NAME"] = "N/A";
+        for (const char* key : {"INCHI_KEY", "INCHI_STRING", "SMILES", "CHEMSPIDER_ID"}) {
+            fluid["INFO"].erase(key);
+        }
+        fluid["TRANSPORT"]["viscosity"]["x_crossover"] = 0.0;
+
+        const std::string before = CoolProp::get_global_param_string("fluids_list");
+        // add_one wraps any std::exception as ValueError, so the type alone
+        // carries no signal; the message must come from the guard.
+        CHECK_THROWS_WITH(CoolProp::add_fluids_as_JSON("HEOS", json::array({fluid}).dump()),
+                          Catch::Matchers::ContainsSubstring("x_crossover must be positive") && Catch::Matchers::ContainsSubstring(name));
+        CHECK(CoolProp::get_global_param_string("fluids_list") == before);
+    }
 }
 
 static CoolProp::input_pairs inputs[] = {
@@ -4127,6 +4244,230 @@ TEST_CASE("Check PC-SAFT interaction parameter functions", "[pcsaft_binary_inter
     CHECK(atof(get_mixture_binary_pair_pcsaft(CAS_water, CAS_aacid, "kij").c_str()) == -0.127);
 }
 
+namespace PCSAFTLibraryTests {
+
+using nlohmann::json;
+
+// RAII toggle of the process-wide OVERWRITE_FLUIDS flag, restored on scope exit even if a check throws.
+struct OverwriteFluidsGuard
+{
+    bool saved;
+    explicit OverwriteFluidsGuard(bool on) : saved(get_config_bool(OVERWRITE_FLUIDS)) {
+        set_config_bool(OVERWRITE_FLUIDS, on);
+    }
+    ~OverwriteFluidsGuard() {
+        set_config_bool(OVERWRITE_FLUIDS, saved);
+    }
+    OverwriteFluidsGuard(const OverwriteFluidsGuard&) = delete;
+    OverwriteFluidsGuard& operator=(const OverwriteFluidsGuard&) = delete;
+    OverwriteFluidsGuard(OverwriteFluidsGuard&&) = delete;
+    OverwriteFluidsGuard& operator=(OverwriteFluidsGuard&&) = delete;
+};
+
+// A one-fluid JSON listing for add_fluids_as_JSON("PCSAFT", ...); sigma tells the records apart.
+// The aliases default to the name alone.  add_fluids_as_JSON("PCSAFT", ...) returns true and only
+// prints when loading fails, so the tests check every registration through a lookup, which throws
+// if the fluid is missing.
+std::string record(const std::string& name, const std::string& CAS, double sigma, const std::vector<std::string>& aliases = {}) {
+    json fluid = {{"name", name},
+                  {"CAS", CAS},
+                  {"aliases", aliases.empty() ? json::array({name}) : json(aliases)},
+                  {"m", 1.5255},
+                  {"sigma", sigma},
+                  {"sigma_units", "Angstrom"},
+                  {"u", 188.9},
+                  {"u_units", "K"},
+                  {"molemass", 0.032042},
+                  {"molemass_units", "kg/mol"}};
+    return json::array({fluid}).dump();
+}
+
+// (name, CAS) of every fluid in the library, keyed by index.  The library has no size accessor, so
+// keep probing until 1000 consecutive indices past the last fluid found are empty.
+std::map<std::size_t, std::pair<std::string, std::string>> snapshot() {
+    std::map<std::size_t, std::pair<std::string, std::string>> fluids;
+    for (std::size_t i = 0, last = 0; i <= last + 1000; ++i) {
+        try {
+            const PCSAFTFluid& fluid = PCSAFTLibrary::get_library().get(i);
+            fluids[i] = {fluid.getName(), fluid.getCAS()};
+            last = i;
+        } catch (const ValueError&) {  // NOLINT(bugprone-empty-catch)
+            // No fluid at this index.
+        }
+    }
+    return fluids;
+}
+
+std::size_t index_of(const std::map<std::size_t, std::pair<std::string, std::string>>& fluids, const std::string& name) {
+    for (const auto& [index, ids] : fluids) {
+        if (ids.first == name) {
+            return index;
+        }
+    }
+    throw ValueError(format("fluid [%s] not found in the PC-SAFT library", name.c_str()));
+}
+
+}  // namespace PCSAFTLibraryTests
+
+TEST_CASE("PC-SAFT library: a new name with an existing CAS number replaces only that fluid", "[pcsaft_library]") {
+    using namespace PCSAFTLibraryTests;
+    OverwriteFluidsGuard guard(true);
+    PCSAFTLibrary::PCSAFTLibraryClass& library = PCSAFTLibrary::get_library();
+
+    // B stands for a fluid that is already in the library (in the reported case the built-in WATER),
+    // A for a user fluid registered after it, and C for a user fluid that reuses B's CAS number under
+    // a new name.  Registering C used to erase an unrelated fluid and then write C over A.
+    CoolProp::add_fluids_as_JSON("PCSAFT", record("PCSAFTLibTestCasB", "9999-81-1", 3.0));
+    CoolProp::add_fluids_as_JSON("PCSAFT", record("PCSAFTLibTestCasA", "9999-82-2", 3.1));
+    REQUIRE(library.get("PCSAFTLibTestCasB").getSigma() == 3.0);
+    REQUIRE(library.get("PCSAFTLibTestCasA").getSigma() == 3.1);
+    const auto before = snapshot();
+    const std::size_t index_B = index_of(before, "PCSAFTLibTestCasB");
+
+    CoolProp::add_fluids_as_JSON("PCSAFT", record("PCSAFTLibTestCasC", "9999-81-1", 3.2));
+    const auto after = snapshot();
+
+    // C takes B's slot; no fluid is added, removed or changed anywhere else.
+    CHECK(after.size() == before.size());
+    for (const auto& [index, ids] : before) {
+        CAPTURE(index, ids.first);
+        REQUIRE(after.count(index) == 1);
+        if (index == index_B) {
+            CHECK(after.at(index) == std::make_pair(std::string("PCSAFTLibTestCasC"), std::string("9999-81-1")));
+        } else {
+            CHECK(after.at(index) == ids);
+        }
+    }
+    CHECK(library.get("PCSAFTLibTestCasA").getSigma() == 3.1);
+    CHECK(library.get("PCSAFTLibTestCasC").getSigma() == 3.2);
+    CHECK(library.get("9999-81-1").getName() == "PCSAFTLibTestCasC");
+    // As in the HEOS library, every identifier of the replaced fluid now resolves to the new one.
+    CHECK(library.get("PCSAFTLibTestCasB").getName() == "PCSAFTLibTestCasC");
+}
+
+TEST_CASE("PC-SAFT library: re-registering a fluid under the same name updates it in place", "[pcsaft_library]") {
+    using namespace PCSAFTLibraryTests;
+    OverwriteFluidsGuard guard(true);
+    PCSAFTLibrary::PCSAFTLibraryClass& library = PCSAFTLibrary::get_library();
+
+    CoolProp::add_fluids_as_JSON("PCSAFT", record("PCSAFTLibTestSame", "9999-83-3", 3.0));
+    REQUIRE(library.get("PCSAFTLibTestSame").getSigma() == 3.0);
+    const auto before = snapshot();
+    // The same-name path used to erase the fluid map entry twice, the second time at end().
+    for (double sigma : {3.1, 3.2, 3.3}) {
+        CAPTURE(sigma);
+        CoolProp::add_fluids_as_JSON("PCSAFT", record("PCSAFTLibTestSame", "9999-83-3", sigma));
+        CHECK(library.get("PCSAFTLibTestSame").getSigma() == sigma);
+        CHECK(snapshot() == before);
+    }
+    // ...and the updated record is usable.
+    std::shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory("PCSAFT", "PCSAFTLibTestSame"));
+    AS->update(DmolarT_INPUTS, 100, 300);
+    CHECK(std::isfinite(AS->p()));
+}
+
+TEST_CASE("PC-SAFT library: a duplicate is rejected without side effects when OVERWRITE_FLUIDS is off", "[pcsaft_library]") {
+    using namespace PCSAFTLibraryTests;
+    OverwriteFluidsGuard guard(true);
+    PCSAFTLibrary::PCSAFTLibraryClass& library = PCSAFTLibrary::get_library();
+
+    CoolProp::add_fluids_as_JSON("PCSAFT", record("PCSAFTLibTestDup", "9999-84-4", 3.0));
+    set_config_bool(OVERWRITE_FLUIDS, false);
+    const auto before = snapshot();
+    // Same CAS number under a new name, and the same name under a new CAS number.
+    CHECK_THROWS_WITH(library.add_many(json::parse(record("PCSAFTLibTestDupOther", "9999-84-4", 3.1))),
+                      Catch::Matchers::ContainsSubstring("already in library"));
+    CHECK_THROWS_WITH(library.add_many(json::parse(record("PCSAFTLibTestDup", "9999-85-5", 3.1))),
+                      Catch::Matchers::ContainsSubstring("already in library"));
+    CHECK(snapshot() == before);
+    CHECK(library.get("PCSAFTLibTestDup").getSigma() == 3.0);
+    CHECK_THROWS_AS(library.get("PCSAFTLibTestDupOther"), ValueError);
+}
+
+TEST_CASE("PC-SAFT library: a record matching two different fluids is rejected without side effects", "[pcsaft_library]") {
+    using namespace PCSAFTLibraryTests;
+    OverwriteFluidsGuard guard(true);
+    PCSAFTLibrary::PCSAFTLibraryClass& library = PCSAFTLibrary::get_library();
+
+    CoolProp::add_fluids_as_JSON("PCSAFT", record("PCSAFTLibTestConfA", "9999-86-6", 3.0));
+    CoolProp::add_fluids_as_JSON("PCSAFT", record("PCSAFTLibTestConfB", "9999-87-7", 3.1));
+    REQUIRE(library.get("PCSAFTLibTestConfA").getSigma() == 3.0);
+    REQUIRE(library.get("PCSAFTLibTestConfB").getSigma() == 3.1);
+    const auto before = snapshot();
+
+    // Records that match both A and B, as a typo or a copy-paste would give, under either setting: the
+    // name of A with the CAS number of B, and the CAS number of B with an alias that matches A only once
+    // upper-cased.  Replacing B would leave A reachable through its own identifiers and the other way round.
+    for (bool overwrite : {true, false}) {
+        CAPTURE(overwrite);
+        set_config_bool(OVERWRITE_FLUIDS, overwrite);
+        for (const std::string& conflicting :
+             {record("PCSAFTLibTestConfA", "9999-87-7", 3.2), record("PCSAFTLibTestConfC", "9999-87-7", 3.2, {"pcsaftlibtestconfa"})}) {
+            CAPTURE(conflicting);
+            CHECK_THROWS_WITH(library.add_many(json::parse(conflicting)),
+                              Catch::Matchers::ContainsSubstring("match 2 different fluids")
+                                && Catch::Matchers::ContainsSubstring("(PCSAFTLibTestConfA, PCSAFTLibTestConfB)"));
+        }
+        CHECK(snapshot() == before);
+        CHECK_THROWS_AS(library.get("PCSAFTLibTestConfC"), ValueError);
+        for (const std::string& identifier : {"PCSAFTLibTestConfA", "PCSAFTLIBTESTCONFA", "9999-86-6"}) {
+            CAPTURE(identifier);
+            CHECK(library.get(identifier).getName() == "PCSAFTLibTestConfA");
+            CHECK(library.get(identifier).getSigma() == 3.0);
+        }
+        for (const std::string& identifier : {"PCSAFTLibTestConfB", "PCSAFTLIBTESTCONFB", "9999-87-7"}) {
+            CAPTURE(identifier);
+            CHECK(library.get(identifier).getName() == "PCSAFTLibTestConfB");
+            CHECK(library.get(identifier).getSigma() == 3.1);
+        }
+    }
+}
+
+TEST_CASE("PC-SAFT library: a record sharing only an alias with a fluid replaces only that fluid", "[pcsaft_library]") {
+    using namespace PCSAFTLibraryTests;
+    OverwriteFluidsGuard guard(true);
+    PCSAFTLibrary::PCSAFTLibraryClass& library = PCSAFTLibrary::get_library();
+
+    CoolProp::add_fluids_as_JSON("PCSAFT", record("PCSAFTLibTestAliasD", "9999-88-8", 3.0, {"PCSAFTLibTestAliasShared"}));
+    REQUIRE(library.get("PCSAFTLibTestAliasShared").getName() == "PCSAFTLibTestAliasD");
+    const auto before = snapshot();
+    const std::size_t index_D = index_of(before, "PCSAFTLibTestAliasD");
+
+    // Each new record has its own name and CAS number, so an alias is the only identifier it shares with
+    // the fluid in place: D's alias as written; the same alias in lower case, which matches only once
+    // upper-cased; and D's name, which is not stored upper-cased, so it matches only as written.
+    struct Replacement
+    {
+        std::string name, CAS, alias;
+        double sigma;
+    };
+    for (const Replacement& r : {Replacement{"PCSAFTLibTestAliasE", "9999-89-9", "PCSAFTLibTestAliasShared", 3.1},
+                                 Replacement{"PCSAFTLibTestAliasF", "9999-90-0", "pcsaftlibtestaliasshared", 3.2},
+                                 Replacement{"PCSAFTLibTestAliasG", "9999-91-1", "PCSAFTLibTestAliasD", 3.3}}) {
+        CAPTURE(r.name, r.alias);
+        CoolProp::add_fluids_as_JSON("PCSAFT", record(r.name, r.CAS, r.sigma, {r.alias}));
+        const auto after = snapshot();
+        CHECK(after.size() == before.size());
+        for (const auto& [index, ids] : before) {
+            CAPTURE(index, ids.first);
+            REQUIRE(after.count(index) == 1);
+            if (index == index_D) {
+                CHECK(after.at(index) == std::make_pair(r.name, r.CAS));
+            } else {
+                CHECK(after.at(index) == ids);
+            }
+        }
+        CHECK(library.get(r.name).getSigma() == r.sigma);
+        CHECK(library.get(r.alias).getName() == r.name);
+        // As in the first test, every identifier of the replaced fluid, its CAS number included, now
+        // resolves to the new one.
+        for (const std::string& identifier : {"PCSAFTLibTestAliasD", "9999-88-8", "PCSAFTLibTestAliasShared", "PCSAFTLIBTESTALIASSHARED"}) {
+            CAPTURE(identifier);
+            CHECK(library.get(identifier).getName() == r.name);
+        }
+    }
+}
+
 TEST_CASE("Check bubble pressures calculated using PC-SAFT", "[pcsaft_bubble_pressure]") {
     double vp =
       1816840.45112607;  // source: H.-M. Lin, H. M. Sebastian, J. J. Simnick, and K.-C. Chao, “Gas-liquid equilibrium in binary mixtures of methane with N-decane, benzene, and toluene,” J. Chem. Eng. Data, vol. 24, no. 2, pp. 146–149, Apr. 1979.
@@ -4529,6 +4870,44 @@ class PropertyLimitsFixture
     }
 };
 
+TEST_CASE("Chebyshev extrema of expansions whose derivative has degree below 2 or trailing zeros", "[superanc]") {
+    using Expansion = superancillary::ChebyshevExpansion<std::vector<double>>;
+    using Approximation = superancillary::ChebyshevApproximation1D<std::vector<double>>;
+    auto make = [](std::vector<double> coeffs) {
+        std::vector<Expansion> expansions{Expansion(2.0, 6.0, coeffs)};
+        return Approximation(std::move(expansions));
+    };
+    SECTION("T2, whose derivative 4*T1 has degree 1, has its extremum at the middle of the interval") {
+        const auto approx = make({0, 0, 1});
+        REQUIRE(approx.get_x_at_extrema().size() == 1);
+        CHECK(approx.get_x_at_extrema()[0] == Catch::Approx(4.0).margin(1e-14));
+        CHECK(approx.get_monotonic_intervals().size() == 2);
+    }
+    SECTION("T2 padded with a zero coefficient: trimming the derivative keeps its last nonzero coefficient") {
+        const auto approx = make({0, 0, 1, 0});
+        REQUIRE(approx.get_x_at_extrema().size() == 1);
+        CHECK(approx.get_x_at_extrema()[0] == Catch::Approx(4.0).margin(1e-14));
+        CHECK(approx.get_monotonic_intervals().size() == 2);
+    }
+    SECTION("A straight line padded with a zero coefficient has a constant derivative and no extrema") {
+        const auto approx = make({1, 2, 0});
+        CHECK(approx.get_x_at_extrema().empty());
+        CHECK(approx.is_monotonic());
+    }
+}
+
+TEST_CASE_METHOD(SuperAncillaryOnFixture, "MD3M saturation at 1 atm through the superancillary matches the EOS", "[superanc]") {
+    // Building MD3M's T(ln p) inverse used to read out of bounds while locating its extrema (SIGSEGV on macOS)
+    shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory("HEOS", "MD3M"));
+    AS->update(CoolProp::PQ_INPUTS, 101325, 0);
+    const double T_superanc = AS->T();
+    CoolProp::set_config_bool(ENABLE_SUPERANCILLARIES, false);
+    shared_ptr<CoolProp::AbstractState> AS_eos(CoolProp::AbstractState::factory("HEOS", "MD3M"));
+    AS_eos->update(CoolProp::PQ_INPUTS, 101325, 0);
+    CAPTURE(T_superanc, AS_eos->T());
+    CHECK(T_superanc == Catch::Approx(AS_eos->T()).epsilon(1e-8));
+}
+
 TEST_CASE_METHOD(SuperAncillaryOnFixture, "Check superancillary for water", "[superanc]") {
 
     auto json = nlohmann::json::parse(get_fluid_param_string("WATER", "JSON"))[0].at("EOS")[0].at("SUPERANCILLARY");
@@ -4899,6 +5278,8 @@ TEST_CASE_METHOD(SuperAncillaryOnFixture, "Superancillary eval matches extended-
     // handles points where fastchebpure's ratio rounded exactly to 1.0.
     const double safety_factor = 4.0;
     const double floor_tol = 1e-14;
+    // Ceiling on |SA/mp - 1| that fastchebpure itself may report at a stored point.
+    const double max_SA_vs_mp_deviation = 1e-12;
     int fluids_checked = 0;
     for (auto& fluid : strsplit(CoolProp::get_global_param_string("fluids_list"), ',')) {
         auto jfluid = nlohmann::json::parse(get_fluid_param_string(fluid, "JSON"))[0];
@@ -4912,8 +5293,20 @@ TEST_CASE_METHOD(SuperAncillaryOnFixture, "Superancillary eval matches extended-
         // inject_superanc_check_points.py should not slip past this test.
         REQUIRE(jsuper.contains("check_points"));
         superancillary::SuperAncillary<std::vector<double>> anc{jsuper.dump()};
+        // The per-point tolerances below are derived from fastchebpure's own ratio, so
+        // on their own they pass a bad fit that fastchebpure reported faithfully.
+        // Also bound the ratio itself, and require a point at the bottom of the range:
+        // propylene glycol's bottom interval was off by a factor of 8000 at 213 K while
+        // its three stored points, all above 0.5 Tc, were exact (CoolProp#3599).
+        const double Tmin = anc.get_Tmin();
+        const double Tc = jsuper.at("meta").at("Tcrittrue / K").get<double>();
+        bool has_bottom_point = false;
         for (const auto& pt : anc.get_check_points()) {
             CAPTURE(pt.T);
+            has_bottom_point = has_bottom_point || (pt.T <= Tmin + 0.01 * (Tc - Tmin));
+            CHECK(std::abs(pt.p_SA_ratio - 1.0) < max_SA_vs_mp_deviation);
+            CHECK(std::abs(pt.rhoL_SA_ratio - 1.0) < max_SA_vs_mp_deviation);
+            CHECK(std::abs(pt.rhoV_SA_ratio - 1.0) < max_SA_vs_mp_deviation);
             const double tol_p = std::max(std::abs(pt.p_SA_ratio - 1.0), floor_tol) * safety_factor;
             const double tol_rhoL = std::max(std::abs(pt.rhoL_SA_ratio - 1.0), floor_tol) * safety_factor;
             const double tol_rhoV = std::max(std::abs(pt.rhoV_SA_ratio - 1.0), floor_tol) * safety_factor;
@@ -4921,11 +5314,219 @@ TEST_CASE_METHOD(SuperAncillaryOnFixture, "Superancillary eval matches extended-
             CHECK(std::abs(anc.eval_sat(pt.T, 'D', 1) / pt.rhoV - 1) < tol_rhoV);
             CHECK(std::abs(anc.eval_sat(pt.T, 'P', 1) / pt.p - 1) < tol_p);
         }
+        CHECK(has_bottom_point);
         ++fluids_checked;
     }
     // Guard against a silent schema drift that would make every fluid skip.
     CHECK(fluids_checked > 0);
 };
+
+TEST_CASE("Every superancillary is a coexistence state of its EOS from the bottom of its range to 0.99 Tc", "[ancillary][superanc][3599]") {
+    // A direct check of the superancillary against the EOS that needs no iteration,
+    // so it cannot skip or fall back: at (T, rho'(SA)) and (T, rho''(SA)) the EOS must
+    // give equal Gibbs energy, and p(SA) must equal the EOS pressure at rho''(SA).
+    // Both quantities are well conditioned (the liquid-side pressure is not: near the
+    // triple point rho' dp/drho' / p reaches 1e12, so it is never used here).
+    // Temperatures are dense near the bottom of the range, where #3599 hid: the stored
+    // check points never looked below 0.5 Tc.  Above 0.99 Tc the superancillary
+    // approaches the critical point, where both tests lose conditioning.
+    const double tol_dg = 1e-10;  // |g' - g''| / (R T)
+    const double tol_p = 1e-10;   // |p(SA) / p_EOS(rho''(SA)) - 1|
+    int fluids_checked = 0;
+    for (auto& fluid : strsplit(CoolProp::get_global_param_string("fluids_list"), ',')) {
+        auto jEOS = nlohmann::json::parse(get_fluid_param_string(fluid, "JSON"))[0].at("EOS")[0];
+        if (!jEOS.contains("SUPERANCILLARY")) {
+            continue;
+        }
+        CAPTURE(fluid);
+        const auto& jsuper = jEOS.at("SUPERANCILLARY");
+        superancillary::SuperAncillary<std::vector<double>> anc{jsuper.dump()};
+        const double Tmin = anc.get_Tmin();
+        const double Tc = jsuper.at("meta").at("Tcrittrue / K").get<double>();
+        shared_ptr<CoolProp::AbstractState> L(CoolProp::AbstractState::factory("HEOS", fluid));
+        shared_ptr<CoolProp::AbstractState> V(CoolProp::AbstractState::factory("HEOS", fluid));
+        L->specify_phase(iphase_liquid);
+        V->specify_phase(iphase_gas);
+
+        std::vector<double> Ts;
+        for (double f : {0.0, 1e-4, 1e-3, 3e-3, 1e-2, 2e-2, 3e-2, 5e-2}) {  // near the bottom
+            Ts.push_back(Tmin + f * (Tc - Tmin));
+        }
+        const int N = 200;  // and uniform up to 0.99 Tc
+        for (int i = 0; i <= N; ++i) {
+            Ts.push_back(Tmin + (0.99 * Tc - Tmin) * i / N);
+        }
+        double worst_dg = 0, worst_p = 0, T_worst_dg = 0, T_worst_p = 0;
+        int n_nonfinite = 0;
+        for (double T : Ts) {
+            const double rhoL = anc.eval_sat(T, 'D', 0), rhoV = anc.eval_sat(T, 'D', 1), p = anc.eval_sat(T, 'P', 1);
+            L->update(DmolarT_INPUTS, rhoL, T);
+            V->update(DmolarT_INPUTS, rhoV, T);
+            const double dg = std::abs(L->gibbsmolar() - V->gibbsmolar()) / (L->gas_constant() * T);
+            const double dp = std::abs(p / V->p() - 1);
+            // Count non-finite values apart: tracked as a running worst, a NaN would be
+            // overwritten by the next finite value and pass
+            if (!std::isfinite(dg) || !std::isfinite(dp)) {
+                ++n_nonfinite;
+                continue;
+            }
+            if (dg > worst_dg) {
+                worst_dg = dg;
+                T_worst_dg = T;
+            }
+            if (dp > worst_p) {
+                worst_p = dp;
+                T_worst_p = T;
+            }
+        }
+        CAPTURE(Tmin, Tc, T_worst_dg, T_worst_p);
+        CHECK(n_nonfinite == 0);
+        CHECK(worst_dg < tol_dg);
+        CHECK(worst_p < tol_p);
+        ++fluids_checked;
+    }
+    CHECK(fluids_checked >= 131);  // the shipped count: losing one must fail
+}
+
+TEST_CASE("Every superancillary p(T) and rho''(T) increase monotonically over the whole range", "[ancillary][superanc][3599]") {
+    // #3599: propylene glycol's p(T) had a spurious minimum at 216.5 K, which makes
+    // T(p) multivalued.  Sample every expansion interval densely, up to its end.
+    int fluids_checked = 0;
+    for (auto& fluid : strsplit(CoolProp::get_global_param_string("fluids_list"), ',')) {
+        auto jEOS = nlohmann::json::parse(get_fluid_param_string(fluid, "JSON"))[0].at("EOS")[0];
+        if (!jEOS.contains("SUPERANCILLARY")) {
+            continue;
+        }
+        CAPTURE(fluid);
+        superancillary::SuperAncillary<std::vector<double>> anc{jEOS.at("SUPERANCILLARY").dump()};
+        const auto& p_exps = anc.get_approx1d('P', 1).get_expansions();
+        // rho'' is exempt within Theta < 1e-6 of the critical point, where the fits are
+        // only good to ~5e-5 anyway: dimethyl carbonate's shipped rho'' dips once at
+        // 556.999999 K (Tc = 557 K).  p has no exemption.
+        const double T_rhoV_max = (1 - 1e-6) * jEOS.at("SUPERANCILLARY").at("meta").at("Tcrittrue / K").get<double>();
+        double p_prev = -1, rhoV_prev = -1, T_bad_p = 0, T_bad_rhoV = 0;
+        int n_bad_p = 0, n_bad_rhoV = 0;
+        for (const auto& ex : p_exps) {
+            const int M = 50;
+            for (int k = 0; k <= M; ++k) {
+                const double T = ex.xmin() + (ex.xmax() - ex.xmin()) * k / M;
+                const double p = anc.eval_sat(T, 'P', 1), rhoV = anc.eval_sat(T, 'D', 1);
+                // Interval ends are shared, so allow equality; NaN fails both
+                if (!(p >= p_prev)) {
+                    ++n_bad_p;
+                    T_bad_p = T;
+                }
+                if (T <= T_rhoV_max && !(rhoV >= rhoV_prev)) {
+                    ++n_bad_rhoV;
+                    T_bad_rhoV = T;
+                }
+                p_prev = p;
+                rhoV_prev = rhoV;
+            }
+        }
+        CAPTURE(T_bad_p, T_bad_rhoV);
+        CHECK(n_bad_p == 0);
+        CHECK(n_bad_rhoV == 0);
+        ++fluids_checked;
+    }
+    CHECK(fluids_checked >= 131);  // the shipped count: losing one must fail
+}
+
+TEST_CASE("Propylene glycol superancillary matches the EOS down to the triple point (#3599)", "[superanc][3599]") {
+    // Below about 320 K the shipped superancillary had p and rho'' too low, by a
+    // factor of about 8000 in p at the triple point (213 K), with a spurious minimum
+    // in p(T) at 216.5 K.  Compare densities: they are well conditioned, while the
+    // EOS solver's own p is only good to ~5e-4 there (liquid-side cancellation).
+    auto jsuper = nlohmann::json::parse(get_fluid_param_string("PropyleneGlycol", "JSON"))[0].at("EOS")[0].at("SUPERANCILLARY");
+    superancillary::SuperAncillary<std::vector<double>> anc{jsuper.dump()};
+    shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory("HEOS", "PropyleneGlycol"));
+    auto& rHEOS = *dynamic_cast<HelmholtzEOSMixtureBackend*>(AS.get());
+    SuperAncillaryOffFixture sa_off;  // the EOS saturation solver, not the superancillary
+    for (double T : {213.0, 216.5, 230.0, 250.0, 273.15, 298.15}) {
+        CAPTURE(T);
+        rHEOS.update(QT_INPUTS, 0, T);
+        CHECK(std::abs(anc.eval_sat(T, 'D', 0) / rHEOS.saturated_liquid_keyed_output(iDmolar) - 1) < 1e-9);
+        CHECK(std::abs(anc.eval_sat(T, 'D', 1) / rHEOS.saturated_vapor_keyed_output(iDmolar) - 1) < 1e-9);
+    }
+    double p_prev = 0;
+    for (int i = 0; i <= 200; ++i) {
+        const double T = 213.0 + 0.1 * i;
+        const double p = anc.eval_sat(T, 'P', 1);
+        CAPTURE(T);
+        CHECK(p > p_prev);
+        p_prev = p;
+    }
+}
+
+namespace {
+/// Superancillary JSON for a made-up fluid on T in [300, 600] K, with one
+/// expansion of the given degree per variable.  All coefficients are nonzero,
+/// so building the approximations never trims a derivative (#3598 territory).
+std::string synthetic_superanc_json(int degree_rhoL, int degree_rhoV, int degree_p) {
+    auto coeffs = [](int degree, double c0, double c1) {
+        std::vector<double> c(degree + 1);
+        c[0] = c0;
+        if (degree >= 1) c[1] = c1;
+        for (int k = 2; k <= degree; ++k) {
+            c[k] = c1 * 0.1 / (k * k);
+        }
+        return c;
+    };
+    auto block = [](const std::vector<double>& c) { return nlohmann::json::array({{{"xmin", 300.0}, {"xmax", 600.0}, {"coef", c}}}); };
+    nlohmann::json j;
+    j["jexpansions_rhoL"] = block(coeffs(degree_rhoL, 2e4, -3e3));
+    j["jexpansions_rhoV"] = block(coeffs(degree_rhoV, 5e2, 4e2));
+    j["jexpansions_p"] = block(coeffs(degree_p, 1e6, 9e5));
+    j["meta"] = {{"Tcrittrue / K", 600.0}, {"rhocrittrue / mol/m^3", 1e4}};
+    return j.dump();
+}
+}  // namespace
+
+TEST_CASE("Caloric superancillaries are built at the degree of the density expansions (COO-172)", "[superanc]") {
+    // add_variable used fixed degree-12 transformation matrices, so any other degree
+    // read past the end of the coefficients and the Chebyshev nodes (ANT-2026-P4WTW00U).
+    // h = rho + T is exactly representable at the degree of rho, so it must come back
+    // to round-off.
+    auto caller = [](double T, double rho) { return rho + T; };
+    for (int degree : {4, 12, 16}) {
+        CAPTURE(degree);
+        superancillary::SuperAncillary<std::vector<double>> anc{synthetic_superanc_json(degree, degree, degree)};
+        anc.add_variable('H', caller);
+        for (double T : {300.0, 351.0, 450.0, 527.3, 600.0}) {
+            CAPTURE(T);
+            for (short Q : {0, 1}) {
+                const double expected = anc.eval_sat(T, 'D', Q) + T;
+                CHECK(anc.eval_sat(T, 'H', Q) == Catch::Approx(expected).epsilon(1e-12));
+            }
+        }
+    }
+    SECTION("Liquid and vapor density expansions of different degrees are rejected") {
+        superancillary::SuperAncillary<std::vector<double>> anc{synthetic_superanc_json(4, 5, 4)};
+        CHECK_THROWS_AS(anc.add_variable('H', caller), std::invalid_argument);
+    }
+}
+
+TEST_CASE("Chebyshev extrema throw when the eigenvalue solver fails (COO-172)", "[superanc]") {
+    // A failed EigenSolver leaves its eigenvalues uninitialised; they used to be
+    // read as roots of the derivative anyway (ANT-2026-ZBQVDXRL).
+    using Expansion = superancillary::ChebyshevExpansion<std::vector<double>>;
+    using Approximation = superancillary::ChebyshevApproximation1D<std::vector<double>>;
+    auto make = [](const std::vector<double>& coeffs) {
+        std::vector<Expansion> expansions{Expansion(300.0, 600.0, coeffs)};
+        return Approximation(std::move(expansions));
+    };
+    SECTION("A NaN coefficient") {
+        CHECK_THROWS_AS(make({1.0, 2.0, std::nan(""), 0.5}), std::invalid_argument);
+    }
+    SECTION("A finite coefficient whose derivative overflows") {
+        CHECK_THROWS_AS(make({1.0, 2.0, 0.5, 1e308}), std::invalid_argument);
+    }
+    SECTION("A superancillary loaded from JSON with an overflowing coefficient") {
+        auto j = nlohmann::json::parse(synthetic_superanc_json(4, 4, 4));
+        j["jexpansions_p"][0]["coef"][4] = 1e308;
+        CHECK_THROWS_AS(superancillary::SuperAncillary<std::vector<double>>{j.dump()}, std::invalid_argument);
+    }
+}
 
 TEST_CASE_METHOD(SuperAncillaryOnFixture, "Check out of bound for superancillary", "[superanc]") {
     shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory("HEOS", "Water"));
@@ -5349,6 +5950,63 @@ TEST_CASE("Cubic superancillary saturation_ancillary accuracy vs EOS flash", "[c
     }
 }
 
+TEST_CASE("Cubic Omega constants reproduce the critical point", "[cubic][cubic_omega][2745]") {
+    // The Omega_a/Omega_b constants (Backends/Cubics/CubicConstants.h) must make (Tc, pc) the EOS's own
+    // critical point.  #2745 transcribed them with doubled/dropped digits (SRK off by ~4e-10, PR Omega_b
+    // by 5e-14), which these checks catch; they test the defining property, not the digits.  The PR Zc
+    // here is an independent high-precision reference, not CubicConstants::PR_Zc().
+    for (const auto& [backend, Zc] : std::vector<std::pair<std::string, double>>{{"SRK", 1.0 / 3.0}, {"PR", 0.30740130869870384800938509665}}) {
+        CAPTURE(backend);
+        std::shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory(backend, "Propane"));
+        auto* ACB = dynamic_cast<AbstractCubicBackend*>(AS.get());
+        REQUIRE(ACB != nullptr);
+        auto cubic = ACB->get_cubic();
+        const std::vector<double> x = {1.0};
+        const double Tc = AS->T_critical(), pc = AS->p_critical(), R = cubic->get_R_u();
+
+        // (1) The reduced critical temperature Ttilde_c = R Tc b / a(Tc) = Omega_b/Omega_a is where the
+        //     superancillary tables end (they were built from the exact constants).
+        const double Ttilde_c = R * Tc * cubic->bm_term(x) / cubic->am_term(cubic->get_Tr() / Tc, x, 0);
+        CHECK(Ttilde_c == Catch::Approx(CubicSuperAncillary::get_Ttilde_max(ACB->get_superanc_eos_code())).epsilon(1e-14));
+
+        // (2) Independent of the tables: at (Tc, rho_c = pc/(Zc R Tc)) the EOS gives p = pc with
+        //     dp/drho = d2p/drho2 = 0.
+        const double rhoc = pc / (Zc * R * Tc);
+        AS->specify_phase(iphase_gas);  // evaluate the EOS directly, no phase determination
+        AS->update(CoolProp::DmolarT_INPUTS, rhoc, Tc);
+        // Tight enough to catch an error common to Omega_a and Omega_b, which (1) cannot see.
+        CHECK(AS->p() == Catch::Approx(pc).epsilon(1e-14));
+        CHECK(std::abs(AS->first_partial_deriv(iP, iDmolar, iT)) * rhoc / pc < 1e-10);
+        CHECK(std::abs(AS->second_partial_deriv(iP, iDmolar, iT, iDmolar, iT)) * rhoc * rhoc / pc < 1e-10);
+        AS->unspecify_phase();
+    }
+}
+
+TEST_CASE("Cubic superancillary evaluation at the edges of the table", "[cubic][cubic_superanc]") {
+    // All cubic table evaluations at a temperature go through one helper: up to Tc (the end of
+    // the table, to round-off) they succeed; below the table's low-T end they throw ValueError rather
+    // than std::invalid_argument from the Chebyshev evaluation; D,T just below Tc inside the dome is
+    // two-phase (it used to be forced single-phase above calc_superanc_Tmax()).
+    for (const auto& backend : std::vector<std::string>{"SRK", "PR"}) {
+        CAPTURE(backend);
+        std::shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory(backend, "Propane"));
+        auto* ACB = dynamic_cast<AbstractCubicBackend*>(AS.get());
+        REQUIRE(ACB != nullptr);
+        const double Tc = AS->T_critical();
+        CHECK(ACB->calc_saturation_ancillary(iP, 0, iT, Tc) == Catch::Approx(AS->p_critical()).epsilon(1e-10));
+        CHECK_NOTHROW(AS->update_QT_pure_superanc(0.5, Tc));
+        CHECK_THROWS_AS(ACB->calc_saturation_ancillary(iP, 0, iT, 0.1 * Tc), CoolProp::ValueError);
+        CHECK_THROWS_AS(AS->update(CoolProp::QT_INPUTS, 0.5, 0.1 * Tc), CoolProp::ValueError);
+
+        const double T = Tc * (1 - 1e-6);
+        const double rhoL = ACB->calc_saturation_ancillary(iDmolar, 0, iT, T);
+        const double rhoV = ACB->calc_saturation_ancillary(iDmolar, 1, iT, T);
+        AS->update(CoolProp::DmolarT_INPUTS, 0.5 * (rhoL + rhoV), T);
+        CHECK(AS->phase() == iphase_twophase);
+        CHECK(AS->p() == Catch::Approx(ACB->calc_saturation_ancillary(iP, 0, iT, T)).epsilon(1e-12));
+    }
+}
+
 TEST_CASE("Cubic superancillary update_QT_pure_superanc", "[cubic][cubic_superanc][2739]") {
     for (const auto& backend : std::vector<std::string>{"PR", "SRK"}) {
         CAPTURE(backend);
@@ -5366,6 +6024,26 @@ TEST_CASE("Cubic superancillary update_QT_pure_superanc", "[cubic][cubic_superan
             }
         }
 
+        SECTION(backend + " caloric properties on a fresh state") {
+            // SatL/SatV are filled by update_TDmolarP_unchecked, which skips pre_update(); the
+            // cubic's cached reducing state must already be seeded or h is evaluated at tau = inf.
+            const double T = 0.8 * Tc_sa;
+            AS->update_QT_pure_superanc(0.5, T);
+            const double h_superanc = AS->hmolar();
+            // Independent reference: h_L and h_V from separate full D,T updates at the saturated
+            // densities (phase imposed, so the EOS is evaluated directly), combined by the lever rule.
+            auto h_at = [&](double rho, CoolProp::phases phase) {
+                std::shared_ptr<CoolProp::AbstractState> ref(CoolProp::AbstractState::factory(backend, "Propane"));
+                ref->specify_phase(phase);
+                ref->update(CoolProp::DmolarT_INPUTS, rho, T);
+                return ref->hmolar();
+            };
+            const double hL = h_at(AS->saturated_liquid_keyed_output(CoolProp::iDmolar), CoolProp::iphase_liquid);
+            const double hV = h_at(AS->saturated_vapor_keyed_output(CoolProp::iDmolar), CoolProp::iphase_gas);
+            CHECK(std::isfinite(h_superanc));
+            CHECK(h_superanc == Catch::Approx(0.5 * hL + 0.5 * hV).epsilon(1e-9));
+        }
+
         SECTION(backend + " update_QT_pure_superanc Q=0 and Q=1 densities bracket Q=0.5") {
             double T = 0.8 * Tc_sa;
             AS->update_QT_pure_superanc(0.0, T);
@@ -5381,6 +6059,419 @@ TEST_CASE("Cubic superancillary update_QT_pure_superanc", "[cubic][cubic_superan
             CHECK(rhoM > rhoV);
         }
     }
+}
+
+TEST_CASE("Cubic QT and PQ updates use the superancillary", "[cubic][cubic_superanc][COO-136]") {
+    // Q,T and P,Q on a pure cubic used to run an iterative secant solve converged to only ~1e-7 in p
+    // near Tc, while the Chebyshev superancillary next to it is exact to round-off.
+    for (const auto& backend : std::vector<std::string>{"PR", "SRK"}) {
+        for (const auto& fluid : std::vector<std::string>{"CO2", "Propane", "Water"}) {
+            std::shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory(backend, fluid));
+            auto* ACB = dynamic_cast<AbstractCubicBackend*>(AS.get());
+            REQUIRE(ACB != nullptr);
+            const double Tmax = ACB->calc_superanc_Tmax();
+            for (double frac : {0.5, 0.7, 0.9, 0.95, 0.99, 0.9999}) {
+                const double T = frac * Tmax;
+                CAPTURE(backend, fluid, T);
+                const double p_sa = ACB->calc_saturation_ancillary(iP, 0, iT, T);
+                const double rhoL_sa = ACB->calc_saturation_ancillary(iDmolar, 0, iT, T);
+                const double rhoV_sa = ACB->calc_saturation_ancillary(iDmolar, 1, iT, T);
+
+                AS->update(CoolProp::QT_INPUTS, 0.3, T);
+                CHECK(AS->p() == Catch::Approx(p_sa).epsilon(1e-13));
+                CHECK(AS->saturated_liquid_keyed_output(iDmolar) == Catch::Approx(rhoL_sa).epsilon(1e-13));
+                CHECK(AS->saturated_vapor_keyed_output(iDmolar) == Catch::Approx(rhoV_sa).epsilon(1e-13));
+
+                AS->update(CoolProp::PQ_INPUTS, p_sa, 0.3);
+                CHECK(AS->T() == Catch::Approx(T).epsilon(1e-12));
+                CHECK(AS->saturated_liquid_keyed_output(iDmolar) == Catch::Approx(rhoL_sa).epsilon(1e-10));
+                CHECK(AS->saturated_vapor_keyed_output(iDmolar) == Catch::Approx(rhoV_sa).epsilon(1e-10));
+                CHECK(AS->Q() == Catch::Approx(0.3).margin(1e-14));
+                // Both phases carry the saturation pressure exactly.
+                CHECK(AS->saturated_liquid_keyed_output(iP) == AS->p());
+                CHECK(AS->saturated_vapor_keyed_output(iP) == AS->p());
+
+                // Independent of the table: equal Gibbs energy of the two phases from the EOS.
+                if (frac < 0.99) {
+                    std::shared_ptr<CoolProp::AbstractState> L(CoolProp::AbstractState::factory(backend, fluid));
+                    std::shared_ptr<CoolProp::AbstractState> V(CoolProp::AbstractState::factory(backend, fluid));
+                    L->specify_phase(iphase_liquid);
+                    V->specify_phase(iphase_gas);
+                    L->update(CoolProp::DmolarT_INPUTS, rhoL_sa, T);
+                    V->update(CoolProp::DmolarT_INPUTS, rhoV_sa, T);
+                    CHECK(std::abs(L->gibbsmolar() - V->gibbsmolar()) / (AS->gas_constant() * T) < 1e-12);
+                    // A stiff liquid amplifies a 1e-15 density error ~1e5-fold in p at low pressure.
+                    CHECK(L->p() == Catch::Approx(p_sa).epsilon(1e-7));
+                    CHECK(V->p() == Catch::Approx(p_sa).epsilon(1e-12));
+                }
+            }
+
+            CAPTURE(backend, fluid);
+            // The table runs to the exact critical point (#3515): Q,T at Tc gives pc and P,Q at pc gives
+            // Tc, both to round-off-level accuracy, not merely without throwing.
+            REQUIRE_NOTHROW(AS->update(CoolProp::QT_INPUTS, 0.5, AS->T_critical()));
+            CHECK(AS->p() == Catch::Approx(AS->p_critical()).epsilon(1e-10));
+            REQUIRE_NOTHROW(AS->update(CoolProp::PQ_INPUTS, AS->p_critical(), 0.5));
+            CHECK(AS->T() == Catch::Approx(AS->T_critical()).epsilon(1e-10));
+            // P-input flashes at exactly pc go through the same end of the table (the critical point).
+            // States just off the critical point round-trip; the critical state itself is singular
+            // (infinite cp, flat isotherm) and is not asked for.
+            for (double Tr : {0.99, 1.01}) {
+                CAPTURE(Tr);
+                std::shared_ptr<CoolProp::AbstractState> ref(CoolProp::AbstractState::factory(backend, fluid));
+                ref->update(CoolProp::PT_INPUTS, AS->p_critical(), Tr * AS->T_critical());
+                REQUIRE_NOTHROW(AS->update(CoolProp::HmolarP_INPUTS, ref->hmolar(), AS->p_critical()));
+                CHECK(AS->T() == Catch::Approx(ref->T()).epsilon(1e-8));
+                REQUIRE_NOTHROW(AS->update(CoolProp::PSmolar_INPUTS, AS->p_critical(), ref->smolar()));
+                CHECK(AS->T() == Catch::Approx(ref->T()).epsilon(1e-8));
+            }
+            // Just above pc is out of range for a saturation call, by more than the round-off allowance.
+            CHECK_THROWS(AS->update(CoolProp::PQ_INPUTS, AS->p_critical() * (1 + 1e-6), 0.5));
+            // Out-of-range inputs throw rather than reaching the secant solve.
+            CHECK_THROWS(AS->update(CoolProp::QT_INPUTS, 0.5, 1.01 * AS->T_critical()));
+            CHECK_THROWS(AS->update(CoolProp::PQ_INPUTS, 1.01 * AS->p_critical(), 0.5));
+            CHECK_THROWS(AS->update(CoolProp::PQ_INPUTS, -1.0, 0.5));
+        }
+    }
+}
+
+TEST_CASE("Cubic QT and PQ below the superancillary range", "[cubic][cubic_superanc][COO-136]") {
+    // The old secant solves silently returned garbage here (the trivial rhoL = rhoV root for Q,T,
+    // the wrong saturation temperature for P,Q), so these inputs must throw instead.
+    for (const auto& backend : std::vector<std::string>{"PR", "SRK"}) {
+        std::shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory(backend, "Propane"));
+        auto* ACB = dynamic_cast<AbstractCubicBackend*>(AS.get());
+        REQUIRE(ACB != nullptr);
+        auto cubic = ACB->get_cubic();
+        const std::vector<double> x = {1.0};
+        const double T = 0.15 * AS->T_critical();
+        const double Ttilde = cubic->get_R_u() * T * cubic->bm_term(x) / cubic->am_term(cubic->get_Tr() / T, x, 0);
+        CAPTURE(backend, T, Ttilde);
+        // Guard: the point must really be below the table, or this test checks nothing.
+        REQUIRE(Ttilde < CubicSuperAncillary::get_Ttilde_min(ACB->get_superanc_eos_code()));
+        CHECK_THROWS(AS->update(CoolProp::QT_INPUTS, 0.5, T));
+        CHECK_THROWS(AS->update(CoolProp::PQ_INPUTS, 1e-30, 0.5));
+    }
+}
+
+TEST_CASE("Cubic TP root choice at very low pressure", "[cubic][cubic_superanc][COO-136]") {
+    // The gas/liquid root choice used to invert p -> Tsat, which cannot reach pressures below the
+    // superancillary's minimum; it now compares p with psat(T).  1e-8 Pa at 300 K is an ideal gas.
+    for (const auto& backend : std::vector<std::string>{"PR", "SRK"}) {
+        std::shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory(backend, "Propane"));
+        CAPTURE(backend);
+        // Inside the table: compared with psat(T).
+        REQUIRE_NOTHROW(AS->update(CoolProp::PT_INPUTS, 1e-8, 300.0));
+        CHECK(AS->rhomolar() == Catch::Approx(1e-8 / (AS->gas_constant() * 300.0)).epsilon(1e-6));
+        // Below the table (Tr = 0.15, psat ~ 1e-12 Pa by extrapolation): the lower-Gibbs root, which is
+        // the gas well below psat and the liquid well above it.
+        const double T = 0.15 * AS->T_critical();
+        auto* ACB = dynamic_cast<AbstractCubicBackend*>(AS.get());
+        REQUIRE(ACB != nullptr);
+        {
+            auto cubic = ACB->get_cubic();
+            const std::vector<double> x = {1.0};
+            const double Ttilde = cubic->get_R_u() * T * cubic->bm_term(x) / cubic->am_term(cubic->get_Tr() / T, x, 0);
+            // Guard: T must really be below the table, or this exercises the psat branch instead.
+            REQUIRE(Ttilde < CubicSuperAncillary::get_Ttilde_min(ACB->get_superanc_eos_code()));
+        }
+        REQUIRE_NOTHROW(AS->update(CoolProp::PT_INPUTS, 1e-20, T));
+        CHECK(AS->rhomolar() == Catch::Approx(1e-20 / (AS->gas_constant() * T)).epsilon(1e-6));
+        REQUIRE_NOTHROW(AS->update(CoolProp::PT_INPUTS, 1e-8, T));
+        CHECK(AS->rhomolar() > 1000);
+        // And a compressed liquid well inside the table still picks the liquid root.
+        AS->update(CoolProp::QT_INPUTS, 0, 250.0);
+        const double rhoL = AS->rhomolar(), psat = AS->p();
+        AS->update(CoolProp::PT_INPUTS, 2 * psat, 250.0);
+        CHECK(AS->rhomolar() > rhoL);
+    }
+}
+
+TEST_CASE("Cubic TP root choice just below Tc and psat", "[cubic][cubic_superanc][COO-136]") {
+    // Within ~1e-6 of Tc the table's rho_V and the EOS vapour root differ by more than any fixed
+    // slack, so comparing the root with rho_V threw "Unable to find gaseous density" for 12 of 127 PR
+    // fluids (e.g. PR acetone at Tc(1 - 1e-6), p = psat(1 - 1e-10)).
+    for (const auto& backend : std::vector<std::string>{"PR", "SRK"}) {
+        for (const auto& fluid : std::vector<std::string>{"Acetone", "R134a", "Propane", "Water"}) {
+            CAPTURE(backend, fluid);
+            std::shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory(backend, fluid));
+            auto* ACB = dynamic_cast<AbstractCubicBackend*>(AS.get());
+            REQUIRE(ACB != nullptr);
+            for (double dT : {1e-6, 1e-8}) {
+                const double T = AS->T_critical() * (1 - dT);
+                const double psat = ACB->calc_saturation_ancillary(iP, 0, iT, T);
+                const double rhoV = ACB->calc_saturation_ancillary(iDmolar, 1, iT, T);
+                const double rhoL = ACB->calc_saturation_ancillary(iDmolar, 0, iT, T);
+                CAPTURE(dT);
+                REQUIRE_NOTHROW(AS->update(CoolProp::PT_INPUTS, psat * (1 - 1e-10), T));
+                CHECK(AS->rhomolar() < 0.5 * (rhoV + rhoL));  // the vapour-side root
+                REQUIRE_NOTHROW(AS->update(CoolProp::PT_INPUTS, psat * (1 + 1e-10), T));
+                CHECK(AS->rhomolar() > 0.5 * (rhoV + rhoL));  // the liquid-side root
+            }
+        }
+    }
+}
+
+TEST_CASE("Cubic TP at non-positive pressure is rejected", "[cubic][cubic_superanc][COO-136]") {
+    // p <= 0 has no vapour root (the tensile liquid is not supported): a clear error, not a root.
+    // Below Tc the cubic has three real roots there; above Tc one, which is negative (COO-138).
+    for (const auto& backend : std::vector<std::string>{"PR", "SRK"}) {
+        std::shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory(backend, "Propane"));
+        for (const auto& [p, Tr] : std::vector<std::pair<double, double>>{{-1e5, 0.6}, {-1e5, 1.2}, {-1e6, 2.0}, {0.0, 1.2}}) {
+            CAPTURE(backend, p, Tr);
+            CHECK_THROWS_WITH(AS->update(CoolProp::PT_INPUTS, p, Tr * AS->T_critical()), Catch::Matchers::ContainsSubstring("p > 0"));
+            // ... and with a phase imposed
+            for (auto phase : {CoolProp::iphase_gas, CoolProp::iphase_liquid}) {
+                AS->specify_phase(phase);
+                CHECK_THROWS_WITH(AS->update(CoolProp::PT_INPUTS, p, Tr * AS->T_critical()), Catch::Matchers::ContainsSubstring("p > 0"));
+                AS->unspecify_phase();
+            }
+        }
+        // p of either sign below round-off: decided on p, not on the sign of a near-zero root
+        CHECK_THROWS_WITH(AS->update(CoolProp::PT_INPUTS, -1e-10, 1.2 * AS->T_critical()), Catch::Matchers::ContainsSubstring("p > 0"));
+    }
+}
+
+TEST_CASE("Cubic TP with an imposed liquid phase skips the root past the pole", "[cubic][cubic_superanc]") {
+    // Well above Tc at high p the densest of three real roots lies past rho = 1/(b - c).  An imposed
+    // (supercritical) liquid phase must take the densest physical root, which here is the only one.
+    for (const auto& backend : std::vector<std::string>{"PR", "SRK"}) {
+        std::shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory(backend, "Propane"));
+        auto* ACB = dynamic_cast<AbstractCubicBackend*>(AS.get());
+        REQUIRE(ACB != nullptr);
+        const double T = 3 * AS->T_critical(), p = 2 * AS->p_critical();
+        const double b = ACB->get_cubic()->bm_term(std::vector<double>{1.0});
+        AS->update(CoolProp::PT_INPUTS, p, T);
+        const double rho_free = AS->rhomolar();
+        for (auto phase :
+             {CoolProp::iphase_liquid, CoolProp::iphase_supercritical_liquid, CoolProp::iphase_supercritical_gas, CoolProp::iphase_supercritical}) {
+            CAPTURE(backend, phase);
+            AS->specify_phase(phase);
+            AS->update(CoolProp::PT_INPUTS, p, T);
+            CHECK(AS->rhomolar() * b < 1);
+            CHECK(AS->rhomolar() == Catch::Approx(rho_free).epsilon(1e-12));
+            AS->unspecify_phase();
+        }
+    }
+}
+
+TEST_CASE("Cubic TP root choice above Tc below pc", "[cubic][cubic_superanc][COO-136]") {
+    // Above Tc at p < pc the cubic can have three real roots, one beyond the repulsive pole (where the
+    // Gibbs energy is NaN).  Only one root is physical, and it must be returned.
+    int n_three_root = 0;
+    for (const auto& backend : std::vector<std::string>{"PR", "SRK"}) {
+        for (const auto& fluid : std::vector<std::string>{"Hydrogen", "Helium", "Nitrogen"}) {
+            std::shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory(backend, fluid));
+            auto* ACB = dynamic_cast<AbstractCubicBackend*>(AS.get());
+            REQUIRE(ACB != nullptr);
+            for (double T : {300.0, 600.0, 1000.0}) {
+                const double p = 1e5;
+                CAPTURE(backend, fluid, T);
+                REQUIRE(p < AS->p_critical());
+                REQUIRE(T > AS->T_critical());
+                int Nsoln = 0;
+                double r0 = 0, r1 = 0, r2 = 0;
+                ACB->rho_Tp_cubic(T, p, Nsoln, r0, r1, r2);
+                n_three_root += (Nsoln == 3) ? 1 : 0;
+                REQUIRE_NOTHROW(AS->update(CoolProp::PT_INPUTS, p, T));
+                // The returned root must be the physical one, not merely one that reproduces p.
+                const std::vector<double> x = {1.0};
+                const double b_minus_c = ACB->get_cubic()->bm_term(x) - ACB->get_cubic()->cm_term(x);
+                CHECK(AS->rhomolar() > 0);
+                CHECK(AS->rhomolar() * b_minus_c < 1);
+                std::shared_ptr<CoolProp::AbstractState> chk(CoolProp::AbstractState::factory(backend, fluid));
+                chk->update(CoolProp::DmolarT_INPUTS, AS->rhomolar(), T);
+                CHECK(chk->p() == Catch::Approx(p).epsilon(1e-10));
+            }
+        }
+    }
+    // Guard: the grid must actually reach the three-root regime.
+    CHECK(n_three_root >= 4);
+}
+
+TEST_CASE("Cubic TP phase label is right near Tc", "[cubic][cubic_pt_phase]") {
+    // Gas vs liquid is decided by rho vs rhomolar_critical(), which for a pure cubic was a real-fluid
+    // curve fit 15-25% above the cubic's own critical density: compressed liquids within ~0.5% of Tc
+    // were labelled gas (e.g. SRK 1-butene at 418.87 K, rho > rho_L,sat, phase 5).
+    for (const auto& [backend, Zc] : std::vector<std::pair<std::string, double>>{{"SRK", 1.0 / 3.0}, {"PR", 0.30740130869870384800938509665}}) {
+        for (const auto& fluid : std::vector<std::string>{"Propane", "1-Butene", "Water"}) {
+            CAPTURE(backend, fluid);
+            std::shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory(backend, fluid));
+            auto* ACB = dynamic_cast<AbstractCubicBackend*>(AS.get());
+            REQUIRE(ACB != nullptr);
+            CHECK(AS->rhomolar_critical() == Catch::Approx(AS->p_critical() / (Zc * ACB->gas_constant() * AS->T_critical())).epsilon(1e-14));
+            for (double Tr : {0.997, 0.9999}) {
+                const double T = Tr * AS->T_critical();
+                const double psat = ACB->calc_saturation_ancillary(iP, 0, iT, T);
+                CAPTURE(Tr);
+                AS->update(CoolProp::PT_INPUTS, psat * (1 + 1e-6), T);
+                CHECK(AS->phase() == iphase_liquid);
+                AS->update(CoolProp::PT_INPUTS, psat * (1 - 1e-6), T);
+                CHECK(AS->phase() == iphase_gas);
+            }
+        }
+    }
+}
+
+TEST_CASE("Cubic TP phase label follows the new density", "[cubic][cubic_pt_phase]") {
+    // solver_rho_Tp labelled the phase before _rhomolar was assigned, so the label came from the
+    // previous state's density (a fresh state read as gas).
+    for (const auto& backend : std::vector<std::string>{"PR", "SRK"}) {
+        for (const auto& fluid : std::vector<std::string>{"CO2", "Propane", "Water"}) {
+            CAPTURE(backend, fluid);
+            std::shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory(backend, fluid));
+            auto* ACB = dynamic_cast<AbstractCubicBackend*>(AS.get());
+            REQUIRE(ACB != nullptr);
+            const double T = 0.6 * AS->T_critical();
+            const double psat = ACB->calc_saturation_ancillary(iP, 0, iT, T);
+            // Fresh state straight to a compressed liquid.
+            AS->update(CoolProp::PT_INPUTS, 2 * psat, T);
+            CHECK(AS->phase() == iphase_liquid);
+            // Liquid -> gas -> liquid on the same instance.
+            AS->update(CoolProp::PT_INPUTS, 0.5 * psat, T);
+            CHECK(AS->phase() == iphase_gas);
+            AS->update(CoolProp::PT_INPUTS, 2 * psat, T);
+            CHECK(AS->phase() == iphase_liquid);
+        }
+    }
+}
+
+TEST_CASE("Cubic QT and PQ with volume translation", "[cubic][cubic_superanc][COO-136]") {
+    for (const auto& backend : std::vector<std::string>{"PR", "SRK"}) {
+        std::shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory(backend, "Propane"));
+        auto* ACB = dynamic_cast<AbstractCubicBackend*>(AS.get());
+        REQUIRE(ACB != nullptr);
+        const double b = ACB->get_cubic()->bm_term(std::vector<double>{1.0});
+        const double T = 0.8 * ACB->calc_superanc_Tmax();
+        AS->update(CoolProp::QT_INPUTS, 0, T);
+        const double rhoL_untranslated = AS->rhomolar();
+        AS->set_fluid_parameter_double(0, "cm", 0.1 * b);
+        CAPTURE(backend);
+        const double rhoL = ACB->calc_saturation_ancillary(iDmolar, 0, iT, T);
+        // Independent of the shared untranslate step: v_translated = v_untranslated - c.
+        CHECK(1 / rhoL == Catch::Approx(1 / rhoL_untranslated - 0.1 * b).epsilon(1e-12));
+        AS->update(CoolProp::QT_INPUTS, 0, T);
+        CHECK(AS->rhomolar() == Catch::Approx(rhoL).epsilon(1e-13));
+        const double p = AS->p();
+        AS->update(CoolProp::PQ_INPUTS, p, 0);
+        CHECK(AS->T() == Catch::Approx(T).epsilon(1e-12));
+        CHECK(AS->rhomolar() == Catch::Approx(rhoL).epsilon(1e-10));
+    }
+}
+
+TEST_CASE("solve_cubic returns NaN roots for non-finite coefficients", "[cubic][cubic_supercritical_roots]") {
+    // The clamps on the acos/acosh arguments must not turn a NaN into a finite root: with d = NaN the
+    // three-root branch would otherwise give the roots of x^3 - 3x + 2 (callers such as the bicubic
+    // inversion build d from a user input).
+    for (double d : {std::nan(""), std::numeric_limits<double>::infinity()}) {
+        int N = 0;
+        double x0 = 0, x1 = 0, x2 = 0;
+        solve_cubic(1, 0, -3, d, N, x0, x1, x2);
+        CAPTURE(d, N, x0, x1, x2);
+        CHECK(std::isnan(x0));
+        CHECK((N < 2 || std::isnan(x1)));
+        CHECK((N < 3 || std::isnan(x2)));
+    }
+}
+
+TEST_CASE("Cubic density roots stay finite at the critical point", "[cubic][cubic_supercritical_roots]") {
+    // Within ~1e-9 of the critical point the acos/acosh arguments in solve_cubic rounded outside
+    // their domains (and p rounded to 0), returning NaN roots: PR R134a T,P threw "rhomolar is not a
+    // valid number", as did every P-input flash within ~1e-6 of pc.
+    for (const auto& backend : std::vector<std::string>{"PR", "SRK"}) {
+        for (const auto& fluid : std::vector<std::string>{"R134a", "n-Pentane", "CO2", "Water"}) {
+            std::shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory(backend, fluid));
+            auto* ACB = dynamic_cast<AbstractCubicBackend*>(AS.get());
+            REQUIRE(ACB != nullptr);
+            const double Tc = AS->T_critical(), pc = AS->p_critical();
+            for (double dT : {-1e-6, -1e-9, -1e-12, 0.0, 1e-12, 1e-9, 1e-6}) {
+                for (double dp : {-1e-6, -1e-9, -1e-12, 0.0, 1e-12, 1e-9, 1e-6}) {
+                    const double T = Tc * (1 + dT), p = pc * (1 + dp);
+                    CAPTURE(backend, fluid, dT, dp);
+                    int N = 0;
+                    double r0 = NAN, r1 = NAN, r2 = NAN;
+                    ACB->rho_Tp_cubic(T, p, N, r0, r1, r2);
+                    CHECK((N == 1 || N == 3));
+                    for (double r : {r0, r1, r2}) {
+                        CHECK(std::isfinite(r));
+                        // Each root reproduces p (the isotherm is flat here, so this is a loose test of rho).
+                        std::shared_ptr<CoolProp::AbstractState> chk(CoolProp::AbstractState::factory(backend, fluid));
+                        chk->specify_phase(iphase_gas);
+                        chk->update(CoolProp::DmolarT_INPUTS, r, T);
+                        CHECK(chk->p() == Catch::Approx(p).epsilon(1e-9));
+                    }
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("Cubic gas root at very low pressure is positive", "[cubic][cubic_supercritical_roots]") {
+    // At p ~ 1e-20 Pa the gas root (~p/RT) is far below the closed form's round-off, which returns it
+    // with either sign; the polish must still bring it into the physical domain.
+    for (const auto& backend : std::vector<std::string>{"PR", "SRK"}) {
+        CAPTURE(backend);
+        std::shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory(backend, "Propane"));
+        auto* ACB = dynamic_cast<AbstractCubicBackend*>(AS.get());
+        REQUIRE(ACB != nullptr);
+        const double T = 0.15 * AS->T_critical(), p = 1e-20;
+        int N = 0;
+        double r0 = NAN, r1 = NAN, r2 = NAN;
+        ACB->rho_Tp_cubic(T, p, N, r0, r1, r2);
+        REQUIRE(N == 3);
+        CHECK(r0 == Catch::Approx(p / (ACB->gas_constant() * T)).epsilon(1e-9));
+    }
+}
+
+TEST_CASE("Cubic calc_pressure_nocache uses its arguments", "[cubic][cubic_supercritical_roots]") {
+    // It multiplied by the members _rhomolar and _T instead of its T and rho arguments, so it was
+    // right only when they happened to coincide (inf on a fresh state).
+    for (const auto& backend : std::vector<std::string>{"PR", "SRK"}) {
+        CAPTURE(backend);
+        std::shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory(backend, "Propane"));
+        auto* ACB = dynamic_cast<AbstractCubicBackend*>(AS.get());
+        REQUIRE(ACB != nullptr);
+        std::shared_ptr<CoolProp::AbstractState> ref(CoolProp::AbstractState::factory(backend, "Propane"));
+        ref->update(CoolProp::PT_INPUTS, 2e6, 450.0);
+        CHECK(ACB->calc_pressure_nocache(450.0, ref->rhomolar()) == Catch::Approx(2e6).epsilon(1e-12));
+        AS->update(CoolProp::PT_INPUTS, 1e5, 300.0);  // members now differ from the arguments below
+        CHECK(ACB->calc_pressure_nocache(450.0, ref->rhomolar()) == Catch::Approx(2e6).epsilon(1e-12));
+    }
+}
+
+TEST_CASE("Cubic PT at supercritical pressure and high temperature", "[cubic][cubic_supercritical_roots]") {
+    // Well above Tc the cubic in rho can have three real roots even for p > pc, but only one is
+    // physical: the others are negative or lie beyond the 1/(b - c) pole.  The no-guess root
+    // selector used to count all three and throw.
+    int n_three_root_states = 0;
+    for (const auto& backend : std::vector<std::string>{"PR", "SRK"}) {
+        for (const auto& fluid : std::vector<std::string>{"CO2", "Water"}) {
+            std::shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory(backend, fluid));
+            auto* ACB_ptr = dynamic_cast<AbstractCubicBackend*>(AS.get());
+            REQUIRE(ACB_ptr != nullptr);
+            auto& ACB = *ACB_ptr;
+            const double pc = AS->p_critical(), Tc = AS->T_critical();
+            for (double Tr : {1.5, 2.5, 4.0, 6.0}) {
+                for (double pr : {1.5, 3.0}) {
+                    CAPTURE(backend, fluid, Tr, pr);
+                    const double p = pr * pc, T = Tr * Tc;
+                    int Nsoln = 0;
+                    double r0 = 0, r1 = 0, r2 = 0;
+                    ACB.rho_Tp_cubic(T, p, Nsoln, r0, r1, r2);
+                    n_three_root_states += (Nsoln == 3) ? 1 : 0;
+                    REQUIRE_NOTHROW(AS->update(CoolProp::PT_INPUTS, p, T));
+                    CHECK(AS->rhomolar() > 0);
+                    CHECK(AS->rhomolar() < AS->rhomolar_critical() * 4);
+                    // The returned root must reproduce the input pressure.
+                    std::shared_ptr<CoolProp::AbstractState> chk(CoolProp::AbstractState::factory(backend, fluid));
+                    chk->update(CoolProp::DmolarT_INPUTS, AS->rhomolar(), T);
+                    CHECK(chk->p() == Catch::Approx(p).epsilon(1e-10));
+                }
+            }
+        }
+    }
+    // Guard against the grid drifting out of the three-root regime, which would make this test vacuous.
+    CHECK(n_three_root_states >= 8);
 }
 
 TEST_CASE("Cubic pure-fluid DmolarT/DmassT round-trip vs PT", "[cubic][cubic_DmolarT][2673]") {
@@ -6776,6 +7867,116 @@ TEST_CASE("REFPROP rejects an out-of-range or non-finite vapor quality (COO-7)",
     }
 }
 
+namespace {
+/// Unset an environment variable for one scope and restore it afterwards.
+/// (Setting it to an empty string is not enough: the REFPROP loader treats a
+/// present but empty COOLPROP_REFPROP_ROOT as set.)
+class UnsetEnvGuard
+{
+    std::string name_;
+    bool had_old_;
+    std::string old_;
+
+   public:
+    explicit UnsetEnvGuard(const char* name) : name_(name), had_old_(std::getenv(name) != nullptr) {
+        if (had_old_) old_ = std::getenv(name);
+#    if defined(_WIN32)
+        (void)_putenv_s(name, "");  // an empty value removes it on Windows
+#    else
+        (void)unsetenv(name);
+#    endif
+    }
+    ~UnsetEnvGuard() {
+        if (!had_old_) return;
+#    if defined(_WIN32)
+        (void)_putenv_s(name_.c_str(), old_.c_str());
+#    else
+        (void)setenv(name_.c_str(), old_.c_str(), 1);
+#    endif
+    }
+    UnsetEnvGuard(const UnsetEnvGuard&) = delete;
+    UnsetEnvGuard& operator=(const UnsetEnvGuard&) = delete;
+    UnsetEnvGuard(UnsetEnvGuard&&) = delete;
+    UnsetEnvGuard& operator=(UnsetEnvGuard&&) = delete;
+};
+
+/// Point REFPROP at a directory that has a fluids folder but no REFPROP
+/// library, with GERG enabled, for one scope; restore everything afterwards,
+/// also when an assertion throws. Restoring the path also clears the load
+/// failure cached meanwhile, so later [REFPROP] tests can load REFPROP again.
+class UnloadableREFPROPSetup
+{
+    std::filesystem::path dir_;
+    std::string saved_path_, saved_library_;
+    bool saved_gerg_;
+
+   public:
+    UnloadableREFPROPSetup()
+      : dir_(std::filesystem::temp_directory_path() / ("cp_refprop_gerg_test_" + std::to_string(CoolProp::tests::test_pid()))),
+        saved_path_(CoolProp::get_config_string(ALTERNATIVE_REFPROP_PATH)),
+        saved_library_(CoolProp::get_config_string(ALTERNATIVE_REFPROP_LIBRARY_PATH)),
+        saved_gerg_(CoolProp::get_config_bool(REFPROP_USE_GERG)) {
+        std::filesystem::create_directories(dir_ / "fluids");
+        CoolProp::set_config_string(ALTERNATIVE_REFPROP_LIBRARY_PATH, "");
+        CoolProp::set_config_string(ALTERNATIVE_REFPROP_PATH, dir_.string());
+        CoolProp::set_config_bool(REFPROP_USE_GERG, true);
+    }
+    ~UnloadableREFPROPSetup() {
+        CoolProp::set_config_bool(REFPROP_USE_GERG, saved_gerg_);
+        CoolProp::set_config_string(ALTERNATIVE_REFPROP_LIBRARY_PATH, saved_library_);
+        CoolProp::set_config_string(ALTERNATIVE_REFPROP_PATH, saved_path_);
+        std::error_code ec;
+        std::filesystem::remove_all(dir_, ec);
+    }
+    UnloadableREFPROPSetup(const UnloadableREFPROPSetup&) = delete;
+    UnloadableREFPROPSetup& operator=(const UnloadableREFPROPSetup&) = delete;
+    UnloadableREFPROPSetup(UnloadableREFPROPSetup&&) = delete;
+    UnloadableREFPROPSetup& operator=(UnloadableREFPROPSetup&&) = delete;
+};
+}  // namespace
+
+TEST_CASE("REFPROP with GERG and an unloadable library throws instead of crashing", "[REFPROP][configuration]") {
+    // With REFPROP_USE_GERG set, set_REFPROP_fluids used to call GERG04dll
+    // before checking that REFPROP could be loaded at all, i.e. through an
+    // unset function pointer, and the process crashed. It must throw
+    // NotImplementedError instead. COOLPROP_REFPROP_ROOT (set in CI, where
+    // REFPROP is built) is tried before ALTERNATIVE_REFPROP_PATH, so it is
+    // unset for this test; ALTERNATIVE_REFPROP_LIBRARY_PATH is cleared for the
+    // same reason. The setting of the path also unloads any REFPROP an
+    // earlier test loaded. The crash is only certain to show up in a process
+    // that never loaded REFPROP; after an unload the old order calls a stale
+    // pointer instead, which crashes only if the library was unmapped.
+    const UnsetEnvGuard no_root("COOLPROP_REFPROP_ROOT");
+    const UnloadableREFPROPSetup setup;
+    // The message is asserted, not only the type: the GERG04dll null check
+    // also throws NotImplementedError, so a type-only check would stay green
+    // if the support check were moved back after the GERG call.
+    CHECK_THROWS_MATCHES(std::unique_ptr<CoolProp::AbstractState>(CoolProp::AbstractState::factory("REFPROP", "METHANE")),
+                         CoolProp::NotImplementedError,
+                         Catch::Matchers::MessageMatches(Catch::Matchers::ContainsSubstring("You cannot use the REFPROPMixtureBackend")));
+}
+TEST_CASE("REFPROP reference state reloads REFPROP from the configured path after a path change", "[REFPROP][configuration]") {
+    // set_reference_stateS("REFPROP::...") calls REFPROP_SETREF, which used to
+    // load REFPROP through the system library search path and ignore
+    // COOLPROP_REFPROP_ROOT and the ALTERNATIVE_REFPROP_* settings. Once REFPROP
+    // had been unloaded, a REFPROP that exists only at the configured path (as
+    // in CI, where it is found through COOLPROP_REFPROP_ROOT) could then not be
+    // loaded for the reference state.
+    CoolProp::Skip_if_No_REFPROP();
+    {
+        // Use REFPROP once. Destroying the backend unloads it already; the path
+        // "change" below (set_config_string fires the hook even for an unchanged
+        // value) makes sure it is unloaded either way.
+        std::unique_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory("REFPROP", "PROPANE"));
+        AS->update(CoolProp::PT_INPUTS, 101325.0, 300.0);
+    }
+    CoolProp::set_config_string(ALTERNATIVE_REFPROP_PATH, CoolProp::get_config_string(ALTERNATIVE_REFPROP_PATH));
+    CHECK_NOTHROW(CoolProp::set_reference_stateS("REFPROP::PROPANE", "DEF"));
+    // A REFPROP state still works afterwards.
+    std::unique_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory("REFPROP", "PROPANE"));
+    CHECK_NOTHROW(AS->update(CoolProp::PT_INPUTS, 101325.0, 300.0));
+}
+
 TEST_CASE("Flash routines reject a non-finite quality themselves", "[quality][nonfinite]") {
     // Guarding only at update()'s switch is the wrong altitude.  The quality
     // reaches the flash routines by other doors, and HQ_flash's own gate,
@@ -7015,6 +8216,63 @@ TEST_CASE("Cubic-library-only fluids report a real molar mass", "[cubic][uniniti
     // 0.1304944 kg/mol is the "molemass" this fluid carries in
     // dev/cubics/all_cubic_fluids.json -- the value the branch should be reading.
     CHECK(M == Catch::Approx(0.1304944).epsilon(1e-9));
+}
+
+TEST_CASE("Cubic-library-only fluids have real EOS limits", "[cubic][uninitialized]") {
+    // The same FluidLibrary branch never assigned EquationOfState::limits, so
+    // Tmin(), Tmax() and pmax() on HEOS::R1233ZD(E)-SRK read whatever the stack
+    // held, and every range check on the fluid compared against it.  The
+    // limits now follow CubicBackend: 0.3*Tc, 10*Tc and 100*pc.
+    // Discovered by Anthropic's OSS Scanner, as vulnerability ANT-2026-BEY35K4J.
+    std::shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory("HEOS", "R1233ZD(E)-SRK"));
+    const double Tc = AS->T_critical(), pc = AS->p_critical();
+    CAPTURE(Tc, pc, AS->Tmin(), AS->Tmax(), AS->pmax());
+    CHECK(AS->Tmin() == Catch::Approx(0.3 * Tc).epsilon(1e-12));
+    CHECK(AS->Tmax() == Catch::Approx(10.0 * Tc).epsilon(1e-12));
+    CHECK(AS->pmax() == Catch::Approx(100.0 * pc).epsilon(1e-12));
+    // A supercritical state inside those limits works.  (Subcritical flashes
+    // still fail with "type not set": this fluid carries no saturation
+    // ancillaries.  That is a clean error, not a wrong number.)
+    REQUIRE_NOTHROW(AS->update(CoolProp::PT_INPUTS, 1e5, 600.0));
+    CHECK(AS->rhomolar() == Catch::Approx(1e5 / (8.314462618 * 600.0)).epsilon(0.02));
+}
+
+TEST_CASE("An unset saturation ancillary reports no error band", "[ancillary][uninitialized]") {
+    // get_max_abs_error() read the union member of a default-constructed
+    // ancillary, which nothing had written.  GERG fluids carry no sL
+    // ancillary, and saturation_PHSU_pure compared |s - s_crit| against that
+    // value to pick its starting temperature for a Q,S flash.
+    // Discovered by Anthropic's OSS Scanner, as vulnerability ANT-2026-LPPFYEJC.
+    // Construct over 0xFF-filled storage so a member the constructor skips
+    // shows up as garbage rather than as whatever zeros the stack held
+    alignas(CoolProp::SaturationAncillaryFunction) unsigned char storage[sizeof(CoolProp::SaturationAncillaryFunction)];
+    std::fill(std::begin(storage), std::end(storage), static_cast<unsigned char>(0xFF));
+    // Default-initialisation (no parentheses): value-initialisation would zero the
+    // object first, since the constructor is defaulted, and hide a missing initialiser
+    auto* anc = new (storage) CoolProp::SaturationAncillaryFunction;
+    CHECK_FALSE(anc->enabled());
+    CHECK(anc->get_max_abs_error() == 0.0);
+    anc->~SaturationAncillaryFunction();
+
+    // A Q=0,S flash on a GERG fluid says it has no sL ancillary rather than
+    // starting from a guess built on that value
+    std::shared_ptr<CoolProp::AbstractState> ref(CoolProp::AbstractState::factory("GERG2008", std::vector<std::string>{"Methane"}));
+    ref->update(CoolProp::QT_INPUTS, 0, 150.0);
+    const double s = ref->smolar();
+    std::shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory("GERG2008", std::vector<std::string>{"Methane"}));
+    CHECK_THROWS_WITH(AS->update(CoolProp::QSmolar_INPUTS, 0, s), Catch::Matchers::ContainsSubstring("sL ancillary"));
+}
+
+TEST_CASE("PC-SAFT rejects charged species without water", "[pcsaft][uninitialized]") {
+    // The ionic term divides by the solvent dielectric constant, and only
+    // water sets one (dielc_water).  With ions but no water, dielc was never
+    // written, so every property came from whatever the member held.
+    // Discovered by Anthropic's OSS Scanner, as vulnerability ANT-2026-X3963FK5.
+    // Na+ and the other shipped ions are only parameterised for aqueous solutions
+    CHECK_THROWS_WITH(CoolProp::AbstractState::factory("PCSAFT", "Na+&METHANE"), Catch::Matchers::ContainsSubstring("water"));
+    CHECK_THROWS_WITH(CoolProp::AbstractState::factory("PCSAFT", "Na+"), Catch::Matchers::ContainsSubstring("water"));
+    // With water the ionic term has its solvent and the mixture builds
+    CHECK_NOTHROW(std::unique_ptr<CoolProp::AbstractState>(CoolProp::AbstractState::factory("PCSAFT", "Na+&Cl-&WATER")));
 }
 
 TEST_CASE("User-fluid schema validation rejects malformed PCSAFT/cubic payloads", "[json_validation]") {
@@ -7862,7 +9120,9 @@ TEST_CASE("INCOMP Chebyshev caloric fits: values, consistency and integrals", "[
         // committed MEG.json polynomial coefficients.
         const std::string fluid = "INCOMP::MEG[0.35]";
         CHECK(std::abs(CoolProp::PropsSI("D", "T", 300.0, "P", p, fluid) / 1041.843589 - 1) < 1e-9);
+        // At 1 atm, the pressure of the data, cp equals the fitted c (#3577)
         CHECK(std::abs(CoolProp::PropsSI("C", "T", 300.0, "P", p, fluid) / 3644.159653 - 1) < 1e-9);
+        CHECK(std::abs(CoolProp::PropsSI("O", "T", 300.0, "P", p, fluid) / 3644.159653 - 1) < 1e-9);
     }
     SECTION("dh/dT == cp and ds/dT == cp/T through the public interface") {
         // The h/s integrals are derived from the SAME cp expansion at load
@@ -7887,11 +9147,10 @@ TEST_CASE("INCOMP Chebyshev caloric fits: values, consistency and integrals", "[
             CAPTURE(cp);
             CAPTURE(dhdT);
             CAPTURE(dsdT);
-            // dh/dT differs from cp by the pressure term p*d(dh/dp)/dT
-            // (documented model property, see NOTES_thermodynamic_consistency
-            // .md), which is O(0.1 J/kg/K) at 1 atm -- inside this tolerance.
-            CHECK(std::abs(dhdT / cp - 1) < 1e-4);
-            CHECK(std::abs(dsdT / (cp / probe.T) - 1) < 1e-4);
+            // cp includes the pressure term of h (#3577), so the match is
+            // limited only by the finite difference.
+            CHECK(std::abs(dhdT / cp - 1) < 1e-7);
+            CHECK(std::abs(dsdT / (cp / probe.T) - 1) < 1e-7);
         }
     }
     SECTION("Runtime addition of an incompressible fluid via add_fluids_as_JSON (#2384)") {
@@ -7912,19 +9171,22 @@ TEST_CASE("INCOMP Chebyshev caloric fits: values, consistency and integrals", "[
         CHECK(std::abs(CoolProp::PropsSI("D", "T", 320.0, "P", p, fluid) - 1000.0) < 1e-9);
         CHECK(std::abs(CoolProp::PropsSI("D", "T", 360.0, "P", p, fluid) - 995.0) < 1e-9);
         CHECK(std::abs(CoolProp::PropsSI("C", "T", 320.0, "P", p, fluid) - 2000.0) < 1e-9);
-        // constant-cp enthalpy difference is exactly cp*dT (pressure terms
-        // cancel only in the T-part; keep p identical between the states)
+        // cp = c - (p - 1 atm) T d2v/dT2 (#3577); at T=320 rho = 1000 and
+        // drho/dT = -5/40, d2rho/dT2 = 0, so d2v/dT2 = 2 (drho/dT)^2 / rho^3
+        const double d2vdT2_m3_kgK2 = 2 * 0.125 * 0.125 / 1e9;
+        const double p_high_Pa = 1e7;
+        CHECK(std::abs(CoolProp::PropsSI("C", "T", 320.0, "P", p_high_Pa, fluid) - (2000.0 - (p_high_Pa - p) * 320.0 * d2vdT2_m3_kgK2)) < 1e-9);
+        CHECK(std::abs(CoolProp::PropsSI("O", "T", 320.0, "P", p_high_Pa, fluid) - 2000.0) < 1e-9);
+        // constant-cp enthalpy difference is exactly cp*dT: at 1 atm, the
+        // pressure of the data, the pressure term of h is zero (#3577)
         const double h1 = CoolProp::PropsSI("Hmass", "T", 300.0, "P", p, fluid);
         const double h2 = CoolProp::PropsSI("Hmass", "T", 340.0, "P", p, fluid);
-        const double drho_term =
-          p * (1.0 / CoolProp::PropsSI("D", "T", 340.0, "P", p, fluid) - 1.0 / CoolProp::PropsSI("D", "T", 300.0, "P", p, fluid));
         CAPTURE(h2 - h1);
-        // T-part: 2000 * 40 = 80000 J/kg; pressure part is small but nonzero
-        CHECK(std::abs((h2 - h1) - 80000.0) < std::abs(drho_term) * 40 + 5.0);
-        // and s(T2)-s(T1) = cp*ln(T2/T1) for constant cp (T-part)
+        CHECK(std::abs((h2 - h1) - 80000.0) < 1e-6);
+        // and s(T2)-s(T1) = cp*ln(T2/T1) for constant cp, again exact at 1 atm
         const double s1 = CoolProp::PropsSI("Smass", "T", 300.0, "P", p, fluid);
         const double s2 = CoolProp::PropsSI("Smass", "T", 340.0, "P", p, fluid);
-        CHECK(std::abs((s2 - s1) - 2000.0 * std::log(340.0 / 300.0)) < 0.5);
+        CHECK(std::abs((s2 - s1) - 2000.0 * std::log(340.0 / 300.0)) < 1e-9);
 
         // Re-adding the same name replaces the fluid in place: the fluid list
         // must not grow a duplicate entry, and the new definition must win.
@@ -7999,6 +9261,632 @@ TEST_CASE("INCOMP Chebyshev caloric fits: values, consistency and integrals", "[
         CHECK_NOTHROW(CoolProp::add_fluids_as_JSON("INCOMP", wide_range));
     }
 }
+
+TEST_CASE("INCOMP cp is the slope of h and s at constant p (#3577)", "[INCOMP][3577]") {
+    // h and s carry a pressure term from the density fit, taken from the
+    // pressure of the data (1 atm), so cp = dh/dT|p = c - (p - 1 atm) T d2v/dT2.
+    // cp, T ds/dT|p and the partial derivatives must all agree with finite
+    // differences of h and s, at any pressure and for both kinds of fit.
+    struct Probe
+    {
+        std::string name;
+        double x;  // mass fraction, 0 for a pure fluid
+        double T_K;
+    };
+    for (bool chebyshev : {true, false}) {
+        const ChebyshevCaloricSetting setting(chebyshev);
+        for (const Probe& probe : {Probe{"Water", 0.0, 320.0}, Probe{"MEG", 0.35, 300.0}, Probe{"LiBr", 0.4, 320.0}}) {
+            for (double p_Pa : {101325.0, 1e5, 1e6, 1e7}) {
+                CAPTURE(chebyshev, probe.name, probe.x, probe.T_K, p_Pa);
+                const std::string fluid = "INCOMP::" + probe.name + (probe.x > 0 ? "[" + std::to_string(probe.x) + "]" : "");
+                const double T = probe.T_K;
+                const double dT_K = 0.01;
+                auto prop = [&](const char* out, double T_K) { return CoolProp::PropsSI(out, "T", T_K, "P", p_Pa, fluid); };
+                const double cp = prop("C", T);
+                const double dhdT = (prop("Hmass", T + dT_K) - prop("Hmass", T - dT_K)) / (2 * dT_K);
+                const double dsdT = (prop("Smass", T + dT_K) - prop("Smass", T - dT_K)) / (2 * dT_K);
+                CAPTURE(cp, dhdT, dsdT);
+                CHECK(std::abs(dhdT / cp - 1) < 1e-7);
+                CHECK(std::abs(T * dsdT / cp - 1) < 1e-7);
+
+                // Cvmass stays the fitted c, which does not depend on pressure;
+                // cp - c is the pressure term -(p - 1 atm) T d2v/dT2.
+                const double c = prop("O", T);
+                CHECK(c == CoolProp::PropsSI("O", "T", T, "P", 1e5, fluid));
+                if (p_Pa == 101325.0) CHECK(cp == c);
+                const double dT2_K = 0.5;
+                const double d2vdT2 = (1 / prop("D", T + dT2_K) - 2 / prop("D", T) + 1 / prop("D", T - dT2_K)) / (dT2_K * dT2_K);
+                CAPTURE(c, d2vdT2);
+                const double dcp_expected = -(p_Pa - 101325.0) * T * d2vdT2;
+                CHECK(std::abs((cp - c) - dcp_expected) < 1e-3 * std::abs(dcp_expected) + 1e-9 * cp);
+
+                // The partial derivatives at constant p use the same slope
+                std::unique_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory("INCOMP", probe.name));
+                if (probe.x > 0) AS->set_mass_fractions(std::vector<CoolPropDbl>(1, probe.x));
+                AS->update(CoolProp::PT_INPUTS, p_Pa, T);
+                CHECK(AS->cpmass() == Catch::Approx(cp).epsilon(1e-14));
+                CHECK(AS->first_partial_deriv(CoolProp::iHmass, CoolProp::iT, CoolProp::iP) == Catch::Approx(cp).epsilon(1e-14));
+                CHECK(T * AS->first_partial_deriv(CoolProp::iSmass, CoolProp::iT, CoolProp::iP) == Catch::Approx(cp).epsilon(1e-14));
+                const double drhodT = AS->first_partial_deriv(CoolProp::iDmass, CoolProp::iT, CoolProp::iP);
+                CHECK(AS->first_partial_deriv(CoolProp::iDmass, CoolProp::iHmass, CoolProp::iP) == Catch::Approx(drhodT / cp).epsilon(1e-14));
+                CHECK(AS->first_partial_deriv(CoolProp::iDmass, CoolProp::iSmass, CoolProp::iP) == Catch::Approx(drhodT * T / cp).epsilon(1e-14));
+            }
+        }
+    }
+}
+
+TEST_CASE("INCOMP::Air at 1 atm has cp = c and a monotonic enthalpy (#3577)", "[INCOMP][3577]") {
+    // Air's density fit of a gas has a d2v/dT2 that is fit artefact. Taken from
+    // p = 0, the pressure term made cp negative near Tmax and h non-monotonic
+    // at 1 atm, the pressure of its data. From 1 atm, cp is the fitted c there.
+    const std::string fluid = "INCOMP::Air";
+    const double p_Pa = 101325.0;
+    const double T_min_K = CoolProp::PropsSI("Tmin", "T", 0, "P", 0, fluid);
+    const double T_max_K = CoolProp::PropsSI("Tmax", "T", 0, "P", 0, fluid);
+    for (int i = 0; i <= 50; ++i) {
+        const double T = T_min_K + 0.001 + (T_max_K - T_min_K - 0.002) * i / 50.0;
+        CAPTURE(T);
+        const double cp = CoolProp::PropsSI("C", "T", T, "P", p_Pa, fluid);
+        CHECK(cp == CoolProp::PropsSI("O", "T", T, "P", p_Pa, fluid));
+        CHECK(cp > 900.0);
+        const double h = CoolProp::PropsSI("Hmass", "T", T, "P", p_Pa, fluid);
+        CHECK(CoolProp::PropsSI("T", "Hmass", h, "P", p_Pa, fluid) == Catch::Approx(T).margin(1e-6));
+    }
+}
+
+TEST_CASE("INCOMP fit types the full evaluation rejects are rejected by a state too", "[INCOMP]") {
+    // A state reduces its fits to the composition once. A fit type that the
+    // full evaluation does not support (an exppolynomial heat capacity, a
+    // Chebyshev viscosity or conductivity) must not return a value through
+    // that reduced path; it has to raise the same error as without it.
+    const std::string fluid = R"([{"name": "CatchRuntimeUnsupportedFitTypes", "description": "x", "reference": "x",
+        "Tmin": 280.0, "Tmax": 360.0, "TminPsat": 360.0, "xid": "pure",
+        "density":            {"type": "polynomial", "coeffs": [[1000.0]]},
+        "specific_heat":      {"type": "exppolynomial", "coeffs": [[7.6]]},
+        "density_cheb":       {"type": "chebyshev", "Trange": [280.0, 360.0], "xbase": 0.0, "coeffs": [[1000.0]]},
+        "specific_heat_cheb": {"type": "chebyshev", "Trange": [280.0, 360.0], "xbase": 0.0, "coeffs": [[2000.0]]},
+        "viscosity":          {"type": "chebyshev", "Trange": [280.0, 360.0], "xbase": 0.0, "coeffs": [[0.001]]},
+        "conductivity":       {"type": "chebyshev", "Trange": [280.0, 360.0], "xbase": 0.0, "coeffs": [[0.5]]}
+    }])";
+    REQUIRE_NOTHROW(CoolProp::add_fluids_as_JSON("INCOMP", fluid));
+    {
+        ChebyshevCaloricSetting classic(false);
+        std::shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory("INCOMP", "CatchRuntimeUnsupportedFitTypes"));
+        AS->update(CoolProp::PT_INPUTS, 1e5, 320.0);
+        CHECK(AS->rhomass() == Catch::Approx(1000.0));
+        CHECK_THROWS(AS->cpmass());
+    }
+    ChebyshevCaloricSetting chebyshev(true);
+    std::shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory("INCOMP", "CatchRuntimeUnsupportedFitTypes"));
+    AS->update(CoolProp::PT_INPUTS, 1e5, 320.0);
+    CHECK(AS->cpmass() == Catch::Approx(2000.0));
+    CHECK_THROWS(AS->viscosity());
+    CHECK_THROWS(AS->conductivity());
+}
+
+TEST_CASE("INCOMP rejects a saturation pressure fit psat() cannot evaluate", "[INCOMP]") {
+    // A Chebyshev saturation_pressure parses, but psat() has no Chebyshev case:
+    // the fluid must not load, rather than fail later on every state.
+    const std::string fluid = R"([{"name": "CatchRuntimeChebPsatFluid", "description": "x", "reference": "x",
+        "Tmin": 280.0, "Tmax": 400.0, "TminPsat": 300.0, "xid": "pure",
+        "density_cheb":       {"type": "chebyshev", "Trange": [280.0, 400.0], "xbase": 0.0, "coeffs": [[1000.0]]},
+        "specific_heat_cheb": {"type": "chebyshev", "Trange": [280.0, 400.0], "xbase": 0.0, "coeffs": [[2000.0]]},
+        "saturation_pressure": {"type": "chebyshev", "Trange": [280.0, 400.0], "xbase": 0.0, "coeffs": [[1000.0]]}
+    }])";
+    CHECK_THROWS_WITH(CoolProp::add_fluids_as_JSON("INCOMP", fluid), Catch::Matchers::ContainsSubstring("psat() cannot evaluate"));
+}
+
+TEST_CASE("INCOMP liquid limit at the boiling point is consistent", "[INCOMP]") {
+    // psat = 0.001 T Pa rises slowly, so a pressure difference far below 1 Pa
+    // is still a large temperature difference: T_sat = 1000 p exactly.
+    const std::string fluid = R"([{"name": "CatchRuntimeSlowPsatFluid", "description": "x", "reference": "x",
+        "Tmin": 280.0, "Tmax": 400.0, "TminPsat": 300.0, "xid": "pure",
+        "density_cheb":       {"type": "chebyshev", "Trange": [280.0, 400.0], "xbase": 0.0, "coeffs": [[1000.0]]},
+        "specific_heat_cheb": {"type": "chebyshev", "Trange": [280.0, 400.0], "xbase": 0.0, "coeffs": [[2000.0]]},
+        "saturation_pressure": {"type": "polynomial", "coeffs": [[0.0], [0.001]]}
+    }])";
+    REQUIRE_NOTHROW(CoolProp::add_fluids_as_JSON("INCOMP", fluid));
+    CoolProp::IncompressibleFluid& f = CoolProp::get_incompressible_fluid("CatchRuntimeSlowPsatFluid");
+    const double m = f.saturationMargin();
+    REQUIRE(f.psat(350.0, 0.0) == Catch::Approx(0.35).epsilon(1e-14));
+    SECTION("TmaxAt solves for temperature, not for a small pressure difference") {
+        // T_sat = 399.99996 K, but psat(Tmax) - p is only 4e-8 Pa
+        const double p = 0.4 - 4e-8;
+        const double T_hi = f.TmaxAt(p, 0.0);
+        CHECK(T_hi < 400.0);
+        CHECK(T_hi - 1000.0 * p > 0.0);
+        CHECK(T_hi - 1000.0 * p < m);
+        CHECK_NOTHROW(f.checkTPX(T_hi, p, 0.0));
+    }
+    SECTION("TmaxAt at zero pressure, with a psat fit that crosses zero") {
+        // psat = 0.001 (T - 310) Pa: boils at 310 K at p = 0
+        const std::string crossing = R"([{"name": "CatchRuntimeZeroPsatFluid", "description": "x", "reference": "x",
+            "Tmin": 280.0, "Tmax": 400.0, "TminPsat": 300.0, "xid": "pure",
+            "density_cheb":       {"type": "chebyshev", "Trange": [280.0, 400.0], "xbase": 0.0, "coeffs": [[1000.0]]},
+            "specific_heat_cheb": {"type": "chebyshev", "Trange": [280.0, 400.0], "xbase": 0.0, "coeffs": [[2000.0]]},
+            "saturation_pressure": {"type": "polynomial", "coeffs": [[-0.31], [0.001]]}
+        }])";
+        REQUIRE_NOTHROW(CoolProp::add_fluids_as_JSON("INCOMP", crossing));
+        CoolProp::IncompressibleFluid& z = CoolProp::get_incompressible_fluid("CatchRuntimeZeroPsatFluid");
+        double T_hi = NAN;
+        CHECK_NOTHROW(T_hi = z.TmaxAt(0.0, 0.0));
+        CHECK(T_hi == Catch::Approx(310.0).margin(1e-5));
+    }
+    SECTION("A boiling point less than one margin above TminPsat") {
+        const double p = 0.001 * (300.0 + 0.3 * m);
+        CHECK_NOTHROW(f.checkTPX(f.TmaxAt(p, 0.0), p, 0.0));
+        // and states there flash back, at saturation and within the margin
+        std::shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory("INCOMP", "CatchRuntimeSlowPsatFluid"));
+        for (const double fraction : {0.0, 0.3, 0.9}) {
+            CAPTURE(fraction);
+            const double T = 300.0 + fraction * m;
+            AS->update(CoolProp::PT_INPUTS, p, T);
+            const double h = AS->hmass(), s = AS->smass();
+            CHECK_NOTHROW(AS->update(CoolProp::HmassP_INPUTS, h, p));
+            CHECK(std::abs(AS->T() - T) < 1e-9);
+            CHECK_NOTHROW(AS->update(CoolProp::PSmass_INPUTS, p, s));
+            CHECK(std::abs(AS->T() - T) < 1e-9);
+        }
+    }
+    SECTION("A density that only a state within the margin reaches") {
+        // The density turns over at 360 K, so over the full range [280, 400]
+        // the residual has the same sign at both ends: only the second pass,
+        // bracketed at the boiling point, can find the root just above 350 K.
+        const std::string turning = R"([{"name": "CatchRuntimeTurningRhoFluid", "description": "x", "reference": "x",
+            "Tmin": 280.0, "Tmax": 400.0, "TminPsat": 300.0, "xid": "pure",
+            "density":       {"type": "polynomial", "coeffs": [[-119600.0], [720.0], [-1.0]]},
+            "specific_heat": {"type": "polynomial", "coeffs": [[2000.0]]},
+            "saturation_pressure": {"type": "polynomial", "coeffs": [[0.0], [0.001]]}
+        }])";
+        REQUIRE_NOTHROW(CoolProp::add_fluids_as_JSON("INCOMP", turning));
+        CoolProp::IncompressibleFluid& t = CoolProp::get_incompressible_fluid("CatchRuntimeTurningRhoFluid");
+        const double p = 0.35;  // T_sat = 350 K
+        REQUIRE(t.rho(360.0, p, 0.0, false) == Catch::Approx(10000.0));
+        for (const double fraction : {0.0, 0.5, 0.9, 0.99}) {
+            CAPTURE(fraction);
+            const double T = 350.0 + fraction * m;
+            double T_back = NAN;
+            CHECK_NOTHROW(T_back = t.T_rho(t.rho(T, p, 0.0, false), p, 0.0, false));
+            CHECK(std::abs(T_back - T) < 1e-9);
+        }
+        // Beyond the margin there is no liquid state with that density: no
+        // pass finds a root, so the solver's own error is reported
+        CHECK_THROWS_WITH(t.T_rho(t.rho(350.0 + 3 * m, p, 0.0, false), p, 0.0, false), Catch::Matchers::ContainsSubstring("do not bracket"));
+    }
+    SECTION("A density that only a state within the margin above TminPsat reaches") {
+        // At p = 0.299 Pa the liquid already boils just above TminPsat = 300 K,
+        // and the density turns over at 310 K, so the full range has no sign
+        // change: only the second pass can find a root just above 300 K.
+        const std::string turning = R"([{"name": "CatchRuntimeTurningRhoLowFluid", "description": "x", "reference": "x",
+            "Tmin": 280.0, "Tmax": 400.0, "TminPsat": 300.0, "xid": "pure",
+            "density":       {"type": "polynomial", "coeffs": [[-86100.0], [620.0], [-1.0]]},
+            "specific_heat": {"type": "polynomial", "coeffs": [[2000.0]]},
+            "saturation_pressure": {"type": "polynomial", "coeffs": [[0.0], [0.001]]}
+        }])";
+        REQUIRE_NOTHROW(CoolProp::add_fluids_as_JSON("INCOMP", turning));
+        CoolProp::IncompressibleFluid& t = CoolProp::get_incompressible_fluid("CatchRuntimeTurningRhoLowFluid");
+        const double p = 0.299;
+        REQUIRE(t.rho(310.0, p, 0.0, false) == Catch::Approx(10000.0));
+        for (const double fraction : {0.3, 0.9, 0.99}) {
+            CAPTURE(fraction);
+            const double T = 300.0 + fraction * m;
+            CHECK_NOTHROW(t.checkTPX(T, p, 0.0));
+            double T_back = NAN;
+            CHECK_NOTHROW(T_back = t.T_rho(t.rho(T, p, 0.0, false), p, 0.0, false));
+            CHECK(std::abs(T_back - T) < 1e-9);
+        }
+    }
+    SECTION("A state accepted within the margin can be flashed back") {
+        const double p = 0.35;  // T_sat = 350 K
+        std::shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory("INCOMP", "CatchRuntimeSlowPsatFluid"));
+        for (const double fraction : {0.0, 0.5, 0.9}) {
+            CAPTURE(fraction);
+            const double T = 350.0 + fraction * m;
+            AS->update(CoolProp::PT_INPUTS, p, T);  // accepted by checkP
+            const double h = AS->hmass(), s = AS->smass();
+            CHECK_NOTHROW(AS->update(CoolProp::HmassP_INPUTS, h, p));
+            CHECK(std::abs(AS->T() - T) < 1e-9);
+            CHECK_NOTHROW(AS->update(CoolProp::PSmass_INPUTS, p, s));
+            CHECK(std::abs(AS->T() - T) < 1e-9);
+        }
+        // Beyond the margin the state boils
+        CHECK_THROWS(AS->update(CoolProp::PT_INPUTS, p, 350.0 + 2 * m));
+    }
+}
+
+TEST_CASE("INCOMP state sees a fluid replaced at runtime", "[INCOMP]") {
+    // A state keeps the fits of its fluid with the composition put in. When
+    // add_fluids_as_JSON replaces that fluid in place, the state must use the
+    // new data on its next update, not the reduced fits of the old one.
+    // Both density and heat capacity change, so the reference enthalpy and
+    // the reference entropy both move with the replacement.
+    auto definition = [](double rho, double cp) {
+        return std::string(R"([{"name": "CatchRuntimeReplacedFluid", "description": "replaced at runtime", "reference": "none",
+            "Tmin": 280.0, "Tmax": 360.0, "TminPsat": 360.0, "xid": "pure",
+            "density_cheb": {"type": "chebyshev", "Trange": [280.0, 360.0], "xbase": 0.0, "coeffs": [[)")
+               + std::to_string(rho) + R"(]]},
+            "specific_heat_cheb": {"type": "chebyshev", "Trange": [280.0, 360.0], "xbase": 0.0, "coeffs": [[)"
+               + std::to_string(cp) + R"(]]}}])";
+    };
+    REQUIRE_NOTHROW(CoolProp::add_fluids_as_JSON("INCOMP", definition(1000.0, 2000.0)));
+    std::shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory("INCOMP", "CatchRuntimeReplacedFluid"));
+    AS->update(CoolProp::PT_INPUTS, 1e5, 320.0);
+    CHECK(AS->rhomass() == Catch::Approx(1000.0).epsilon(1e-14));
+    AS->update(CoolProp::PT_INPUTS, 101325.0, 293.15);  // caches the reference values
+    CHECK(std::abs(AS->hmass()) < 1e-9);
+    CHECK(std::abs(AS->smass()) < 1e-12);
+    REQUIRE_NOTHROW(CoolProp::add_fluids_as_JSON("INCOMP", definition(900.0, 2500.0)));
+    AS->update(CoolProp::PT_INPUTS, 1e5, 320.0);
+    CHECK(AS->rhomass() == Catch::Approx(900.0).epsilon(1e-14));
+    // The reference values move with the data too: h = s = 0 at 293.15 K and
+    // 1 atm with the new data. Entropy is read first: reading enthalpy
+    // refreshes both reference values, which would hide a stale entropy one.
+    AS->update(CoolProp::PT_INPUTS, 101325.0, 293.15);
+    CHECK(std::abs(AS->smass()) < 1e-12);
+    CHECK(std::abs(AS->hmass()) < 1e-9);
+}
+
+TEST_CASE("INCOMP PS and HP flash round trip on the classic fits", "[INCOMP]") {
+    // Smoke test only: grid targets s(T) converge within 15 iterations even with the old absolute Brent tolerance, so it does not guard the 1e-12*Tmax fix.
+    const ChebyshevCaloricSetting classic(false);
+    const double p = 101325.0;
+    // Tlow keeps MEA at x = 0 above its freezing point (273.1 K); IcePG has no freezing fit.
+    struct Case
+    {
+        std::string name;
+        double x, Tlow;
+    };
+    for (const auto& [name, x, Tlow] : std::vector<Case>{{"MEA", 0.0, 274.0}, {"IcePG", 0.2, 230.5}}) {
+        std::shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory("INCOMP", name));
+        AS->set_mass_fractions(std::vector<double>{x});
+        const double Tmin = Tlow, Tmax = AS->Tmax() - 0.5;
+        for (int i = 0; i <= 400; ++i) {
+            const double T = Tmin + (Tmax - Tmin) * i / 400.0;
+            CAPTURE(name, x, T);
+            AS->update(CoolProp::PT_INPUTS, p, T);
+            const double s = AS->smass();
+            const double h = AS->hmass();
+            AS->update(CoolProp::PSmass_INPUTS, p, s);
+            CHECK(std::abs(AS->T() - T) < 1e-6);
+            AS->update(CoolProp::HmassP_INPUTS, h, p);
+            CHECK(std::abs(AS->T() - T) < 1e-6);
+        }
+    }
+}
+
+TEST_CASE("INCOMP classic and Chebyshev caloric fits are selectable at runtime", "[INCOMP]") {
+    const double p = 101325.0;
+    SECTION("Precomputed polynomial matrices match the per-call Polynomial2DFrac evaluation") {
+        // A classic-only solution with a 2D density and specific heat. The
+        // derivative and integrals are now evaluated from matrices built in
+        // validate(); the reference is the old per-call path through
+        // Polynomial2DFrac, on the very same coefficients. Run with a nonzero
+        // Tbase (the ln(T) term mixes every power of (T - Tbase)) and with
+        // Tbase == 0 (the case Polynomial2DFrac::integral special-cases).
+        const Eigen::MatrixXd C_rho = (Eigen::MatrixXd(3, 2) << 1050.0, -40.0, -0.6, 0.3, -2.5e-3, 1.0e-3).finished();
+        const Eigen::MatrixXd C_cp =
+          (Eigen::MatrixXd(4, 3) << 3600.0, 900.0, -150.0, 2.1, -1.5, 0.4, 4.0e-3, 2.0e-3, -1.0e-3, -3.0e-5, 1.0e-5, 2.0e-6).finished();
+        auto matrix_rows = [](const Eigen::MatrixXd& M) {
+            std::vector<std::vector<double>> rows(M.rows(), std::vector<double>(M.cols()));
+            for (Eigen::Index i = 0; i < M.rows(); ++i) {
+                for (Eigen::Index j = 0; j < M.cols(); ++j) {
+                    rows[i][j] = M(i, j);
+                }
+            }
+            return rows;
+        };
+        for (const double Tbase : {300.0, 0.0}) {
+            CAPTURE(Tbase);
+            const double xbase = 0.2;
+            const std::string name = std::string("CatchRuntimeClassicFluid") + (Tbase > 0 ? "A" : "B");
+            const nlohmann::json definition = {{"name", name},
+                                               {"description", "x"},
+                                               {"reference", "x"},
+                                               {"Tmin", 250.0},
+                                               {"Tmax", 350.0},
+                                               {"TminPsat", 350.0},
+                                               {"xid", "mass"},
+                                               {"xmin", 0.0},
+                                               {"xmax", 0.5},
+                                               {"Tbase", Tbase},
+                                               {"xbase", xbase},
+                                               {"density", {{"type", "polynomial"}, {"coeffs", matrix_rows(C_rho)}}},
+                                               {"specific_heat", {{"type", "polynomial"}, {"coeffs", matrix_rows(C_cp)}}}};
+            const std::string json = nlohmann::json::array({definition}).dump();
+            REQUIRE_NOTHROW(CoolProp::add_fluids_as_JSON("INCOMP", json));
+            CoolProp::IncompressibleFluid& fluid = CoolProp::get_incompressible_fluid(name);
+            CoolProp::Polynomial2DFrac poly;
+            const double T_ref = 280.0;
+            for (const double T : {255.0, 300.0, 333.3, 349.0}) {
+                for (const double x : {0.0, 0.2, 0.45}) {
+                    CAPTURE(T);
+                    CAPTURE(x);
+                    const double drho = fluid.drhodTatPx(T, p, x, false);
+                    const double drho_reference = poly.derivative(C_rho, T, x, 0, 0, 0, Tbase, xbase);
+                    CHECK(std::abs(drho - drho_reference) <= 1e-12 * std::max(1.0, std::abs(drho_reference)));
+                    // The integrals are indefinite, and the two paths may use
+                    // different integration constants, so compare differences
+                    // from a common reference temperature, as the backend does.
+                    const double dh = fluid.dhdTatPxdT(T, p, x, false) - fluid.dhdTatPxdT(T_ref, p, x, false);
+                    const double dh_reference =
+                      poly.integral(C_cp, T, x, 0, 0, 0, Tbase, xbase) - poly.integral(C_cp, T_ref, x, 0, 0, 0, Tbase, xbase);
+                    CHECK(std::abs(dh - dh_reference) <= 1e-10 * std::max(1.0, std::abs(dh_reference)));
+                    const double ds = fluid.dsdTatPxdT(T, p, x, false) - fluid.dsdTatPxdT(T_ref, p, x, false);
+                    const double ds_reference =
+                      poly.integral(C_cp, T, x, 0, -1, 0, Tbase, xbase) - poly.integral(C_cp, T_ref, x, 0, -1, 0, Tbase, xbase);
+                    CAPTURE(ds);
+                    CAPTURE(ds_reference);
+                    CHECK(std::abs(ds - ds_reference) <= 1e-9 * std::max(1.0, std::abs(ds_reference)));
+                }
+            }
+        }
+    }
+    SECTION("The setting picks the fit; each state keeps the choice it was created with") {
+        // Constant fits that differ between the two kinds, so every value
+        // tells which fit produced it.
+        const std::string json = R"([{
+            "name": "CatchRuntimeSelectableFluid", "description": "x", "reference": "x",
+            "Tmin": 280.0, "Tmax": 360.0, "TminPsat": 360.0, "xid": "pure",
+            "density":            {"type": "polynomial", "coeffs": [[1000.0]]},
+            "specific_heat":      {"type": "polynomial", "coeffs": [[2000.0]]},
+            "density_cheb":       {"type": "chebyshev", "Trange": [280.0, 360.0], "xbase": 0.0, "coeffs": [[900.0]]},
+            "specific_heat_cheb": {"type": "chebyshev", "Trange": [280.0, 360.0], "xbase": 0.0, "coeffs": [[4000.0]]}
+        }])";
+        REQUIRE_NOTHROW(CoolProp::add_fluids_as_JSON("INCOMP", json));
+        const std::string fluid = "INCOMP::CatchRuntimeSelectableFluid";
+        {
+            const ChebyshevCaloricSetting setting(true);
+            CHECK(CoolProp::PropsSI("D", "T", 320.0, "P", p, fluid) == Catch::Approx(900.0).epsilon(1e-12));
+            CHECK(CoolProp::PropsSI("C", "T", 320.0, "P", p, fluid) == Catch::Approx(4000.0).epsilon(1e-12));
+        }
+        {
+            const ChebyshevCaloricSetting setting(false);
+            CHECK(CoolProp::PropsSI("D", "T", 320.0, "P", p, fluid) == Catch::Approx(1000.0).epsilon(1e-12));
+            CHECK(CoolProp::PropsSI("C", "T", 320.0, "P", p, fluid) == Catch::Approx(2000.0).epsilon(1e-12));
+        }
+
+        // A state reads the setting once, when it is created. With constant
+        // density the pressure terms of h cancel between two temperatures,
+        // so h(340) - h(300) is exactly cp * 40 K for the fit in use.
+        auto dh_over_40K = [&](CoolProp::AbstractState& state) {
+            state.update(CoolProp::PT_INPUTS, p, 300.0);
+            const double h1 = state.hmass();
+            state.update(CoolProp::PT_INPUTS, p, 340.0);
+            return state.hmass() - h1;
+        };
+        std::unique_ptr<CoolProp::AbstractState> chebyshev_state;
+        {
+            const ChebyshevCaloricSetting setting(true);
+            chebyshev_state.reset(CoolProp::AbstractState::factory("INCOMP", "CatchRuntimeSelectableFluid"));
+        }
+        {
+            const ChebyshevCaloricSetting setting(false);
+            std::unique_ptr<CoolProp::AbstractState> classic_state(CoolProp::AbstractState::factory("INCOMP", "CatchRuntimeSelectableFluid"));
+            // Created under true, so still Chebyshev after the switch
+            chebyshev_state->update(CoolProp::PT_INPUTS, p, 320.0);
+            CHECK(chebyshev_state->rhomass() == Catch::Approx(900.0).epsilon(1e-12));
+            CHECK(dh_over_40K(*chebyshev_state) == Catch::Approx(4000.0 * 40.0).epsilon(1e-12));
+            classic_state->update(CoolProp::PT_INPUTS, p, 320.0);
+            CHECK(classic_state->rhomass() == Catch::Approx(1000.0).epsilon(1e-12));
+            CHECK(dh_over_40K(*classic_state) == Catch::Approx(2000.0 * 40.0).epsilon(1e-12));
+            // s(340) - s(300) = cp ln(340/300) for constant cp and density
+            classic_state->update(CoolProp::PT_INPUTS, p, 300.0);
+            const double s1 = classic_state->smass();
+            classic_state->update(CoolProp::PT_INPUTS, p, 340.0);
+            CHECK(classic_state->smass() - s1 == Catch::Approx(2000.0 * std::log(340.0 / 300.0)).epsilon(1e-10));
+        }
+
+        // The JSON configuration route reaches the same setting
+        {
+            const ChebyshevCaloricSetting setting(true);
+            CoolProp::set_config_as_json_string(R"({"INCOMP_PREFER_CHEBYSHEV_CALORIC": false})");
+            CHECK_FALSE(CoolProp::get_config_bool(INCOMP_PREFER_CHEBYSHEV_CALORIC));
+            CHECK(CoolProp::PropsSI("D", "T", 320.0, "P", p, fluid) == Catch::Approx(1000.0).epsilon(1e-12));
+        }
+    }
+    SECTION("A fluid with only one kind of fit uses it whatever the setting") {
+        const std::string json = R"([{
+            "name": "CatchRuntimeChebyshevOnlyFluid", "description": "x", "reference": "x",
+            "Tmin": 280.0, "Tmax": 360.0, "TminPsat": 360.0, "xid": "pure",
+            "density_cheb":       {"type": "chebyshev", "Trange": [280.0, 360.0], "xbase": 0.0, "coeffs": [[900.0]]},
+            "specific_heat_cheb": {"type": "chebyshev", "Trange": [280.0, 360.0], "xbase": 0.0, "coeffs": [[4000.0]]}
+        }, {
+            "name": "CatchRuntimeClassicOnlyFluid", "description": "x", "reference": "x",
+            "Tmin": 280.0, "Tmax": 360.0, "TminPsat": 360.0, "xid": "pure",
+            "density":       {"type": "polynomial", "coeffs": [[1000.0]]},
+            "specific_heat": {"type": "polynomial", "coeffs": [[2000.0]]}
+        }])";
+        REQUIRE_NOTHROW(CoolProp::add_fluids_as_JSON("INCOMP", json));
+        for (const bool chebyshev : {true, false}) {
+            CAPTURE(chebyshev);
+            const ChebyshevCaloricSetting setting(chebyshev);
+            CHECK(CoolProp::PropsSI("D", "T", 320.0, "P", p, "INCOMP::CatchRuntimeChebyshevOnlyFluid") == Catch::Approx(900.0).epsilon(1e-12));
+            CHECK(CoolProp::PropsSI("D", "T", 320.0, "P", p, "INCOMP::CatchRuntimeClassicOnlyFluid") == Catch::Approx(1000.0).epsilon(1e-12));
+        }
+    }
+    SECTION("Load-time checks on the classic and Chebyshev fits") {
+        // The classification decides which name list the fluid is filed
+        // under, once; it must not depend on the setting. The message is
+        // asserted so the check cannot pass on an unrelated load error.
+        const std::string json = R"([{
+            "name": "CatchRuntimeMismatchedFluid", "description": "x", "reference": "x",
+            "Tmin": 280.0, "Tmax": 360.0, "TminPsat": 360.0, "xid": "mass", "xmin": 0.0, "xmax": 0.5,
+            "density":            {"type": "polynomial", "coeffs": [[1000.0, 1.0]]},
+            "specific_heat":      {"type": "polynomial", "coeffs": [[2000.0, 1.0]]},
+            "density_cheb":       {"type": "chebyshev", "Trange": [280.0, 360.0], "xbase": 0.0, "coeffs": [[900.0]]},
+            "specific_heat_cheb": {"type": "chebyshev", "Trange": [280.0, 360.0], "xbase": 0.0, "coeffs": [[4000.0]]}
+        }])";
+        CHECK_THROWS_WITH(CoolProp::add_fluids_as_JSON("INCOMP", json), Catch::Matchers::ContainsSubstring("disagree on whether the fluid is pure"));
+
+        // A classic entry with an unknown type must not be dropped silently
+        const std::string bad_type = R"([{
+            "name": "CatchRuntimeBadTypeFluid", "description": "x", "reference": "x",
+            "Tmin": 280.0, "Tmax": 360.0, "TminPsat": 360.0, "xid": "pure",
+            "density":            {"type": "polynomal", "coeffs": [[1000.0]]},
+            "specific_heat":      {"type": "polynomial", "coeffs": [[2000.0]]},
+            "density_cheb":       {"type": "chebyshev", "Trange": [280.0, 360.0], "xbase": 0.0, "coeffs": [[900.0]]},
+            "specific_heat_cheb": {"type": "chebyshev", "Trange": [280.0, 360.0], "xbase": 0.0, "coeffs": [[4000.0]]}
+        }])";
+        CHECK_THROWS_WITH(CoolProp::add_fluids_as_JSON("INCOMP", bad_type), Catch::Matchers::ContainsSubstring("[density] exists but its type"));
+
+        // A Chebyshev fit under the classic name next to a separate Chebyshev
+        // entry would make the setting at false evaluate a Chebyshev fit as
+        // the "classic" one, so it must be rejected.
+        const std::string chebyshev_twice = R"([{
+            "name": "CatchRuntimeChebyshevTwiceFluid", "description": "x", "reference": "x",
+            "Tmin": 280.0, "Tmax": 360.0, "TminPsat": 360.0, "xid": "pure",
+            "density":            {"type": "chebyshev", "Trange": [280.0, 360.0], "xbase": 0.0, "coeffs": [[1000.0]]},
+            "specific_heat":      {"type": "polynomial", "coeffs": [[2000.0]]},
+            "density_cheb":       {"type": "chebyshev", "Trange": [280.0, 360.0], "xbase": 0.0, "coeffs": [[900.0]]},
+            "specific_heat_cheb": {"type": "chebyshev", "Trange": [280.0, 360.0], "xbase": 0.0, "coeffs": [[4000.0]]}
+        }])";
+        CHECK_THROWS_WITH(CoolProp::add_fluids_as_JSON("INCOMP", chebyshev_twice),
+                          Catch::Matchers::ContainsSubstring("in both the classic and the Chebyshev slot"));
+
+        // ...but a Chebyshev fit under the classic name alone still loads, and
+        // does not count as a classic fit.
+        const std::string chebyshev_as_classic = R"([{
+            "name": "CatchRuntimeChebyshevAsClassicFluid", "description": "x", "reference": "x",
+            "Tmin": 280.0, "Tmax": 360.0, "TminPsat": 360.0, "xid": "pure",
+            "density":       {"type": "chebyshev", "Trange": [280.0, 360.0], "xbase": 0.0, "coeffs": [[1000.0]]},
+            "specific_heat": {"type": "chebyshev", "Trange": [280.0, 360.0], "xbase": 0.0, "coeffs": [[2000.0]]}
+        }])";
+        REQUIRE_NOTHROW(CoolProp::add_fluids_as_JSON("INCOMP", chebyshev_as_classic));
+        CHECK_FALSE(CoolProp::get_incompressible_fluid("CatchRuntimeChebyshevAsClassicFluid").hasClassicCaloric());
+
+        // The Chebyshev slot setters refuse other fits themselves, so a fluid
+        // built in C++ cannot get around the check by skipping validate().
+        CoolProp::IncompressibleData polynomial;
+        polynomial.type = CoolProp::IncompressibleData::INCOMPRESSIBLE_POLYNOMIAL;
+        polynomial.coeffs = Eigen::MatrixXd::Constant(1, 1, 1000.0);
+        CoolProp::IncompressibleFluid fluid;
+        CHECK_THROWS_WITH(fluid.setDensityChebyshev(polynomial), Catch::Matchers::ContainsSubstring("only takes a Chebyshev fit"));
+        CHECK_THROWS_WITH(fluid.setSpecificHeatChebyshev(polynomial), Catch::Matchers::ContainsSubstring("only takes a Chebyshev fit"));
+    }
+    SECTION("Changing Tbase after validate() makes s throw until validate() runs again") {
+        // The polynomial entropy integral has the value of Tbase built in; a
+        // stale matrix would give a wrong entropy without any error. The
+        // derivative and the enthalpy integral do not, and keep working.
+        CoolProp::IncompressibleFluid fluid = CoolProp::get_incompressible_fluid("MEG");
+        const double T = 300.0, x = 0.3;
+        const double h_before = fluid.dhdTatPxdT(T, p, x, false);
+        const double drho_before = fluid.drhodTatPx(T, p, x, false);
+        const double new_Tbase = fluid.getTbase() + 20.0;
+        fluid.setTbase(new_Tbase);
+        CHECK_THROWS_WITH(fluid.dsdTatPxdT(T, p, x, false), Catch::Matchers::ContainsSubstring("not loaded through validate()"));
+        // Still the same matrices, now evaluated at the new T - Tbase: a
+        // different value, but no error.
+        double h_after = 0.0, drho_after = 0.0;
+        CHECK_NOTHROW(h_after = fluid.dhdTatPxdT(T, p, x, false));
+        CHECK_NOTHROW(drho_after = fluid.drhodTatPx(T, p, x, false));
+        CHECK(h_after != h_before);
+        CHECK(drho_after != drho_before);
+        // The Chebyshev fits do not depend on Tbase and keep working
+        CHECK_NOTHROW(fluid.dsdTatPxdT(T, p, x, true));
+        // validate() rebuilds the entropy integral for the NEW Tbase: its
+        // derivative must be the specific heat (which uses the new Tbase)
+        // divided by T. A matrix built for the old Tbase fails this.
+        fluid.validate();
+        REQUIRE(fluid.getTbase() == new_Tbase);
+        const double dT = 0.01;
+        const double dsdT = (fluid.dsdTatPxdT(T + dT, p, x, false) - fluid.dsdTatPxdT(T - dT, p, x, false)) / (2 * dT);
+        CHECK(dsdT == Catch::Approx(fluid.c(T, p, x, false) / T).epsilon(1e-7));
+    }
+    SECTION("Shipped fluids: the classic fits give consistent h and s, and match where the Chebyshev fit is a conversion") {
+        // dh/dT == cp and ds/dT == cp/T on the classic fits, by central
+        // differences through the public interface, on a solution (MEG), a
+        // pure fluid with Tbase inside its range (Water), one with
+        // Tbase == 0 (DEB) and one probed far from a large Tbase (LiqNa,
+        // Tbase 1450 K, probed at 900 K where it does not boil at 1 atm),
+        // which stresses the ln(T) term of the entropy integral.
+        struct Probe
+        {
+            std::string fluid;
+            double T;
+        };
+        const ChebyshevCaloricSetting setting(false);
+        for (const Probe& probe :
+             {Probe{"INCOMP::MEG[0.35]", 300.0}, Probe{"INCOMP::Water", 350.0}, Probe{"INCOMP::DEB", 300.0}, Probe{"INCOMP::LiqNa", 900.0}}) {
+            CAPTURE(probe.fluid);
+            const double dT = 0.01;
+            const double cp = CoolProp::PropsSI("C", "T", probe.T, "P", p, probe.fluid);
+            const double dhdT = (CoolProp::PropsSI("Hmass", "T", probe.T + dT, "P", p, probe.fluid)
+                                 - CoolProp::PropsSI("Hmass", "T", probe.T - dT, "P", p, probe.fluid))
+                                / (2 * dT);
+            const double dsdT = (CoolProp::PropsSI("Smass", "T", probe.T + dT, "P", p, probe.fluid)
+                                 - CoolProp::PropsSI("Smass", "T", probe.T - dT, "P", p, probe.fluid))
+                                / (2 * dT);
+            CAPTURE(cp);
+            CAPTURE(dhdT);
+            CAPTURE(dsdT);
+            REQUIRE(ValidNumber(cp));
+            // Same tolerance and reasoning as the Chebyshev test above.
+            CHECK(std::abs(dhdT / cp - 1) < 1e-7);
+            CHECK(std::abs(dsdT / (cp / probe.T) - 1) < 1e-7);
+        }
+
+        // MEG's Chebyshev entries are exact basis conversions of its classic
+        // polynomial (see the Chebyshev test case above), so the two paths
+        // must agree on h and s differences to near rounding, which checks
+        // the precomputed polynomial integrals on real coefficients.
+        const std::string meg = "MEG";
+        std::unique_ptr<CoolProp::AbstractState> classic_state(CoolProp::AbstractState::factory("INCOMP", meg));
+        std::unique_ptr<CoolProp::AbstractState> chebyshev_state;
+        {
+            const ChebyshevCaloricSetting chebyshev_setting(true);
+            chebyshev_state.reset(CoolProp::AbstractState::factory("INCOMP", meg));
+        }
+        for (CoolProp::AbstractState* state : {classic_state.get(), chebyshev_state.get()}) {
+            state->set_mass_fractions(std::vector<double>(1, 0.35));
+        }
+        auto h_and_s_rise = [&](CoolProp::AbstractState& state) {
+            state.update(CoolProp::PT_INPUTS, p, 260.0);
+            const double h1 = state.hmass(), s1 = state.smass();
+            state.update(CoolProp::PT_INPUTS, p, 360.0);
+            return std::make_pair(state.hmass() - h1, state.smass() - s1);
+        };
+        const auto classic_rise = h_and_s_rise(*classic_state);
+        const auto chebyshev_rise = h_and_s_rise(*chebyshev_state);
+        CAPTURE(classic_rise.first);
+        CAPTURE(chebyshev_rise.first);
+        CAPTURE(classic_rise.second);
+        CAPTURE(chebyshev_rise.second);
+        CHECK(std::abs(classic_rise.first / chebyshev_rise.first - 1) < 1e-9);
+        CHECK(std::abs(classic_rise.second / chebyshev_rise.second - 1) < 1e-9);
+    }
+    SECTION("Every shipped fluid evaluates h and s with either setting") {
+        // Both fits are now loaded for every fluid, so a classic fit that the
+        // Chebyshev default used to hide must still load and evaluate.
+        std::vector<std::string> names;
+        std::istringstream ss(CoolProp::get_global_param_string("incompressible_list_pure") + ","
+                              + CoolProp::get_global_param_string("incompressible_list_solution"));
+        for (std::string name; std::getline(ss, name, ',');) {
+            if (!name.empty() && name.compare(0, RUNTIME_TEST_FLUID_PREFIX.size(), RUNTIME_TEST_FLUID_PREFIX) != 0) names.push_back(name);
+        }
+        REQUIRE(names.size() == 127);
+        for (const bool chebyshev : {true, false}) {
+            const ChebyshevCaloricSetting setting(chebyshev);
+            for (const std::string& name : names) {
+                CAPTURE(chebyshev);
+                CAPTURE(name);
+                CoolProp::IncompressibleFluid& fluid = CoolProp::get_incompressible_fluid(name);
+                // Every shipped fluid carries both kinds. Without this, a
+                // classic fit lost at load would fall back to the Chebyshev
+                // one and every check below would still pass.
+                CHECK(fluid.hasClassicCaloric());
+                CHECK(fluid.hasChebyshevCaloric());
+                const double T = 0.5 * (fluid.getTmin() + fluid.getTmax());
+                const double x = fluid.is_pure() ? 0.0 : 0.5 * (fluid.getxmin() + fluid.getxmax());
+                // A throw inside CHECK is reported as a failure of that
+                // CHECK, and the sweep carries on with the next fluid.
+                CHECK(ValidNumber(fluid.rho(T, p, x, chebyshev)));
+                CHECK(ValidNumber(fluid.drhodTatPx(T, p, x, chebyshev)));
+                CHECK(ValidNumber(fluid.dhdTatPxdT(T, p, x, chebyshev)));
+                CHECK(ValidNumber(fluid.dsdTatPxdT(T, p, x, chebyshev)));
+            }
+        }
+    }
+}
 TEST_CASE("Incompressible MPG2 viscosity matches Melinder source data (#1374)", "[INCOMP][1374]") {
     // Issue #1374: the fitted viscosity (and hence Prandtl number) of MPG2
     // (Melinder propylene glycol) was a uniform factor of 10 too small versus
@@ -8056,6 +9944,20 @@ TEST_CASE("PropsSImulti with empty input vectors returns empty result instead of
     REQUIRE(IO2.size() == 1);
     REQUIRE(IO2[0].size() == 1);
     CHECK(IO2[0][0] > 0);
+}
+TEST_CASE("PropsSImulti and Props1SImulti with an empty output list return an empty result", "[PropsSImulti]") {
+    // _PropsSI_outputs padded the column count to max(1, outputs.size()) and
+    // then read outputs[0] of the empty vector -> segfault.
+    std::vector<std::string> no_outputs;
+    std::vector<std::string> fluids{"Water"};
+    std::vector<double> fractions{1.0};
+    CHECK(CoolProp::PropsSImulti(no_outputs, "T", {300.0}, "P", {101325.0}, "HEOS", fluids, fractions).empty());
+    CHECK(CoolProp::get_global_param_string("errstring").find("At least one output") != std::string::npos);  // reading drains it
+    CHECK(CoolProp::Props1SImulti(no_outputs, "HEOS", fluids, fractions).empty());
+    CHECK(CoolProp::get_global_param_string("errstring").find("At least one output") != std::string::npos);
+    // With empty inputs as well, the empty-input early return must not hide the error.
+    CHECK(CoolProp::PropsSImulti(no_outputs, "T", {}, "P", {}, "HEOS", fluids, fractions).empty());
+    CHECK(CoolProp::get_global_param_string("errstring").find("At least one output") != std::string::npos);
 }
 TEST_CASE("first_saturation_deriv mixture: dT/dP via Gernert vs finite-difference along bubble curve", "[first_saturation_deriv][2091]") {
     // Issue #2091: the mixture path used the pure-fluid Clapeyron
@@ -8792,6 +10694,117 @@ TEST_CASE("QSmolar branch selection via guess.T (water saturated vapor)", "[2773
     CHECK(AS->T() == Catch::Approx(T_anchor).epsilon(0.01));
 }
 
+// The DQ/HQ/QS flashes (and their _with_guesses variants) used to call
+// specify_phase(iphase_twophase) and never undo it, so the next PT_INPUTS update
+// on the same AbstractState was forced two-phase: h = -2.2 MJ/kg for liquid water
+// at 20 MPa / 553.15 K, or "Bad phase to solver_rho_Tp_SRK" (GitHub #3468).
+TEST_CASE("Saturation flashes do not leave a phase imposed", "[3468]") {
+    const double p = 2e7, T = 553.15;
+    std::shared_ptr<CoolProp::AbstractState> fresh(CoolProp::AbstractState::factory("HEOS", "Water"));
+    fresh->update(CoolProp::PT_INPUTS, p, T);
+    const double h_fresh = fresh->hmolar();
+    REQUIRE(fresh->phase() == CoolProp::iphase_liquid);
+
+    // D and S targets from saturated vapor at 450 K.  h_g(T) peaks near 540 K, so
+    // the H target comes from 640 K, where h_g is below h_g(Ttriple) and has one T-root.
+    fresh->update(CoolProp::QT_INPUTS, 1.0, 450.0);
+    const double rhoV = fresh->rhomolar(), sV = fresh->smolar();
+    fresh->update(CoolProp::QT_INPUTS, 1.0, 640.0);
+    const double hV = fresh->hmolar();
+    fresh->update(CoolProp::QT_INPUTS, 0.1, 450.0);
+    const double rho_Q01 = fresh->rhomolar();
+    CoolProp::GuessesStructure g;
+    g.T = 450.0;
+
+    std::shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory("HEOS", "Water"));
+    SECTION("DmolarQ, fractional Q") {
+        AS->update(CoolProp::DmolarQ_INPUTS, rho_Q01, 0.1);
+    }
+    SECTION("DmolarQ, Q=1") {
+        AS->update(CoolProp::DmolarQ_INPUTS, rhoV, 1.0);
+    }
+    SECTION("HmolarQ") {
+        AS->update(CoolProp::HmolarQ_INPUTS, hV, 1.0);
+    }
+    SECTION("QSmolar") {
+        AS->update(CoolProp::QSmolar_INPUTS, 1.0, sV);
+    }
+    SECTION("DmolarQ with guesses") {
+        AS->update_with_guesses(CoolProp::DmolarQ_INPUTS, rhoV, 1.0, g);
+    }
+    SECTION("HmolarQ with guesses") {
+        CoolProp::GuessesStructure gH;
+        gH.T = 640.0;
+        AS->update_with_guesses(CoolProp::HmolarQ_INPUTS, hV, 1.0, gH);
+    }
+    SECTION("QSmolar with guesses") {
+        AS->update_with_guesses(CoolProp::QSmolar_INPUTS, 1.0, sV, g);
+    }
+    CHECK(AS->phase() == CoolProp::iphase_twophase);
+
+    AS->update(CoolProp::PT_INPUTS, p, T);
+    CHECK(AS->phase() == CoolProp::iphase_liquid);
+    CHECK(AS->hmolar() == Catch::Approx(h_fresh).epsilon(1e-12));
+    CHECK_NOTHROW(AS->update(CoolProp::PT_INPUTS, 101000, 373.15));
+}
+
+// With the two-phase phase imposed, DmolarT_INPUTS computed the mixture density from
+// SatL/SatV without updating them: a fresh AbstractState threw "rhomolar is less than
+// zero", a reused one silently used the saturation states of an earlier update.
+// TabularBackend::calc_first_two_phase_deriv_splined (rho_smoothing) relies on this path.
+// The saturation states come from the superancillary if there is one, otherwise from the
+// saturation solve; both are covered.
+TEST_CASE("Imposed two-phase DmolarT update uses the saturation states at T", "[flash]") {
+    struct SuperancFlag
+    {
+        bool saved;
+        explicit SuperancFlag(bool on) : saved(CoolProp::get_config_bool(ENABLE_SUPERANCILLARIES)) {
+            CoolProp::set_config_bool(ENABLE_SUPERANCILLARIES, on);
+        }
+        ~SuperancFlag() {
+            CoolProp::set_config_bool(ENABLE_SUPERANCILLARIES, saved);
+        }
+    };
+    const bool superanc = GENERATE(true, false);
+    CAPTURE(superanc);
+    SuperancFlag flag(superanc);
+
+    const double T = 450.0, Q = 0.1;
+    std::shared_ptr<CoolProp::AbstractState> ref(CoolProp::AbstractState::factory("HEOS", "Water"));
+    ref->update(CoolProp::QT_INPUTS, Q, T);
+    const double rho = ref->rhomolar(), p = ref->p(), h = ref->hmolar();
+
+    std::shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory("HEOS", "Water"));
+    SECTION("fresh state") {}
+    SECTION("state reused after a saturation update at another temperature") {
+        AS->update(CoolProp::QT_INPUTS, 0.5, 400.0);
+    }
+    AS->specify_phase(CoolProp::iphase_twophase);
+    CHECK_NOTHROW(AS->update(CoolProp::DmolarT_INPUTS, rho, T));
+    CHECK(AS->Q() == Catch::Approx(Q).epsilon(1e-9));
+    CHECK(AS->p() == Catch::Approx(p).epsilon(1e-9));
+    CHECK(AS->rhomolar() == Catch::Approx(rho).epsilon(1e-12));
+    CHECK(AS->saturated_liquid_keyed_output(CoolProp::iT) == Catch::Approx(T).epsilon(1e-12));
+    CHECK_NOTHROW(AS->update(CoolProp::HmolarT_INPUTS, h, T));
+    CHECK(AS->Q() == Catch::Approx(Q).epsilon(1e-9));
+    CHECK(AS->p() == Catch::Approx(p).epsilon(1e-9));
+    CHECK(AS->rhomolar() == Catch::Approx(rho).epsilon(1e-9));
+    AS->unspecify_phase();
+}
+
+TEST_CASE("Saturation flashes keep a phase the caller imposed", "[3468]") {
+    // The fix must not clear a phase the user set themselves (#1027 semantics)
+    std::shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory("HEOS", "Water"));
+    AS->update(CoolProp::QT_INPUTS, 1.0, 450.0);
+    const double rhoV = AS->rhomolar();
+    AS->specify_phase(CoolProp::iphase_gas);
+    AS->update(CoolProp::DmolarQ_INPUTS, rhoV, 1.0);
+    // Liquid-like (T, p) with gas imposed must still give the vapor-branch root
+    AS->update(CoolProp::PT_INPUTS, 1e5, 360.0);
+    CHECK(AS->phase() == CoolProp::iphase_gas);
+    CHECK(AS->rhomolar() < 100);  // vapor-like density, not ~53 kmol/m3 liquid
+}
+
 // Edge-case coverage gaps surfaced in PR #2835 review (S4):
 TEST_CASE("Saturation branch flash: edge cases (#2773)", "[2773][edge_cases]") {
 
@@ -9289,6 +11302,156 @@ TEST_CASE("BICUBIC PT below saturation no longer segfaults (#1950)", "[BICUBIC][
     auto HEOS = std::shared_ptr<CoolProp::AbstractState>(CoolProp::AbstractState::factory("HEOS", "Nitrogen"));
     HEOS->update(CoolProp::PT_INPUTS, 2.0e5, 78.0);
     CHECK(rho == Catch::Approx(HEOS->rhomass()).epsilon(1e-2));  // 1% bicubic tolerance
+}
+
+TEST_CASE("BICUBIC PS input at the hot end of a column does not index past the last cell", "[BICUBIC][tabular]") {
+    // find_nearest_neighbor's closest-node fallback can return the last node Nx-1,
+    // which the bicubic override used as a cell index into the (Nx-1)-row coeffs.
+    // R32 at 1 atm with a low entropy lands there on the default grid.
+    std::shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory("BICUBIC&HEOS", "R32"));
+    try {
+        AS->update(CoolProp::PSmolar_INPUTS, 101325, 200);
+        CHECK(ValidNumber(AS->T()));
+    } catch (CoolProp::CoolPropBaseError&) {
+        SUCCEED("clean error instead of an out-of-bounds read");
+    }
+}
+
+TEST_CASE("TTSE PT input with an imposed phase at the hot edge of the table", "[TTSE][tabular]") {
+    // TTSE's nearest-node lookup can return the last node; the imposed-phase walk
+    // then read node i+1 and indexed the (Nx-1) x (Ny-1) coeffs_pT out of bounds.
+    std::shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory("TTSE&HEOS", "Water"));
+    for (auto phase : {CoolProp::iphase_gas, CoolProp::iphase_liquid}) {
+        CAPTURE(phase);
+        AS->specify_phase(phase);
+        for (double T : {2991.5, 2995.0, 2997.9}) {
+            CAPTURE(T);
+            try {
+                AS->update(CoolProp::PT_INPUTS, 101325, T);
+                CHECK(ValidNumber(AS->rhomolar()));
+            } catch (CoolProp::CoolPropBaseError&) {
+                SUCCEED("clean error instead of an out-of-bounds read");
+            }
+        }
+    }
+    AS->unspecify_phase();
+}
+
+TEST_CASE("Tabular state does not keep the previous table after a failed update", "[BICUBIC][TTSE][tabular]") {
+    // After a successful single-phase update, a (T, rho) or (p, s) update on a mixture whose
+    // T or p lies outside the phase envelope throws from the phase test, before a cell has
+    // been located.  update() had flushed the cell indices but kept the previous update's
+    // selected_table, so the next property read indexed the table with SIZE_MAX (heap
+    // out-of-bounds read, a segfault in a release build).  It must be a clean error, as on
+    // a state that was never updated.
+    // Small grid in a private table directory: a mixture build at the default resolution
+    // takes minutes, and the on-disk directory name does not encode the grid.
+    const std::string dir =
+      (std::filesystem::temp_directory_path() / ("CoolProp-stale-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())))
+        .string()
+      + "/";
+    struct TableDirGuard
+    {
+        std::string prev, dir;
+        TableDirGuard(std::string p, std::string d) : prev(std::move(p)), dir(std::move(d)) {}
+        TableDirGuard(const TableDirGuard&) = delete;
+        TableDirGuard& operator=(const TableDirGuard&) = delete;
+        TableDirGuard(TableDirGuard&&) = delete;
+        TableDirGuard& operator=(TableDirGuard&&) = delete;
+        ~TableDirGuard() {
+            CoolProp::set_config_string(ALTERNATIVE_TABLES_DIRECTORY, prev);
+            std::error_code ec;
+            std::filesystem::remove_all(dir, ec);
+        }
+    } guard(CoolProp::get_config_string(ALTERNATIVE_TABLES_DIRECTORY), dir);
+    CoolProp::set_config_string(ALTERNATIVE_TABLES_DIRECTORY, dir);
+
+    // A predefined mixture, so that both backends treat the state as a mixture
+    const std::string backend = GENERATE(as<std::string>{}, "BICUBIC&HEOS", "TTSE&HEOS");
+    CAPTURE(backend);
+    std::shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory(backend + R"(?{"grid":{"Nx":6,"Ny":6}})", "R410A.mix"));
+
+    // Single-phase gas, selects the p-T table
+    const double rho = 10, T = 300;
+    REQUIRE_NOTHROW(AS->update(CoolProp::DmolarT_INPUTS, rho, T));
+    CHECK(AS->rhomolar() == Catch::Approx(rho).epsilon(1e-6));
+    // 50 K is below the phase envelope: the phase test throws before a cell is located
+    REQUIRE_THROWS_AS(AS->update(CoolProp::DmolarT_INPUTS, rho, 50), CoolProp::ValueError);
+    CHECK_THROWS_WITH(AS->rhomolar(), Catch::Matchers::ContainsSubstring("table not selected"));
+    CHECK_THROWS_WITH(AS->hmolar(), Catch::Matchers::ContainsSubstring("table not selected"));
+    CHECK_THROWS_WITH(AS->cpmolar(), Catch::Matchers::ContainsSubstring("table not selected"));
+    CHECK_THROWS_WITH(AS->viscosity(), Catch::Matchers::ContainsSubstring("table not selected"));
+
+    // Same through the (p, s) branch, and the state recovers with the next good update
+    REQUIRE_NOTHROW(AS->update(CoolProp::DmolarT_INPUTS, rho, T));
+    const double s = AS->smolar();
+    REQUIRE_THROWS_AS(AS->update(CoolProp::PSmolar_INPUTS, 10, s), CoolProp::ValueError);
+    CHECK_THROWS_WITH(AS->rhomolar(), Catch::Matchers::ContainsSubstring("table not selected"));
+    REQUIRE_NOTHROW(AS->update(CoolProp::DmolarT_INPUTS, rho, T));
+    CHECK(AS->rhomolar() == Catch::Approx(rho).epsilon(1e-6));
+}
+
+TEST_CASE("ScopedTablesDirectory reserves and then removes its own directory", "[Tabular]") {
+    const std::string before = CoolProp::get_config_string(ALTERNATIVE_TABLES_DIRECTORY);
+    std::string a, b;
+    {
+        const CoolProp::testing::ScopedTablesDirectory first("helper-test");
+        a = CoolProp::get_config_string(ALTERNATIVE_TABLES_DIRECTORY);
+        CHECK(a != before);
+        CHECK(std::filesystem::is_directory(a));  // created up front, not on first build
+        {
+            const CoolProp::testing::ScopedTablesDirectory second("helper-test");
+            b = CoolProp::get_config_string(ALTERNATIVE_TABLES_DIRECTORY);
+            CHECK(b != a);
+            CHECK(std::filesystem::is_directory(b));
+        }
+        CHECK(CoolProp::get_config_string(ALTERNATIVE_TABLES_DIRECTORY) == a);
+        CHECK_FALSE(std::filesystem::exists(b));
+        CHECK(std::filesystem::is_directory(a));
+    }
+    CHECK(CoolProp::get_config_string(ALTERNATIVE_TABLES_DIRECTORY) == before);
+    CHECK_FALSE(std::filesystem::exists(a));
+}
+
+TEST_CASE("Tabular backends refuse outputs before a successful update", "[BICUBIC][TTSE][Tabular]") {
+    // Small grids: keep them out of the shared table directory
+    const CoolProp::testing::ScopedTablesDirectory tables_dir("no-update");
+    // The saturation-path accessors read the tables at the cached saturation indices,
+    // which only a normally returning update() sets.  Before that they used to read
+    // out of bounds; a mixture created without fractions does not even have tables
+    // (dataset is null until set_mole_fractions() / the first update() loads them)
+    // and dereferenced that null pointer.  Both must be a clean ValueError.
+    const std::string backend = GENERATE(as<std::string>{}, "BICUBIC&HEOS", "TTSE&HEOS");
+    CAPTURE(backend);
+    SECTION("a mixture created without fractions has no tables yet") {
+        shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory(backend, "Methane&Ethane"));
+        CHECK_THROWS_AS(AS->T(), CoolProp::ValueError);
+        CHECK_THROWS_AS(AS->rhomolar(), CoolProp::ValueError);
+        CHECK_THROWS_AS(AS->hmolar(), CoolProp::ValueError);
+        CHECK_THROWS_AS(AS->saturated_liquid_keyed_output(CoolProp::iHmolar), CoolProp::ValueError);
+        CHECK_THROWS_AS(AS->first_two_phase_deriv(CoolProp::iDmolar, CoolProp::iHmolar, CoolProp::iP), CoolProp::ValueError);
+        // A rejected composition leaves it that way, and update() then refuses as before
+        CHECK_THROWS(AS->set_mole_fractions({1.0}));
+        CHECK_THROWS_AS(AS->update(CoolProp::PT_INPUTS, 101325, 300), CoolProp::ValueError);
+        CHECK_THROWS_AS(AS->T(), CoolProp::ValueError);
+    }
+    SECTION("a pure fluid with tables but no update has no valid saturation state") {
+        // Small grid: the tables are built on first use
+        shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory(backend + R"(?{"grid":{"Nx":5,"Ny":5}})", "Water"));
+        CHECK_THROWS_WITH(AS->T(), Catch::Matchers::ContainsSubstring("no valid state"));
+        CHECK_THROWS_AS(AS->rhomolar(), CoolProp::ValueError);
+        CHECK_THROWS_AS(AS->speed_sound(), CoolProp::ValueError);
+        // A saturation update that fails after taking Q from its inputs (p above the
+        // table's saturation range) must not leave that Q behind with unset indices
+        CHECK_THROWS(AS->update(CoolProp::PQ_INPUTS, 3e7, 0.5));
+        CHECK_THROWS_WITH(AS->rhomolar(), Catch::Matchers::ContainsSubstring("no valid state"));
+        CHECK_THROWS(AS->update(CoolProp::QT_INPUTS, 0.5, 700));
+        CHECK_THROWS_WITH(AS->hmolar(), Catch::Matchers::ContainsSubstring("no valid state"));
+        // A successful saturation update still gives values
+        AS->update(CoolProp::PQ_INPUTS, 101325, 0.5);
+        CHECK(AS->T() == Catch::Approx(373.12).epsilon(1e-2));
+        CHECK(ValidNumber(AS->rhomolar()));
+    }
 }
 
 TEST_CASE("REFPROP update_DmolarT_direct matches update(DmolarT)", "[REFPROPsat]") {
@@ -9852,6 +12015,774 @@ TEST_CASE("Unreachable supercritical T+caloric inputs raise a CoolProp error, no
         CHECK_THROWS_MATCHES(
           AS->update(CoolProp::SmolarT_INPUTS, pt.smolar, pt.T), CoolProp::ValueError,
           Catch::Matchers::MessageMatches(Catch::Matchers::Matches(R"(input [-+0-9.eE]+ is not in range [-+0-9.eE]+,[-+0-9.eE]+)")));
+    }
+}
+
+TEST_CASE("IF97 reverse (h,p) and (p,s) phase labels match the forward (T,p) labels", "[IF97][phase]") {
+    // The backward branch classified region 2 and 3 states above the critical
+    // pressure from Tsat97(p), which is not valid there, so a compressed liquid
+    // at 30 MPa could be labeled gas.  Every single-phase state must get the
+    // same phase from HmassP / PSmass as from the (T,p) state that made it.
+    auto fwd = std::shared_ptr<CoolProp::AbstractState>(CoolProp::AbstractState::factory("IF97", "Water"));
+    auto rev = std::shared_ptr<CoolProp::AbstractState>(CoolProp::AbstractState::factory("IF97", "Water"));
+    int checked = 0;
+    for (double p : {1e6, 5e6, 16e6, 20e6, 22e6, 23e6, 30e6, 50e6, 90e6}) {
+        for (double T : {400.0, 550.0, 620.0, 630.0, 640.0, 646.0, 648.0, 660.0, 700.0, 800.0, 850.0}) {
+            CAPTURE(p, T);
+            try {
+                fwd->update(CoolProp::PT_INPUTS, p, T);
+            } catch (const CoolProp::CoolPropBaseError&) {
+                continue;  // on the saturation curve or outside IF97
+            }
+            const auto expected = fwd->phase();
+            const double h = fwd->hmass(), s = fwd->smass();
+            rev->update(CoolProp::HmassP_INPUTS, h, p);
+            CHECK(rev->phase() == expected);
+            rev->update(CoolProp::PSmass_INPUTS, p, s);
+            CHECK(rev->phase() == expected);
+            ++checked;
+        }
+    }
+    CHECK(checked > 60);
+    // The motivating states, stated explicitly
+    fwd->update(CoolProp::PT_INPUTS, 30e6, 640.0);  // region 3, above Pcrit, below Tcrit
+    rev->update(CoolProp::HmassP_INPUTS, fwd->hmass(), 30e6);
+    CHECK(rev->phase() == CoolProp::iphase_supercritical_liquid);
+    fwd->update(CoolProp::PT_INPUTS, 30e6, 800.0);  // region 3, above Pcrit and Tcrit
+    rev->update(CoolProp::HmassP_INPUTS, fwd->hmass(), 30e6);
+    CHECK(rev->phase() == CoolProp::iphase_supercritical);
+    fwd->update(CoolProp::PT_INPUTS, 50e6, 1000.0);  // region 2, above Pcrit and Tcrit
+    rev->update(CoolProp::HmassP_INPUTS, fwd->hmass(), 50e6);
+    CHECK(rev->phase() == CoolProp::iphase_supercritical);
+}
+
+TEST_CASE("IF97 update() that throws leaves no half-built state", "[IF97][update]") {
+    auto IF = std::shared_ptr<CoolProp::AbstractState>(CoolProp::AbstractState::factory("IF97", "Water"));
+    struct Bad
+    {
+        CoolProp::input_pairs pair;
+        double v1, v2;
+    };
+    const std::vector<Bad> bad = {
+      {CoolProp::HmassP_INPUTS, 1e9, 1e6},      // h far above the IF97 range
+      {CoolProp::PSmass_INPUTS, 1e6, 1e6},      // s far above the IF97 range
+      {CoolProp::HmassSmass_INPUTS, 1e9, 1e6},  // h, s far outside
+      {CoolProp::QT_INPUTS, 0.5, 700.0},        // T above Tcrit: no saturation state
+      {CoolProp::PQ_INPUTS, 30e6, 0.5},         // p above Pcrit: no saturation state
+    };
+    for (const auto& b : bad) {
+        CAPTURE(b.pair, b.v1, b.v2);
+        IF->update(CoolProp::PT_INPUTS, 1e5, 300.0);
+        REQUIRE(IF->hmass() > 0);
+        CHECK_THROWS(IF->update(b.pair, b.v1, b.v2));
+        // The failed update must not leave the previous state, or a mix of the
+        // two, to be read back as if it were valid.
+        CHECK_THROWS(IF->hmass());
+        CHECK_THROWS(IF->smass());
+        CHECK_THROWS(IF->rhomass());
+        // The scalar getters must also agree with a never-updated object, not
+        // return the inputs of the failed update (QT left _Q = 0.5 and _T = 700).
+        // A named function-pointer array, not `{+[](...){...}, ...}`: cppcheck
+        // 2.x cannot parse unary-plus lambdas in a braced list and drops the
+        // whole file with syntaxError (COO-137).
+        using Getter = double (*)(CoolProp::AbstractState&);
+        const Getter getters[] = {[](CoolProp::AbstractState& a) { return a.T(); }, [](CoolProp::AbstractState& a) { return a.p(); },
+                                  [](CoolProp::AbstractState& a) { return a.Q(); }};
+        for (Getter get : getters) {
+            auto fresh = std::shared_ptr<CoolProp::AbstractState>(CoolProp::AbstractState::factory("IF97", "Water"));
+            bool fresh_throws = false, after_throws = false;
+            double fresh_v = 0, after_v = 0;
+            try {
+                fresh_v = get(*fresh);
+            } catch (...) {
+                fresh_throws = true;
+            }
+            try {
+                after_v = get(*IF);
+            } catch (...) {
+                after_throws = true;
+            }
+            CHECK(after_throws == fresh_throws);
+            if (!fresh_throws && !after_throws) CHECK(after_v == fresh_v);
+        }
+        // And the object is fully usable again afterward.
+        CHECK_NOTHROW(IF->update(CoolProp::PT_INPUTS, 1e5, 300.0));
+        CHECK(IF->rhomass() == Catch::Approx(996.5).margin(1.0));
+    }
+}
+
+TEST_CASE("IF97 HmassSmass resolves the vapor dome below s'' at T23min", "[IF97][HS]") {
+    // IAPWS has no backward T(h,s) for the part of the dome with s < SgT23 (5210.9
+    // J/kg/K).  IF97 v2.4.0 solves that part iteratively from the forward saturation
+    // equations; before it, p_hsmass threw "Entropy out of range" there.
+    auto a = std::shared_ptr<CoolProp::AbstractState>(CoolProp::AbstractState::factory("IF97", "Water"));
+    auto b = std::shared_ptr<CoolProp::AbstractState>(CoolProp::AbstractState::factory("IF97", "Water"));
+    int solved = 0;
+    for (double p : {1e3, 1e4, 1e5, 1e6, 5e6, 1e7, 1.5e7, 2e7, 2.2e7}) {
+        for (double Q : {0.0, 1e-9, 1e-6, 0.01, 0.1, 0.5, 0.9, 0.99, 1 - 1e-9, 1.0}) {
+            CAPTURE(p, Q);
+            a->update(CoolProp::PQ_INPUTS, p, Q);
+            const double h = a->hmass(), s = a->smass();
+            if (s >= 5210.887825) continue;  // library's own region; accuracy is IAPWS's, not ours
+            CHECK_NOTHROW(b->update(CoolProp::HmassSmass_INPUTS, h, s));
+            CHECK(b->phase() == CoolProp::iphase_twophase);
+            CHECK(b->p() == Catch::Approx(p).epsilon(1e-8));
+            CHECK(b->Q() == Catch::Approx(Q).margin(1e-8));
+            CHECK(b->hmass() == Catch::Approx(h).epsilon(1e-9));
+            CHECK(b->smass() == Catch::Approx(s).epsilon(1e-9));
+            ++solved;
+        }
+    }
+    CHECK(solved > 50);
+    // Single-phase states with s < SgT23 are not claimed by the dome solver.
+    a->update(CoolProp::PT_INPUTS, 1e6, 400.0);
+    b->update(CoolProp::HmassSmass_INPUTS, a->hmass(), a->smass());
+    CHECK(b->phase() == CoolProp::iphase_liquid);
+    CHECK(b->p() == Catch::Approx(1e6).epsilon(5e-3));
+    a->update(CoolProp::PT_INPUTS, 3e7, 640.0);
+    b->update(CoolProp::HmassSmass_INPUTS, a->hmass(), a->smass());
+    CHECK(b->phase() == CoolProp::iphase_supercritical_liquid);
+    // A state that is neither in the dome nor in IF97's range still throws.
+    CHECK_THROWS(b->update(CoolProp::HmassSmass_INPUTS, 1e9, 1.0));
+}
+
+TEST_CASE("IF97 fast_evaluate rejects non-finite inputs and handles the dome like update()", "[IF97][fast_evaluate]") {
+    shared_ptr<CoolProp::AbstractState> b(CoolProp::AbstractState::factory("IF97", "Water"));
+    shared_ptr<CoolProp::AbstractState> ref(CoolProp::AbstractState::factory("IF97", "Water"));
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+    const double M = ref->molar_mass();
+
+    // A non-finite h or p must flag out of range with an all-NaN row, not return a made-up state
+    // (T_phmass(p, NaN) used to return a Region 1 temperature with status ok).  The finite
+    // points on either side must be unaffected.
+    {
+        ref->update(CoolProp::PT_INPUTS, 1e6, 400.0);
+        const double h_ok = ref->hmass();
+        const double h_in[5] = {h_ok, nan, h_ok, inf, -inf};
+        const double p_in[5] = {1e6, 1e6, nan, 1e6, 1e6};
+        const CoolProp::parameters outs[3] = {CoolProp::iT, CoolProp::iHmass, CoolProp::iDmass};
+        for (CoolProp::input_pairs ip : {CoolProp::HmassP_INPUTS, CoolProp::HmolarP_INPUTS}) {
+            double h_v[5];
+            for (int k = 0; k < 5; ++k)
+                h_v[k] = (ip == CoolProp::HmolarP_INPUTS) ? h_in[k] * M : h_in[k];
+            double out[15];
+            int st[5] = {-1, -1, -1, -1, -1};
+            b->fast_evaluate(ip, h_v, p_in, 5, outs, 3, out, 15, st, 5);
+            CHECK(st[0] == CoolProp::fast_evaluate_ok);
+            CHECK(out[0] == Catch::Approx(400.0).margin(0.05));
+            for (int k = 1; k < 5; ++k) {
+                CAPTURE(k, ip);
+                CHECK(st[k] == CoolProp::fast_evaluate_out_of_range);
+                for (int o = 0; o < 3; ++o)
+                    CHECK(std::isnan(out[k * 3 + o]));
+            }
+        }
+    }
+
+    // On a saturation line update() returns the saturated-phase cp, cv, speed of sound,
+    // viscosity, conductivity, and Prandtl number; fast_evaluate must agree.
+    const CoolProp::parameters props[8] = {CoolProp::iCpmass,       CoolProp::iCvmass,  CoolProp::ispeed_sound, CoolProp::iviscosity,
+                                           CoolProp::iconductivity, CoolProp::iPrandtl, CoolProp::iCpmolar,     CoolProp::iCvmolar};
+    for (double p : {1e5, 1e6, 5e6, 1.5e7}) {
+        for (double Qedge : {0.0, 1.0}) {
+            CAPTURE(p, Qedge);
+            ref->update(CoolProp::PQ_INPUTS, p, Qedge);
+            const double h = ref->hmass();
+            double out[8];
+            int st = -1;
+            b->fast_evaluate(CoolProp::HmassP_INPUTS, &h, &p, 1, props, 8, out, 8, &st, 1);
+            REQUIRE(st == CoolProp::fast_evaluate_ok);
+            for (int o = 0; o < 8; ++o) {
+                CAPTURE(o);
+                CHECK(out[o] == Catch::Approx(ref->keyed_output(props[o])).epsilon(1e-12));
+            }
+        }
+    }
+
+    // Strictly inside the dome cp, cv, speed of sound, viscosity, conductivity, and Prandtl number
+    // are not defined for a two-phase mixture (update() throws), so only those columns are NaN.
+    // The lever-rule properties keep their values in the same row and the status is ok.
+    {
+        const double p = 1e6;
+        ref->update(CoolProp::PQ_INPUTS, p, 0.5);
+        const double h = ref->hmass();
+        for (CoolProp::parameters bad : props) {
+            CAPTURE(bad);
+            const CoolProp::parameters outs[3] = {CoolProp::iT, bad, CoolProp::iQ};
+            double out[3];
+            int st = -1;
+            b->fast_evaluate(CoolProp::HmassP_INPUTS, &h, &p, 1, outs, 3, out, 3, &st, 1);
+            CHECK(st == CoolProp::fast_evaluate_ok);
+            CHECK(out[0] == Catch::Approx(ref->T()).epsilon(1e-12));
+            CHECK(std::isnan(out[1]));
+            CHECK(out[2] == Catch::Approx(0.5).epsilon(1e-9));
+        }
+        const CoolProp::parameters ok_outs[4] = {CoolProp::iT, CoolProp::iQ, CoolProp::iHmass, CoolProp::iDmass};
+        double out[4];
+        int st = -1;
+        b->fast_evaluate(CoolProp::HmassP_INPUTS, &h, &p, 1, ok_outs, 4, out, 4, &st, 1);
+        CHECK(st == CoolProp::fast_evaluate_ok);
+        CHECK(out[0] == Catch::Approx(ref->T()).epsilon(1e-12));
+        CHECK(out[1] == Catch::Approx(0.5).epsilon(1e-9));
+        CHECK(out[2] == Catch::Approx(h).epsilon(1e-12));
+        CHECK(out[3] == Catch::Approx(ref->rhomass()).epsilon(1e-9));
+    }
+}
+
+TEST_CASE("Per-component getters reject a component index past the end", "[fugacity]") {
+    using namespace CoolProp;
+    // The index went straight into the backends' arrays, so an off-by-one returned
+    // whatever lay past them (ANT-2026-GDUU03PY)
+    std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", "Methane&Ethane"));
+    AS->set_mole_fractions({0.4, 0.6});
+    AS->update(PT_INPUTS, 1e5, 300);
+    for (std::size_t i : {0, 1}) {
+        CAPTURE(i);
+        CHECK(std::isfinite(AS->fugacity_coefficient(i)));
+        CHECK(std::isfinite(AS->fugacity(i)));
+        CHECK(std::isfinite(AS->chemical_potential(i)));
+    }
+    for (std::size_t i : {std::size_t(2), std::size_t(100)}) {
+        CAPTURE(i);
+        CHECK_THROWS_AS(AS->fugacity_coefficient(i), ValueError);
+        CHECK_THROWS_AS(AS->fugacity(i), ValueError);
+        CHECK_THROWS_AS(AS->chemical_potential(i), ValueError);
+    }
+}
+
+TEST_CASE("VTPR keeps its mole fractions when set_mole_fractions rejects a vector", "[VTPR]") {
+    using namespace CoolProp;
+    // The rejected vector used to be stored before the size check, so later
+    // calls indexed a vector of the wrong length (ANT-2026-A62PRS9F)
+    namespace fs = std::filesystem;
+    const fs::path dir =
+      fs::temp_directory_path() / format("coolprop-vtpr-%lld", static_cast<long long>(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(dir);
+    auto write = [&](const char* name, const std::string& contents) { std::ofstream(dir / name) << contents; };
+    write("group_data.json", R"([{"sgi": 1, "mgi": 1, "R_k": 0.9011, "Q_k": 0.848}, {"sgi": 2, "mgi": 2, "R_k": 1.2, "Q_k": 1.1}])");
+    write("interaction_parameters.json",
+          R"([{"a_ij": 476.4, "a_ji": 26.76, "b_ij": 0.0, "b_ji": 0.0, "c_ij": 0.0, "c_ji": 0.0, "mgi1": 1, "mgi2": 2}])");
+    write("decompositions.json", R"([
+      {"inchikey": "A", "registry_number": "999-99-01", "name": "CatchVTPRA", "Tc": 400.0, "pc": 4e6, "acentric": 0.2, "molemass": 0.05,
+       "groups": [{"sgi": 1, "count": 2}]},
+      {"inchikey": "B", "registry_number": "999-99-02", "name": "CatchVTPRB", "Tc": 500.0, "pc": 3e6, "acentric": 0.3, "molemass": 0.08,
+       "groups": [{"sgi": 2, "count": 1}]}])");
+    const std::string old_path = get_config_string(VTPR_UNIFAC_PATH);
+    const bool old_reload = get_config_bool(VTPR_ALWAYS_RELOAD_LIBRARY);
+    set_config_string(VTPR_UNIFAC_PATH, dir.string() + "/");
+    set_config_bool(VTPR_ALWAYS_RELOAD_LIBRARY, true);
+    struct Restore
+    {
+        std::string path;
+        bool reload;
+        fs::path dir;
+        Restore(std::string path, bool reload, fs::path dir) : path(std::move(path)), reload(reload), dir(std::move(dir)) {}
+        Restore(const Restore&) = delete;
+        Restore& operator=(const Restore&) = delete;
+        Restore(Restore&&) = delete;
+        Restore& operator=(Restore&&) = delete;
+        ~Restore() {
+            set_config_string(VTPR_UNIFAC_PATH, path);
+            set_config_bool(VTPR_ALWAYS_RELOAD_LIBRARY, reload);
+            std::error_code ec;
+            fs::remove_all(dir, ec);
+        }
+    } restore{old_path, old_reload, dir};
+
+    // The library itself is process-wide (VTPRBackend.cpp) and keeps the two fake
+    // components after this test; their names are unique, and the only other VTPR
+    // states in the suite (reference-state test) expect a ValueError either way.
+
+    // A pure fluid builds SatL/SatV through get_copy(), which must know N
+    CHECK_NOTHROW(VTPRBackend({"CatchVTPRA"}, get_config_double(R_U_CODATA), true));
+
+    VTPRBackend AS({"CatchVTPRA", "CatchVTPRB"}, get_config_double(R_U_CODATA), false);
+    const std::vector<CoolPropDbl> z{0.4, 0.6};
+    AS.set_mole_fractions(std::vector<double>(z.begin(), z.end()));
+    const double M = AS.molar_mass();
+    CHECK(M == Catch::Approx(0.4 * 0.05 + 0.6 * 0.08));
+    CHECK_THROWS_AS(AS.set_mole_fractions(std::vector<double>{0.2, 0.3, 0.5}), ValueError);
+    CHECK_THROWS_AS(AS.set_mole_fractions(std::vector<double>{1.0}), ValueError);
+    CHECK(AS.get_mole_fractions() == z);
+
+    // So must a copy of the mixture
+    std::unique_ptr<HelmholtzEOSMixtureBackend> copy(AS.get_copy(false));
+    CHECK_NOTHROW(copy->set_mole_fractions(z));
+    CHECK(copy->molar_mass() == Catch::Approx(M));
+}
+
+namespace {
+// A copy of the envelope through the points `idx` of `env`, in that order
+CoolProp::PhaseEnvelopeData envelope_subset(const CoolProp::PhaseEnvelopeData& env, const std::vector<std::size_t>& idx) {
+    CoolProp::PhaseEnvelopeData out;
+    const std::size_t Ncomp = env.x.size();
+    out.resize(Ncomp);
+    for (std::size_t i : idx) {
+        std::vector<CoolPropDbl> x(Ncomp), y(Ncomp);
+        for (std::size_t j = 0; j < Ncomp; ++j) {
+            x[j] = env.x[j][i];
+            y[j] = env.y[j][i];
+        }
+        out.store_variables(env.T[i], env.p[i], env.rhomolar_liq[i], env.rhomolar_vap[i], env.hmolar_liq[i], env.hmolar_vap[i], env.smolar_liq[i],
+                            env.smolar_vap[i], x, y);
+    }
+    out.built = true;
+    return out;
+}
+}  // namespace
+
+TEST_CASE("Phase envelope refine and finalize stay inside short envelopes", "[phase_envelope]") {
+    using namespace CoolProp;
+    std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", "Methane&Ethane"));
+    AS->set_mole_fractions({0.4, 0.6});
+    AS->build_phase_envelope("");
+    auto& HEOS = *dynamic_cast<HelmholtzEOSMixtureBackend*>(AS.get());
+    const PhaseEnvelopeData full = HEOS.PhaseEnvelope;
+    const std::size_t n = full.T.size();
+    REQUIRE(n > 20);
+    const std::size_t iTmax = std::distance(full.T.begin(), std::max_element(full.T.begin(), full.T.end()));
+    const std::size_t ipmax = std::distance(full.p.begin(), std::max_element(full.p.begin(), full.p.end()));
+    CAPTURE(n, iTmax, ipmax);
+    REQUIRE(iTmax < ipmax);  // methane/ethane: the cricondentherm comes before the cricondenbar
+    REQUIRE(ipmax + 3 < n);
+
+    SECTION("finalize with the temperature maximum as the first point") {
+        // T falls from the start, p peaks inside: a Type I envelope whose T maximum
+        // is at index 0.  finalize() read env.T[iTmax - 1] (ANT-2026-REE9BKA9)
+        const std::size_t mid = (iTmax + ipmax) / 2;
+        // The stale reads only show under ASan or libc++ bounds checking (verified with
+        // _LIBCPP_HARDENING_MODE_DEBUG: the old code aborts here).  Functionally, the
+        // T maximum at index 0 is skipped and only the interior p maximum may add a point.
+        HEOS.PhaseEnvelope = envelope_subset(full, {iTmax, mid, ipmax, (ipmax + n - 1) / 2, n - 2, n - 1});
+        REQUIRE(HEOS.PhaseEnvelope.p.back() < HEOS.PhaseEnvelope.p[2]);
+        const std::vector<double> T_before = HEOS.PhaseEnvelope.T;
+        CHECK_NOTHROW(PhaseEnvelopeRoutines::finalize(HEOS));
+        const auto& env = HEOS.PhaseEnvelope;
+        CHECK(env.iTsat_max == 0);
+        CHECK(env.T.front() == T_before.front());
+        CHECK(env.T.size() <= T_before.size() + 1);
+    }
+    SECTION("refine a four-point envelope") {
+        // The first interval is already fine enough, so refine() reaches i = 1 on four
+        // points, where it interpolated through i-3 (ANT-2026-JGJFGC1A).  As above, the
+        // read itself only shows under ASan or libc++ bounds checking.
+        std::size_t k = 0;
+        while (k + 1 < n && std::abs(full.rhomolar_vap[k] / full.rhomolar_vap[k + 1] - 1) >= 0.1) {
+            ++k;
+        }
+        REQUIRE(k + 1 < iTmax);
+        REQUIRE(std::abs(full.p[k] / full.p[k + 1] - 1) < 0.1);
+        HEOS.PhaseEnvelope = envelope_subset(full, {k, k + 1, ipmax, n - 1});
+        CHECK_NOTHROW(PhaseEnvelopeRoutines::refine(HEOS, "veryfine"));
+        const auto& env = HEOS.PhaseEnvelope;
+        CHECK(env.T.size() >= 4);
+        CHECK(std::is_sorted(env.rhomolar_vap.begin(), env.rhomolar_vap.end()));
+    }
+}
+
+TEST_CASE("HAPropsSI with entropy input above the boiling point fails instead of hanging", "[HAPropsSI][humid_air]") {
+    // Above the boiling point at p, an entropy below that of dry air has no humidity
+    // ratio W >= 0.  Brent_HAProps_W got an unusable upper bound for W and pulled it
+    // towards W = 0 forever (ANT-2026-40BBE0VS)
+    const double p = 101325;
+    for (auto [T, s] : std::vector<std::pair<double, double>>{{400, 0}, {400, -500}, {450, 500}, {500, 0}}) {
+        CAPTURE(T, s);
+        const auto t0 = std::chrono::steady_clock::now();
+        // HAPropsSI reports any error by returning _HUGE
+        const double W = HumidAir::HAPropsSI("W", "T", T, "S", s, "P", p);
+        const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        CAPTURE(W, elapsed);
+        CHECK(elapsed < 5.0);
+        CHECK(W == _HUGE);
+    }
+    // A reachable entropy at the same temperature still solves
+    const double W = HumidAir::HAPropsSI("W", "T", 400, "S", 2000, "P", p);
+    CHECK(W == Catch::Approx(0.188).epsilon(0.02));
+    CHECK(HumidAir::HAPropsSI("S", "T", 400, "W", W, "P", p) == Catch::Approx(2000).epsilon(1e-6));
+}
+
+TEST_CASE("States with a replaced residual model do not share the fluid's superancillary or caches", "[superanc][COO-249]") {
+    using namespace CoolProp;
+    // The superancillary and the caloric / melting-line caches are per fluid and shared
+    // by every state of it.  A -SRK / -PengRobinson / change_EOS state kept the fluid's
+    // name and superancillary: its saturation came from the real fluid, and if it was the
+    // first to need the caloric curves or the melting-line table, it built them from its
+    // own model for every later state of the fluid (ANT-2026-0LLFNZFL, ANT-2026-MPI280UC).
+    SECTION("no superancillary on a cubic-replaced state") {
+        for (const std::string name : {"Water-SRK", "Water-PengRobinson"}) {
+            CAPTURE(name);
+            std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", name));
+            auto* H = dynamic_cast<HelmholtzEOSMixtureBackend*>(AS.get());
+            REQUIRE(H != nullptr);
+            CHECK(H->get_superanc() == nullptr);
+        }
+        std::shared_ptr<AbstractState> W(AbstractState::factory("HEOS", "Water"));
+        W->change_EOS(0, "SRK");
+        CHECK(dynamic_cast<HelmholtzEOSMixtureBackend*>(W.get())->get_superanc() == nullptr);
+        // The fluid's own states keep theirs
+        std::shared_ptr<AbstractState> plain(AbstractState::factory("HEOS", "Water"));
+        CHECK(dynamic_cast<HelmholtzEOSMixtureBackend*>(plain.get())->get_superanc() != nullptr);
+    }
+    SECTION("Water-SRK saturation is SRK's, not IAPWS-95's") {
+        // PropsSI reports an error by returning inf, so every value is checked to be finite first
+        const auto srk_matches_cubic_backend = [](const char* out, const char* in, double value) {
+            const double heos_srk = PropsSI(out, in, value, "Q", 0, "Water-SRK"), cubic = PropsSI(out, in, value, "Q", 0, "SRK::Water"),
+                         iapws = PropsSI(out, in, value, "Q", 0, "Water");
+            CAPTURE(out, in, value, heos_srk, cubic, iapws);
+            REQUIRE(ValidNumber(heos_srk));
+            REQUIRE(ValidNumber(cubic));
+            REQUIRE(ValidNumber(iapws));
+            // The two SRK implementations differ slightly in Tc, pc, acentric factor and R
+            CHECK(heos_srk == Catch::Approx(cubic).epsilon(1e-3));
+            CHECK(std::abs(heos_srk / iapws - 1) > 5e-3);
+        };
+        srk_matches_cubic_backend("Dmolar", "P", 1e5);
+        srk_matches_cubic_backend("T", "P", 1e5);
+        srk_matches_cubic_backend("Dmolar", "T", 375);
+        srk_matches_cubic_backend("P", "T", 375);
+    }
+    SECTION("saturation of a replaced model is a real coexistence state, up to the critical point") {
+        // Two sources of wrong roots.  The fluid's critical-region spline (R134a's is the
+        // widest, 2.6 K) handed its own densities to the replaced model.  The classic solvers
+        // start from the fluid's ancillaries and converged onto nearly equal densities, where
+        // pL = pV holds trivially, so the density gap is checked too: an analytic EOS has
+        // (rhoL - rhoV)/rhoc >= 4*sqrt(1 - T/Tc).
+        struct Sat
+        {
+            double T, p, rhoL, rhoV;
+        };
+        const auto check_coexistence = [](AbstractState& AS) {
+            auto& H = dynamic_cast<HelmholtzEOSMixtureBackend&>(AS);
+            const auto& EOS = H.get_components().at(0).EOS();
+            const Sat s{AS.T(), AS.p(), AS.saturated_liquid_keyed_output(iDmolar), AS.saturated_vapor_keyed_output(iDmolar)};
+            const double pL = H.calc_pressure_nocache(s.T, s.rhoL), pV = H.calc_pressure_nocache(s.T, s.rhoV);
+            const double gL = H.calc_gibbsmolar_nocache(s.T, s.rhoL), gV = H.calc_gibbsmolar_nocache(s.T, s.rhoV);
+            CAPTURE(s.T, s.p, s.rhoL, s.rhoV, pL, pV, gL, gV);
+            CHECK(pL == Catch::Approx(s.p).epsilon(1e-7));
+            CHECK(pV == Catch::Approx(s.p).epsilon(1e-7));
+            CHECK(std::abs(gL - gV) < 1e-7 * AS.gas_constant() * s.T);
+            CHECK((s.rhoL - s.rhoV) / EOS.reduce.rhomolar > 3 * std::sqrt(1 - s.T / EOS.reduce.T));
+            return s;
+        };
+        const std::vector<double> distances{1e-7, 1e-5, 1e-4, 1e-3, 3e-3, 5e-3, 0.01, 0.02, 0.05, 0.1, 0.3};
+        for (const std::string fluid : {"R134a", "Water", "Propane"}) {
+            for (const std::string EOS : {"SRK", "Peng-Robinson"}) {
+                for (const double d : distances) {
+                    CAPTURE(fluid, EOS, d);
+                    std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", fluid));
+                    AS->change_EOS(0, EOS);
+                    AS->update(QT_INPUTS, 0.5, dynamic_cast<HelmholtzEOSMixtureBackend&>(*AS).get_components().at(0).EOS().reduce.T * (1 - d));
+                    const Sat s = check_coexistence(*AS);
+                    CHECK(1 / AS->rhomolar() == Catch::Approx(0.5 / s.rhoL + 0.5 / s.rhoV));
+                    // P,Q finds the same state, here through the fluid-name route
+                    std::shared_ptr<AbstractState> byname(AbstractState::factory("HEOS", fluid + (EOS == "SRK" ? "-SRK" : "-PengRobinson")));
+                    byname->update(PQ_INPUTS, s.p, 0);
+                    CHECK(byname->T() == Catch::Approx(s.T).epsilon(1e-10));
+                    check_coexistence(*byname);
+                }
+            }
+            // Xiang-Deiters has no exact saturation: a real coexistence state or an error
+            int solved = 0;
+            for (const double d : distances) {
+                CAPTURE(fluid, d);
+                std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", fluid));
+                AS->change_EOS(0, "XiangDeiters");
+                try {
+                    AS->update(QT_INPUTS, 0, dynamic_cast<HelmholtzEOSMixtureBackend&>(*AS).get_components().at(0).EOS().reduce.T * (1 - d));
+                } catch (const CoolPropBaseError&) {
+                    continue;
+                }
+                ++solved;
+                check_coexistence(*AS);
+            }
+            CHECK(solved >= 4);
+        }
+        // The fluid's own states keep the spline
+        std::shared_ptr<AbstractState> plain(AbstractState::factory("HEOS", "R134a"));
+        CHECK(dynamic_cast<HelmholtzEOSMixtureBackend&>(*plain).get_components().at(0).EOS().critical_region_splines.enabled);
+    }
+    SECTION("saturation of a replaced cubic outside its range is an error") {
+        std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", "Water-SRK"));
+        const auto& EOS = dynamic_cast<HelmholtzEOSMixtureBackend&>(*AS).get_components().at(0).EOS();
+        CHECK_THROWS_AS(AS->update(QT_INPUTS, 0, 1.001 * EOS.reduce.T), ValueError);
+        CHECK_THROWS_AS(AS->update(PQ_INPUTS, 1.001 * EOS.reduce.p, 0), ValueError);
+        CHECK_THROWS_AS(AS->update(PQ_INPUTS, 1e-3, 0), ValueError);
+        // MM's own critical temperature (518.75 K) is above the cubic's (518.70 K)
+        std::shared_ptr<AbstractState> MM(AbstractState::factory("HEOS", "MM-SRK"));
+        const double Tc_cubic = dynamic_cast<HelmholtzEOSMixtureBackend&>(*MM).get_components().at(0).EOS().reduce.T;
+        CHECK_THROWS_AS(MM->update(QT_INPUTS, 0, Tc_cubic + 0.01), ValueError);
+        CHECK_NOTHROW(MM->update(QT_INPUTS, 0, Tc_cubic - 0.01));
+    }
+    SECTION("flashes of a replaced cubic take their phase from its own saturation curve") {
+        std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", "Water-SRK"));
+        const double p = 1e5;
+        AS->update(PQ_INPUTS, p, 0);
+        const double Tsat = AS->T(), hL = AS->saturated_liquid_keyed_output(iHmolar), hV = AS->saturated_vapor_keyed_output(iHmolar);
+        // 374 K at 1 bar is steam for IAPWS-95 (372.76 K) but liquid for SRK (375.2 K)
+        REQUIRE(Tsat > 374.5);
+        AS->update(PT_INPUTS, p, 374);
+        CHECK(AS->phase() == iphase_liquid);
+        const double h374 = AS->hmolar();
+        AS->update(HmolarP_INPUTS, h374, p);
+        CHECK(AS->T() == Catch::Approx(374).epsilon(1e-8));
+        AS->update(HmolarP_INPUTS, 0.75 * hL + 0.25 * hV, p);
+        CHECK(AS->T() == Catch::Approx(Tsat).epsilon(1e-9));
+        CHECK(AS->Q() == Catch::Approx(0.25).epsilon(1e-6));
+    }
+    SECTION("a replaced cubic decides the phase from its own critical point and lowest saturation state") {
+        // The original fluid's critical point, triple-point pressure and triple-point
+        // densities used to decide the phase.  They differ from the cubic's: in Tc for R134a,
+        // MM and Methanol, in the liquid density at the triple point for PR Argon and
+        // Hydrogen; R1233ZD(E) is only in the cubic library and has none.
+        for (const std::string name : {"R134a-SRK", "MM-PengRobinson", "Methanol-SRK", "Argon-PengRobinson", "Hydrogen-SRK", "Water-SRK",
+                                       "Water-PengRobinson", "R1233ZD(E)-SRK"}) {
+            CAPTURE(name);
+            std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", name));
+            auto& H = dynamic_cast<HelmholtzEOSMixtureBackend&>(*AS);
+            const auto& fluid = H.get_components().at(0);
+            const double Tc = AS->T_critical(), pc = AS->p_critical(), rhoc = AS->rhomolar_critical();
+            // The critical point satisfies the cubic's conditions, and every route returns it
+            CAPTURE(Tc, pc, rhoc);
+            CHECK(Tc == Catch::Approx(fluid.EOS().reduce.T).epsilon(1e-12));
+            CHECK(H.calc_pressure_nocache(Tc, rhoc) == Catch::Approx(pc).epsilon(1e-9));
+            CHECK(std::abs(H.calc_pressure_nocache(Tc, 1.01 * rhoc) / pc - 1) < 1e-4);
+            CHECK(std::abs(H.calc_pressure_nocache(Tc, 0.99 * rhoc) / pc - 1) < 1e-4);
+            CHECK_NOTHROW(AS->update(PQ_INPUTS, pc, 0));
+            CHECK(AS->rhomolar() == Catch::Approx(rhoc).epsilon(1e-6));
+            CHECK_NOTHROW(AS->update(PT_INPUTS, pc, Tc));
+            CHECK(AS->rhomolar() == Catch::Approx(rhoc).epsilon(1e-6));
+
+            const double Tmin = std::max<double>(fluid.EOS().sat_min_liquid.T, 0.4 * Tc);
+            for (const double x : {0.02, 0.3, 0.7, 0.95, 0.999}) {
+                const double T = Tmin + x * (Tc - Tmin);
+                CAPTURE(T);
+                AS->update(QT_INPUTS, 0, T);
+                const double psat = AS->p(), rhoL = AS->rhomolar();
+                AS->update(QT_INPUTS, 1, T);
+                const double rhoV = AS->rhomolar();
+                CAPTURE(psat, rhoL, rhoV);
+                // Either side of the saturation pressure.  A melting line, where the fluid has
+                // one, is still the fluid's own and can refuse the liquid.
+                if (!AS->has_melting_line()) {
+                    AS->update(PT_INPUTS, 1.05 * psat, T);
+                    CHECK(AS->rhomolar() >= rhoL);
+                }
+                AS->update(PT_INPUTS, 0.95 * psat, T);
+                CHECK(AS->rhomolar() <= rhoV);
+                // Density with T, a caloric property or pressure, inside the dome
+                for (const double Q : {0.1, 0.5, 0.9}) {
+                    CAPTURE(Q);
+                    const double rho = 1 / (Q / rhoV + (1 - Q) / rhoL);
+                    AS->update(DmolarT_INPUTS, rho, T);
+                    CHECK(AS->phase() == iphase_twophase);
+                    CHECK(AS->Q() == Catch::Approx(Q).epsilon(1e-6));
+                    CHECK(AS->p() == Catch::Approx(psat).epsilon(1e-9));
+                    const double h = AS->hmolar(), entropy = AS->smolar(), u = AS->umolar();
+                    for (const auto& [pair, v1, v2] : std::vector<std::tuple<input_pairs, double, double>>{{DmolarHmolar_INPUTS, rho, h},
+                                                                                                           {DmolarSmolar_INPUTS, rho, entropy},
+                                                                                                           {DmolarUmolar_INPUTS, rho, u},
+                                                                                                           {DmolarP_INPUTS, rho, psat},
+                                                                                                           {HmolarP_INPUTS, h, psat},
+                                                                                                           {PSmolar_INPUTS, psat, entropy}}) {
+                        CAPTURE(get_input_pair_short_desc(pair));
+                        CHECK_NOTHROW(AS->update(pair, v1, v2));
+                        CHECK(AS->T() == Catch::Approx(T).epsilon(1e-6));
+                        CHECK(AS->p() == Catch::Approx(psat).epsilon(1e-5));
+                    }
+                }
+            }
+            // Single-phase density at p and T is a stable root of the EOS, on both sides of pc and Tc
+            for (const double Tr : {0.6, 0.9, 1.0001, 1.2, 2.0}) {
+                for (const double pr : {1e-4, 0.3, 1.001, 5.0, 30.0}) {
+                    if (AS->has_melting_line() && Tr < 1) {
+                        continue;
+                    }
+                    CAPTURE(Tr, pr);
+                    const double T = Tr * Tc, p = pr * pc;
+                    CHECK_NOTHROW(AS->update(PT_INPUTS, p, T));
+                    CHECK(H.calc_pressure_nocache(T, AS->rhomolar()) == Catch::Approx(p).epsilon(1e-8));
+                    CHECK(AS->first_partial_deriv(iP, iDmolar, iT) > 0);
+                }
+            }
+            // Below the critical temperature but inside the original fluid's supercritical region
+            AS->update(DmolarT_INPUTS, rhoc, Tc - 0.05);
+            CHECK(AS->phase() == iphase_twophase);
+        }
+    }
+    SECTION("density of a replaced cubic at p and T where its polynomial is ill-conditioned") {
+        // SRK's attraction vanishes where alpha(T) = 0, inside the fluids' temperature range, and
+        // with it the leading coefficient of the cubic in density
+        for (const auto& [name, Tlo, Thi] : std::vector<std::tuple<std::string, double, double>>{
+               {"Nitrogen-SRK", 1025, 1036}, {"CO2-SRK", 1485, 1497}, {"Argon-SRK", 1438, 1455}, {"Water-PengRobinson", 1370, 1377}}) {
+            std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", name));
+            auto& H = dynamic_cast<HelmholtzEOSMixtureBackend&>(*AS);
+            for (const double p : {1e-6, 1e3, 101325.0, 1e6}) {
+                double worst = 0;
+                for (int i = 0; i <= 200; ++i) {
+                    const double T = Tlo + (Thi - Tlo) * i / 200;
+                    AS->update(PT_INPUTS, p, T);
+                    const double err = std::abs(H.calc_pressure_nocache(T, AS->rhomolar()) / p - 1);
+                    worst = std::isfinite(err) ? std::max(worst, err) : HUGE_VAL;
+                }
+                CAPTURE(name, p, worst);
+                CHECK(worst < 1e-9);
+            }
+        }
+    }
+    SECTION("P,T with guesses works again on a replaced cubic that already has a phase") {
+        std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", "Water-SRK"));
+        GuessesStructure guess;
+        guess.rhomolar = 30;
+        for (const double T : {400.0, 420.0, 440.0}) {
+            CAPTURE(T);
+            CHECK_NOTHROW(AS->update_with_guesses(PT_INPUTS, 1e5, T, guess));
+            const double rho = AS->rhomolar();
+            AS->update(PT_INPUTS, 1e5, T);
+            CHECK(rho == Catch::Approx(AS->rhomolar()).epsilon(1e-9));
+        }
+    }
+    SECTION("the result of change_EOS does not depend on earlier changes") {
+        const auto states = [](const std::vector<std::string>& changes) {
+            std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", "Water"));
+            for (const auto& EOS : changes) {
+                AS->change_EOS(0, EOS);
+            }
+            const auto& fluid = dynamic_cast<HelmholtzEOSMixtureBackend&>(*AS).get_components().at(0);
+            return std::vector<double>{
+              fluid.crit.T, fluid.crit.p, fluid.crit.rhomolar, fluid.triple_liquid.rhomolar, fluid.EOS().ptriple, fluid.EOS().sat_min_liquid.p};
+        };
+        const auto SRK = states({"SRK"}), PR = states({"Peng-Robinson"}), XD = states({"XiangDeiters"});
+        CHECK(SRK != PR);
+        CHECK(XD == states({}));  // Xiang-Deiters keeps the fluid's own states
+        CHECK(states({"Peng-Robinson", "SRK"}) == SRK);
+        CHECK(states({"SRK", "Peng-Robinson"}) == PR);
+        CHECK(states({"SRK", "XiangDeiters"}) == XD);
+    }
+    SECTION("H,S and Q,S of a replaced cubic") {
+        for (const std::string name : {"Water-SRK", "Methanol-SRK", "Argon-PengRobinson"}) {
+            CAPTURE(name);
+            std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", name));
+            const double Tc = AS->T_critical();
+            const double Tmin = dynamic_cast<HelmholtzEOSMixtureBackend&>(*AS).get_components().at(0).EOS().sat_min_liquid.T;
+            int QS_solved = 0;
+            for (const double x : {0.02, 0.3, 0.6, 0.9}) {
+                const double T = Tmin + x * (Tc - Tmin);
+                for (const double Q : {0.2, 0.5, 0.8}) {
+                    CAPTURE(T, Q);
+                    AS->update(QT_INPUTS, Q, T);
+                    const double h = AS->hmolar(), entropy = AS->smolar();
+                    CHECK_NOTHROW(AS->update(HmolarSmolar_INPUTS, h, entropy));
+                    CHECK(AS->T() == Catch::Approx(T).epsilon(1e-6));
+                    CHECK(AS->phase() == iphase_twophase);
+                }
+                AS->update(QT_INPUTS, 0, T);
+                const double sL = AS->smolar();
+                CAPTURE(T, sL);
+                try {
+                    AS->update(QSmolar_INPUTS, 0, sL);
+                } catch (const CoolPropBaseError&) {
+                    continue;  // no exact path yet: an error is allowed, another state is not
+                }
+                ++QS_solved;
+                CHECK(AS->T() == Catch::Approx(T).epsilon(1e-6));
+            }
+            CHECK(QS_solved >= 1);
+        }
+    }
+    SECTION("neither an -SRK state nor a non-unit fraction builds the fluid's caloric curves") {
+        // MD4M is rarely used, so its caloric curves are usually unbuilt here.  Q,S
+        // requests reach the curve build, which used to evaluate the calling state's model
+        // and composition into MD4M's shared curves.  Q,S solves polish with the EOS,
+        // which can hide a wrong curve, so the curve itself is compared with MD4M's EOS.
+        // On master since #3617 the -SRK curve happens to fail the extrema check and is
+        // not stored, so the mole-fraction trigger is what fails without the fix.
+        const double T0 = 450;
+        std::shared_ptr<AbstractState> ref(AbstractState::factory("HEOS", "MD4M"));
+        {
+            auto sa0 = dynamic_cast<HelmholtzEOSMixtureBackend*>(ref.get())->get_superanc();
+            REQUIRE(sa0 != nullptr);
+            if (sa0->has_variable('S')) {
+                // Another test in this process built MD4M's curves first, from MD4M itself,
+                // so the triggers below cannot reach the build.  Run [COO-249] alone.
+                SKIP("MD4M's caloric curves were already built in this process");
+            }
+        }
+        ref->update(QT_INPUTS, 0, T0);  // Q,T needs no caloric curve
+        const double s0 = ref->smolar();
+        try {
+            std::shared_ptr<AbstractState> srk(AbstractState::factory("HEOS", "MD4M-SRK"));
+            srk->update(QSmolar_INPUTS, 0, s0);
+        } catch (...) {  // NOLINT(bugprone-empty-catch): only the side effect matters
+        }
+        try {
+            std::shared_ptr<AbstractState> x100(AbstractState::factory("HEOS", "MD4M"));
+            x100->set_mole_fractions({100.0});
+            x100->update(QSmolar_INPUTS, 0, s0);
+        } catch (...) {  // NOLINT(bugprone-empty-catch): only the side effect matters
+        }
+        std::shared_ptr<AbstractState> real(AbstractState::factory("HEOS", "MD4M"));
+        auto& H = *dynamic_cast<HelmholtzEOSMixtureBackend*>(real.get());
+        H.ensure_caloric_superancillaries();
+        auto sa = H.get_superanc();
+        REQUIRE(sa != nullptr);
+        REQUIRE(sa->has_variable('S'));
+        CAPTURE(s0);
+        CHECK(sa->eval_sat(T0, 'S', 0) == Catch::Approx(s0).margin(1e-3));
+        real->update(QSmolar_INPUTS, 0, s0);
+        CHECK(real->T() == Catch::Approx(T0).epsilon(1e-8));
+    }
+    SECTION("the melting-line table is never built from or given to a replaced model") {
+        std::shared_ptr<AbstractState> srk(AbstractState::factory("HEOS", "HeavyWater-SRK"));
+        CHECK(get_melting_caloric_cached(*dynamic_cast<HelmholtzEOSMixtureBackend*>(srk.get())) == nullptr);
+        std::shared_ptr<AbstractState> plain(AbstractState::factory("HEOS", "HeavyWater"));
+        CHECK(get_melting_caloric_cached(*dynamic_cast<HelmholtzEOSMixtureBackend*>(plain.get())) != nullptr);
+    }
+    SECTION("a one-component state only takes a mole fraction of 1") {
+        std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", "Water"));
+        CHECK_THROWS_AS(AS->set_mole_fractions({100.0}), ValueError);
+        CHECK_THROWS_AS(AS->set_mole_fractions({0.5}), ValueError);
+        CHECK_NOTHROW(AS->set_mole_fractions({1.0 + 1e-12}));
+        CHECK(AS->get_mole_fractions() == std::vector<CoolPropDbl>{1.0});
+    }
+}
+
+TEST_CASE("Chemical potential of a pure fluid equals its Gibbs energy", "[superanc][COO-249]") {
+    // The ideal-gas part is referenced to the reducing state, which is not the critical state of
+    // every fluid (Air, Helium, Methanol, R134a) nor of a replaced cubic.
+    using namespace CoolProp;
+    for (const std::string name :
+         {"Water", "Air", "Helium", "Methanol", "R134a", "Water-SRK", "Water-PengRobinson", "R134a-SRK", "Propane-PengRobinson"}) {
+        for (const double T : {400.0, 600.0}) {
+            CAPTURE(name, T);
+            std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", name));
+            AS->update(PT_INPUTS, 1e5, T);
+            CHECK(AS->chemical_potential(0) == Catch::Approx(AS->gibbsmolar()).epsilon(1e-10).margin(1e-6));
+        }
+    }
+    for (const std::string name : {"Methanol", "R134a", "Water-SRK"}) {
+        CAPTURE(name);
+        std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", name));
+        AS->update(PQ_INPUTS, 1e5, 0.4);
+        CHECK(AS->chemical_potential(0) == Catch::Approx(AS->gibbsmolar()).epsilon(1e-7).margin(1e-4));
+    }
+}
+
+TEST_CASE("P,Q at the critical pressure of a replaced cubic gives its critical T and density", "[superanc][COO-249]") {
+    using namespace CoolProp;
+    for (const std::string name : {"Water-SRK", "R134a-PengRobinson"}) {
+        CAPTURE(name);
+        std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", name));
+        AS->update(PQ_INPUTS, AS->p_critical(), 0.5);
+        CHECK(AS->T() == Catch::Approx(AS->T_critical()).epsilon(1e-10));
+        CHECK(AS->rhomolar() == Catch::Approx(AS->rhomolar_critical()).epsilon(1e-6));
+        // Same label as a fluid with its own superancillary
+        std::shared_ptr<AbstractState> own(AbstractState::factory("HEOS", "Water"));
+        auto* H = dynamic_cast<HelmholtzEOSMixtureBackend*>(own.get());
+        REQUIRE(H != nullptr);
+        own->update(PQ_INPUTS, H->get_superanc()->get_pmax(), 0.5);
+        CHECK(own->phase() == iphase_twophase);
+        CHECK(AS->phase() == iphase_twophase);
     }
 }
 

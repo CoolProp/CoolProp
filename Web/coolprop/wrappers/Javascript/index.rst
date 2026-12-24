@@ -12,7 +12,7 @@ Pre-Compiled Binaries
 
 * You can load your js file into your website, following the structure of `the example here <https://github.com/CoolProp/CoolProp/blob/master/Web/coolprop/wrappers/Javascript/index.html>`_, which is also included at the above download.
 
-* A live demo of the Javascript library in action can be found in the `CoolPropJavascriptDemo <https://github.com/dvd101x/CoolPropJavascriptDemo>`_ repository.
+* A live demo of the Javascript library in action can be found in the `Web Thermodynamics Example using CoolProp <https://github.com/dvd101x/web-thermodynamics>`_ repository.
 
 
 Serving the JS
@@ -35,6 +35,74 @@ The .wasm file can cause some problems for hosting emscripten-compiled JS files.
 
 On Apache, you need to `setup the server appropriately <https://emscripten.org/docs/compiling/WebAssembly.html?highlight=apache#web-server-setup>`_.
 
+Many States: Reuse One AbstractState
+====================================
+
+``PropsSI`` builds and throws away an ``AbstractState`` on every call.  With a
+Release build of ``coolprop.js`` (as CI builds it) in Node, a water ``PropsSI`` call takes about 0.2 ms, against
+15--25 µs to update one ``AbstractState`` that you keep; in a size-optimized (``-Oz``)
+build running in Google Apps Script, ``PropsSI`` took about 1 ms per call against
+5--25 µs.  When you evaluate many states of the same fluid (a table, a plot, a loop),
+build the ``AbstractState`` once and update it.  ``get_parameter_index`` and
+``generate_update_pair`` turn ``PropsSI``-style keys into what ``update`` and
+``keyed_output`` take, using CoolProp's own logic, so the inputs may come in either
+order.  They take plain parameter names such as ``"T"`` or ``"Hmass"``; a ``PropsSI``
+phase suffix such as ``"T|liquid"`` is not accepted and throws::
+
+    const coolprop = await Module();
+    const AS = coolprop.factory("HEOS", "Water");
+    const out = coolprop.get_parameter_index("Dmass");
+    for (const T of [300, 350, 400]) {
+        // {pair, value1, value2}, already ordered for update(); here PT_INPUTS, p, T
+        const up = coolprop.generate_update_pair("T", T, "P", 101325);
+        try {
+            AS.update(up.pair, up.value1, up.value2);
+            console.log(T, AS.keyed_output(out));
+        } catch (e) {
+            console.log(T, "skipped:", e.message);
+        }
+    }
+    AS.delete();  // free the C++ object; the JS garbage collector does not
+
+If the two keys do not make an input pair, ``up.pair`` is
+``coolprop.input_pairs.INPUT_PAIR_INVALID``.  An unknown key makes
+``get_parameter_index`` and ``generate_update_pair`` throw.
+
+Imposing the Phase
+==================
+
+When you know which phase a state is in, ``specify_phase`` skips the phase
+determination of the flash; ``unspecify_phase`` turns it back on.  This matters
+most for mixtures, whose PT flash otherwise runs a stability analysis: for
+Propane/Butane 0.8/0.2 (mass) above its cricondenbar, a PT flash took about
+0.2--0.4 ms without and 12--20 µs with ``iphase_supercritical`` in a Release build
+under Node, with the same result.  An imposed phase that does not hold at the state
+gives a metastable or failed solution, so impose it only where you know it::
+
+    const AS = coolprop.factory("HEOS", "Propane&Butane");
+    AS.set_mass_fractions([0.8, 0.2]);
+    AS.specify_phase(coolprop.phases.iphase_supercritical);
+    for (const T of [250, 300, 350]) {
+        AS.update(coolprop.input_pairs.PT_INPUTS, 80e5, T);
+        console.log(T, AS.hmass());
+    }
+    AS.unspecify_phase();
+    AS.delete();
+
+Errors
+======
+
+A function or method that fails in CoolProp throws an ordinary JS ``Error`` whose
+``message`` is CoolProp's message, so you can catch it and carry on, as in the loop
+above.  ``AbstractState.update`` throws for a state it cannot evaluate; ``PropsSI``
+does not throw, but returns ``Infinity`` and leaves the message in
+``get_global_param_string("errstring")``.  This holds both after ``await Module()``
+and inside an ``onRuntimeInitialized`` callback passed to ``Module({...})``.
+
+Before 8.2.0, each caught error left the WebAssembly stack unrestored and leaked the
+C++ exception, and after a few dozen of them every call failed with "memory access
+out of bounds".
+
 User-Compiled Binaries
 ======================
 
@@ -46,7 +114,7 @@ We run the emscripten-based builds in a docker container and you can follow `the
 
 Linux (deprecated)
 ------------------
-We are following the instructions from `emscripten.org <https://kripken.github.io/emscripten-site/docs/getting_started/downloads.html>`_ - download the portable emscripten SDK `emsdk` for linux.
+We are following the instructions from `emscripten.org <https://emscripten.org/docs/getting_started/downloads.html>`_ - download the portable emscripten SDK `emsdk` for linux.
 
 1. First download node.js, clang++ and llvm using::
 
@@ -84,7 +152,7 @@ We are following the instructions from `emscripten.org <https://kripken.github.i
 
 Windows (deprecated)
 --------------------
-1. Download the `EMSDK installer <https://kripken.github.io/emscripten-site/docs/getting_started/downloads.html>`_, run the web download installer, that will install everything, and get you ready.
+1. Download the `EMSDK installer <https://emscripten.org/docs/getting_started/downloads.html>`_, run the web download installer, that will install everything, and get you ready.
 
 2. In the ``%HOME%/.emscripten`` file, make sure that there is only one entry for NODE_JS and it points to the right place.  Mine looks like::
 

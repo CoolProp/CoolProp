@@ -35,7 +35,15 @@ class VTPRBackend : public PengRobinsonBackend
    public:
     VTPRBackend(const std::vector<std::string>& fluid_identifiers, const std::vector<double>& Tc, const std::vector<double>& pc,
                 const std::vector<double>& acentric, double R_u, bool generate_SatL_and_SatV = true) {
+        // get_copy() builds SatL/SatV through here: give them the same N, components and
+        // molar masses as the other constructor, or set_mole_fractions() and
+        // calc_molar_mass() see an empty composition
+        N = fluid_identifiers.size();
+        components.resize(N);
         const UNIFACLibrary::UNIFACParameterLibrary& lib = LoadLibrary();
+        for (const auto& fluid_identifier : fluid_identifiers) {
+            molemass.push_back(lib.get_component("name", fluid_identifier).molemass);  // [kg/mol]
+        }
         cubic = std::make_shared<VTPRCubic>(Tc, pc, acentric, R_u, lib);
         setup(fluid_identifiers, generate_SatL_and_SatV);
     };
@@ -84,6 +92,11 @@ class VTPRBackend : public PengRobinsonBackend
     const UNIFACLibrary::UNIFACParameterLibrary& LoadLibrary();
 
     void set_mole_fractions(const std::vector<double>& z) override {
+        // Check before storing: a rejected vector used to stay behind, and later
+        // calls indexed it with N (ANT-2026-A62PRS9F)
+        if (z.size() != N) {
+            throw ValueError(format("size of mole fraction vector [%d] does not equal that of component vector [%d]", z.size(), N));
+        }
         mole_fractions = z;
         auto* _cubic = static_cast<VTPRCubic*>(cubic.get());
         _cubic->get_unifaq().set_mole_fractions(z);

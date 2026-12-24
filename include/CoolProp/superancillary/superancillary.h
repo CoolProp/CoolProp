@@ -36,6 +36,7 @@ Subsequent edits by Ian Bell
 #include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <map>
 #include <mutex>
 #include <set>
 #include <utility>
@@ -43,6 +44,7 @@ Subsequent edits by Ian Bell
 #include <functional>
 #include <sstream>
 #include <iomanip>
+#include <iterator>  // std::make_move_iterator
 #include <Eigen/Dense>
 
 // NOTE: boost (the TOMS 748 rootfinder) is intentionally NOT included here.  Its
@@ -120,6 +122,9 @@ inline void balance_matrix(const Matrix& A, Matrix& Aprime, Matrix& D) {
 
 inline void companion_matrix_transposed(const Eigen::ArrayXd& coeffs, Eigen::MatrixXd& A) {
     auto N = coeffs.size() - 1;  // degree
+    if (N < 2) {
+        throw std::invalid_argument("companion matrix needs a degree of at least 2");
+    }
     if (A.rows() != N) {
         throw std::invalid_argument("A.rows() != N");
     }
@@ -512,15 +517,27 @@ struct ChebyshevApproximation1D
             // Get the coefficients of the derivative's expansion (for x in [-1, 1])
             auto cd = expan.do_derivs(1);
             // First, right-trim the coefficients that are equal to zero
-            int ilastnonzero = static_cast<int>(cd.size()) - 1;
+            int ilastnonzero = -1;
             for (int i = static_cast<int>(cd.size()) - 1; i >= 0; --i) {
                 if (std::abs(cd[i]) != 0) {
                     ilastnonzero = i;
                     break;
                 }
             }
+            if (ilastnonzero < 1) {
+                // The derivative is a constant (or zero), so there is no extremum
+                continue;
+            }
             if (ilastnonzero != static_cast<int>(cd.size() - 1)) {
-                cd = head(cd, ilastnonzero);
+                cd = head(cd, ilastnonzero + 1);
+            }
+            if (ilastnonzero == 1) {
+                // Linear derivative c0 + c1*x, whose root needs no companion matrix (that one needs a degree of at least 2)
+                auto re_n11 = -cd[0] / cd[1];
+                if (re_n11 >= -1 && re_n11 <= 1) {
+                    x_at_extrema.push_back(((expan.xmax() - expan.xmin()) * re_n11 + (expan.xmax() + expan.xmin())) / 2.0);
+                }
+                continue;
             }
             // Then do eigenvalue rootfinding after balancing
             // Define working buffers here to avoid allocations all over the place
@@ -536,7 +553,17 @@ struct ChebyshevApproximation1D
             cprime = companion_matrix;
 
             detail::balance_matrix(companion_matrix, cprime, D);
-            for (auto& root : companion_matrix.eigenvalues()) {
+            // A failed solve leaves the eigenvalues uninitialised (NoConvergence) or only
+            // partly filled (NumericalIssue, e.g. from non-finite coefficients), so check
+            // before reading them as roots
+            Eigen::EigenSolver<Eigen::MatrixXd> eigensolver(companion_matrix, false);
+            if (eigensolver.info() != Eigen::Success) {
+                std::stringstream ss;
+                ss << std::setprecision(17) << "eigenvalue rootfinding for the extrema of the Chebyshev expansion on [" << expan.xmin() << ", "
+                   << expan.xmax() << "] failed (no convergence, or non-finite coefficients)";
+                throw std::invalid_argument(ss.str());
+            }
+            for (auto& root : eigensolver.eigenvalues()) {
                 // re_n11 is in [-1,1], need to rescale back to real units
                 auto re_n11 = root.real(), im = root.imag();
                 if (std::abs(im) < thresh_im) {
@@ -1125,8 +1152,10 @@ class SuperAncillary
    private:
     /// Body of add_variable; assumes m_lazy_build_mutex is already held.
     void add_variable_locked(char var, const std::function<double(double, double)>& caller) {
-        Eigen::MatrixXd Lmat, Umat;
-        std::tie(Lmat, Umat) = detail::get_LU_matrices(12);
+        // The transformation matrices must match the degree of each density expansion
+        // (degree 12 for the shipped fluids, but user-supplied JSON can have any degree),
+        // so build them per degree and reuse them across the expansions
+        std::map<Eigen::Index, std::pair<Eigen::MatrixXd, Eigen::MatrixXd>> LU_by_degree;
 
         // Helpers to bridge ArrayType (which may be Eigen::ArrayXd or
         // std::vector<double>, depending on the SuperAncillary template
@@ -1156,6 +1185,25 @@ class SuperAncillary
             for (auto i = 0U; i < expsL.get_expansions().size(); ++i) {
                 const auto& expL = expsL.get_expansions()[i];
                 const auto& expV = expsV.get_expansions()[i];
+                const auto NcoeffL = static_cast<Eigen::Index>(expL.coeff().size());
+                const auto NcoeffV = static_cast<Eigen::Index>(expV.coeff().size());
+                if (NcoeffL != NcoeffV || expL.xmin() != expV.xmin() || expL.xmax() != expV.xmax()) {
+                    throw std::invalid_argument("expansion " + std::to_string(i)
+                                                + " of the liquid and vapor densities differ in degree or in their range of T; cannot build "
+                                                  "the caloric superancillaries");
+                }
+                if (NcoeffL < 2) {
+                    throw std::invalid_argument("expansion " + std::to_string(i)
+                                                + " of the densities has degree below 1; cannot build the caloric superancillaries");
+                }
+                auto it = LU_by_degree.find(NcoeffL - 1);
+                if (it == LU_by_degree.end()) {
+                    Eigen::MatrixXd Lmat, Umat;
+                    std::tie(Lmat, Umat) = detail::get_LU_matrices(static_cast<std::size_t>(NcoeffL - 1));
+                    it = LU_by_degree.emplace(NcoeffL - 1, std::make_pair(std::move(Lmat), std::move(Umat))).first;
+                }
+                const auto& Lmat = it->second.first;
+                const auto& Umat = it->second.second;
                 const auto& T = expL.get_nodes_realworld();
                 // Get the functional values at the Chebyshev nodes
                 Eigen::ArrayXd funcL = Umat * coeff_to_eigen(expL.coeff()).matrix();

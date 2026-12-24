@@ -5,5 +5,7 @@
 # namespace-scope static (`autoReg` / `dummyUser`) whose constructor can
 # throw.  That is Catch2's registration design, not something a test can
 # change, and it produced ~200 findings on the v8.0.0..master diff.
+# clang-tidy 21 made cert-err58-cpp an alias of bugprone-throwing-static-initialization;
+# disabling an alias does not disable the primary check, so name both.
 InheritParentConfig: true
-Checks: '-cert-err58-cpp'
+Checks: '-cert-err58-cpp,-bugprone-throwing-static-initialization'

@@ -54,6 +54,15 @@ revised,” Chem. Eng. Res. Des., vol. 92, no. 12, pp. 2884–2897, Dec. 2014.
 
 namespace CoolProp {
 
+void PCSAFTBackend::require_solvent_for_ions() const {
+    // The ionic term divides by the solvent's dielectric constant, and only
+    // water provides one (dielc_water).  Without water, dielc was never set
+    // and every property came from uninitialised memory (ANT-2026-X3963FK5).
+    if (ion_term && !water_present) {
+        throw ValueError("PC-SAFT: charged species need water as the solvent; no other solvent dielectric constant is available");
+    }
+}
+
 PCSAFTBackend::PCSAFTBackend(const std::vector<std::string>& component_names, bool generate_SatL_and_SatV)
   : N(component_names.size()), ion_term(false), polar_term(false), assoc_term(false), water_present(false), water_idx(0) {
 
@@ -76,6 +85,7 @@ PCSAFTBackend::PCSAFTBackend(const std::vector<std::string>& component_names, bo
             water_idx = i;
         }
     }
+    require_solvent_for_ions();
 
     // Set up association scheme
     if (assoc_term) {
@@ -86,8 +96,6 @@ PCSAFTBackend::PCSAFTBackend(const std::vector<std::string>& component_names, bo
     is_pure_or_pseudopure = (N == 1);
 
     // loading interaction parameters
-    std::string kij_string;
-    std::string kijT_string;
     if (is_pure_or_pseudopure) {
         this->mole_fractions = std::vector<CoolPropDbl>(1, 1);
     } else {
@@ -96,10 +104,11 @@ PCSAFTBackend::PCSAFTBackend(const std::vector<std::string>& component_names, bo
         for (unsigned int i = 0; i < N; ++i) {
             for (unsigned int j = 0; j < N; ++j) {
                 if (i != j) {
-                    kij_string = PCSAFTLibrary::get_library().get_binary_interaction_pcsaft(components[i].getCAS(), components[j].getCAS(), "kij");
-                    kijT_string = PCSAFTLibrary::get_library().get_binary_interaction_pcsaft(components[i].getCAS(), components[j].getCAS(), "kijT");
-                    k_ij[i * N + j] = atof(kij_string.c_str());
-                    k_ijT[i * N + j] = atof(kijT_string.c_str());
+                    // Read as doubles: the text form went through atof, which follows the C
+                    // locale, so a decimal-comma host read kij = 0.0123 as 0.
+                    auto& library = PCSAFTLibrary::get_library();
+                    k_ij[i * N + j] = library.get_binary_interaction_number(components[i].getCAS(), components[j].getCAS(), "kij");
+                    k_ijT[i * N + j] = library.get_binary_interaction_number(components[i].getCAS(), components[j].getCAS(), "kijT");
                 }
             }
         }
@@ -142,6 +151,7 @@ PCSAFTBackend::PCSAFTBackend(const std::vector<PCSAFTFluid>& components_in, bool
             water_idx = i;
         }
     }
+    require_solvent_for_ions();
 
     // Set up association scheme
     if (assoc_term) {
@@ -152,8 +162,6 @@ PCSAFTBackend::PCSAFTBackend(const std::vector<PCSAFTFluid>& components_in, bool
     is_pure_or_pseudopure = (N == 1);
 
     // loading interaction parameters
-    std::string kij_string;
-    std::string kijT_string;
     if (is_pure_or_pseudopure) {
         this->mole_fractions = std::vector<CoolPropDbl>(1, 1);
     } else {
@@ -162,10 +170,11 @@ PCSAFTBackend::PCSAFTBackend(const std::vector<PCSAFTFluid>& components_in, bool
         for (unsigned int i = 0; i < N; ++i) {
             for (unsigned int j = 0; j < N; ++j) {
                 if (i != j) {
-                    kij_string = PCSAFTLibrary::get_library().get_binary_interaction_pcsaft(components[i].getCAS(), components[j].getCAS(), "kij");
-                    kijT_string = PCSAFTLibrary::get_library().get_binary_interaction_pcsaft(components[i].getCAS(), components[j].getCAS(), "kijT");
-                    k_ij[i * N + j] = atof(kij_string.c_str());
-                    k_ijT[i * N + j] = atof(kijT_string.c_str());
+                    // Read as doubles: the text form went through atof, which follows the C
+                    // locale, so a decimal-comma host read kij = 0.0123 as 0.
+                    auto& library = PCSAFTLibrary::get_library();
+                    k_ij[i * N + j] = library.get_binary_interaction_number(components[i].getCAS(), components[j].getCAS(), "kij");
+                    k_ijT[i * N + j] = library.get_binary_interaction_number(components[i].getCAS(), components[j].getCAS(), "kijT");
                 }
             }
         }

@@ -124,7 +124,10 @@ struct CriticalRegionSplines
 /// A set of limits for the eos parameters
 struct EOSLimits
 {
-    double Tmin, Tmax, rhomax, pmax;
+    // Zero, matching what value-initialization gave the cubic components
+    // built by AbstractCubicBackend::set_alpha0_from_components; see the
+    // note on EquationOfState's scalars for why 0 rather than _HUGE.
+    double Tmin = 0, Tmax = 0, rhomax = 0, pmax = 0;
 };
 
 struct ConductivityECSVariables
@@ -433,8 +436,26 @@ class EquationOfState
    private:
     std::string superancillaries_str;
     std::shared_ptr<SuperAncillary_t> superancillaries;  ///< The superancillaries
+    /// True once the residual part was replaced (-SRK / -PengRobinson names, change_EOS)
+    bool m_residual_replaced = false;
 
    public:
+    /// Mark the residual Helmholtz energy as replaced by another model, and drop this
+    /// copy's saturation data that the flashes use as the answer, not as a guess: the
+    /// superancillary and the critical-region spline.  Both belong to the fluid's own
+    /// EOS.  The superancillary (and the caloric curves built into it) is also shared
+    /// by every copy of the fluid, so a replaced model must neither read it nor build
+    /// into it (COO-249).
+    void mark_residual_replaced() {
+        m_residual_replaced = true;
+        superancillaries.reset();
+        superancillaries_str.clear();
+        critical_region_splines.enabled = false;
+    }
+    /// Whether the residual part is no longer the fluid's own EOS
+    [[nodiscard]] bool residual_replaced() const {
+        return m_residual_replaced;
+    }
     SimpleState reduce,  ///< Reducing state used for the EOS (usually, but not always, the critical point)
       sat_min_liquid,    ///< The saturated liquid state at the minimum saturation temperature
       sat_min_vapor,     ///< The saturated vapor state at the minimum saturation temperature
@@ -598,6 +619,16 @@ class CoolPropFluid
     }  ///< Get a reference to the equation of state
     std::vector<EquationOfState> EOSVector;  ///< The equations of state that could be used for this fluid
 
+    /// The fluid's own critical and lowest saturation states
+    struct OwnStates
+    {
+        SimpleState crit, triple_liquid, triple_vapor, sat_min_liquid, sat_min_vapor;
+        double ptriple, Ttriple;
+    };
+    /// Set while a cubic that replaced the residual part has put its states in their place
+    /// (HelmholtzEOSMixtureBackend::adopt_replaced_cubic_states, COO-249)
+    std::optional<OwnStates> own_states;
+
     std::string name;  ///< The name of the fluid
     std::string
       REFPROPname;  ///< The REFPROP-compliant name if REFPROP-"name" is not a compatible fluid name.  If not included, "name" is assumed to be a valid name for REFPROP
@@ -608,7 +639,6 @@ class CoolPropFluid
     std::string InChIKey;              ///< The InChI key for the fluid
     std::string smiles;                ///< The SMILES identifier for the fluid
     int ChemSpider_id;                 ///< The ChemSpider identifier for the fluid
-    std::string TwoDPNG_URL;           ///< The URL to a 2D representation of the molecule (from ChemSpider)
 
     BibTeXKeysStruct BibTeXKeys;             ///< The BibTeX keys associated
     EnvironmentalFactorsStruct environment;  ///< The environmental variables for global warming potential, ODP, etc.
