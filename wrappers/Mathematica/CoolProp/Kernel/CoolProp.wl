@@ -1,0 +1,148 @@
+(* ::Package:: *)
+
+(* The public functions.  Everything that touches the library is in CoolPropFFI.wl. *)
+
+(* CoolProp and RefpropLink would share one copy of REFPROP in this kernel, and could give each other's
+   values with no error.  Stop before anything is defined. *)
+If[MemberQ[$Packages, "RefpropLink`"],
+  General::cprefprop = "CoolProp and RefpropLink can't be used in the same kernel, because they would share one copy of REFPROP and could give wrong values. Evaluate Quit[], and then load only one of them.";
+  Message[General::cprefprop]; Abort[]];
+
+BeginPackage["CoolProp`"];
+
+PropsSI::usage = "PropsSI[output, name1, value1, name2, value2, fluid] gives a property of a fluid from two known properties.";
+Props1SI::usage = "Props1SI[fluid, output] gives a constant of a fluid, such as its critical temperature.";
+HAPropsSI::usage = "HAPropsSI[output, name1, value1, name2, value2, name3, value3] gives a property of humid air from three known properties.";
+PhaseSI::usage = "PhaseSI[name1, value1, name2, value2, fluid] gives the name of the phase of a fluid.";
+GetGlobalParamString::usage = "GetGlobalParamString[name] gives a text from CoolProp, such as \"version\", \"fluids_list\", or \"parameter_list\".";
+GetParameterInformation::usage = "GetParameterInformation[name] gives an association that describes a parameter.\nGetParameterInformation[name, kind] gives its \"Units\", \"LongName\", \"ShortName\", or \"IO\".";
+GetFluidParamString::usage = "GetFluidParamString[fluid, name] gives a text about a fluid, such as its \"aliases\", \"CAS\", or \"formula\".";
+SetReferenceState::usage = "SetReferenceState[fluid, state] sets the reference state of a fluid to \"IIR\", \"ASHRAE\", \"NBP\", or \"DEF\".\nSetReferenceState[fluid, T, rhomolar, hmolar0, smolar0] sets the molar enthalpy and entropy at a temperature and molar density.\nA reference state applies to every calculation in this kernel.";
+SetLibrary::usage = "SetLibrary[path] uses the CoolProp library in a file or folder, and saves the choice.\nSetLibrary[] opens a dialog to choose the file.\nSetLibrary[Automatic] forgets the choice, and searches for the library again.";
+SuppressUnits::usage = "SuppressUnits is an option. With SuppressUnits -> True, results are plain numbers in SI units.";
+
+General::cplib = "CoolProp: `1`";
+General::cpwarn = "CoolProp warning: `1`";
+General::cparg = "`1` is not `2`.";
+General::cpcall = "The call to the CoolProp library could not be made.";
+General::cpnolib = "No CoolProp library was found. Install the CoolProp shared library, version 8.1.0 or later. If it is not in the usual folder, use SetLibrary to choose the file.";
+General::cpnotlib = "`1` was not found, or is not a CoolProp library that this computer can use.";
+General::cpold = "`1` is CoolProp `2`. This paclet needs CoolProp 8.1.0 or later. For an older version, use the compiled Mathematica wrapper from the source code of that version.";
+General::cpsettings = "The saved choice of a library in `1` could not be read. Use SetLibrary to choose it again.";
+General::cpnosave = "`1` is in use, but the choice could not be saved for the next session.";
+General::cpnofe = "A file dialog needs a notebook. Use SetLibrary with the path of the file.";
+
+Begin["`Private`"];
+Needs["CoolProp`CoolPropFFI`"];
+Needs["CoolProp`CoolPropPaths`"];
+
+(* Messages and failures *)
+
+(* Wolfram shortens long text in a message.  CoolProp's text must be shown whole. *)
+issue[symbol_, tag_, args___] := Block[{$MessagePrePrint = Identity}, Message[MessageName[symbol, tag], args]];
+fail[tag_, args___] := Throw[failure[tag, args], failTag];
+
+(* run[symbol, expr] gives the value of expr, or one message on symbol and $Failed.  CoolProp keeps warnings
+   apart from errors, so an old warning is dropped first, and a new one is shown with the result. *)
+SetAttributes[run, HoldAll];
+run[symbol_, expr_] := Block[{caller = Hold[symbol]}, Module[{r, warning},
+  If[StringQ[$library], Quiet[cpSafe[cpWarning[$library]]]];
+  r = Catch[Quiet[cpSafe[expr], {cpCall::nolib, cpCall::nofun, cpCall::nargs, cpCall::badarg, cpCall::failed}], failTag];
+  Switch[r,
+    _failure, issue[symbol, Sequence @@ r]; $Failed,
+    _cpError, issue[symbol, "cplib", errorOr[Last[r]]]; $Failed,
+    $Failed, issue[symbol, "cpcall"]; $Failed,
+    _, warning = If[StringQ[$library], cpWarning[$library], ""];
+      If[warning =!= "", issue[symbol, "cpwarn", StringTrim[warning]]]; r]]];
+errorOr[text_] := With[{t = StringTrim[text]}, If[t === "", "the calculation failed, and no reason was given.", t]];
+errorText[] := errorOr[cpCall[lib[], "get_global_param_string", "errstring", {"", 50000}, 50000][[2, 2]]];
+
+(* f[a, b] with the wrong number of arguments gives a message, and stays as it is, like a built-in function *)
+SetAttributes[expects, HoldFirst];
+expects[symbol_, n_Integer] := symbol[a___] := Null /; (If[Length[{a}] =!= n,
+  If[Length[{a}] === 1, Message[symbol::argr, symbol, n], Message[symbol::argrx, symbol, Length[{a}], n]]]; False);
+expects[symbol_, {least_, most_}] := symbol[a___] := Null /; (
+  If[Length[{a}] === 1, Message[symbol::argtu, symbol, least, most], Message[symbol::argt, symbol, Length[{a}], least, most]]; False);
+
+(* The library.  It is found at the first call, not when the paclet loads. *)
+
+$library = None;
+lib[] := If[StringQ[$library], $library, find[]];
+find[] := Module[{found = cpLocate[]},
+  If[found["Library"] === None, If[found["Problems"] === {}, fail["cpnolib"], fail @@ Last[found["Problems"]]]];
+  Replace[caller, Hold[symbol_] :> Scan[issue[symbol, Sequence @@ #] &, found["Problems"]]];
+  $library = found["Library"]];
+
+SetLibrary[path_String] := run[SetLibrary, use[path]];
+SetLibrary[] := run[SetLibrary, If[$FrontEnd === Null, fail["cpnofe"],
+  With[{file = SystemDialogInput["FileOpen", First[$cpFolders, $HomeDirectory]]}, If[StringQ[file], use[file], $Canceled]]]];
+SetLibrary[Automatic] := run[SetLibrary, If[! cpSave[None], fail["cpsettings", $cpSettings]]; $library = None; lib[]];
+SetLibrary[other_] := run[SetLibrary, fail["cparg", shown[other], "the path of a file, or Automatic"]];
+SetLibrary[a___] := Null /; (Message[SetLibrary::argt, SetLibrary, Length[{a}], 0, 1]; False);
+use[path_] := Module[{full = cpResolve[path], check},
+  check = cpCheckLibrary[full];
+  If[ListQ[check], fail @@ check];
+  If[! cpSave[full], issue[SetLibrary, "cpnosave", full]];
+  $library = full];
+
+(* Arguments *)
+
+shown[x_] := StringTake[ToString[x, InputForm, PageWidth -> Infinity], UpTo[200]];
+text[x_] := If[StringQ[x] && x =!= "" && StringFreeQ[x, FromCharacterCode[0]], x, fail["cparg", shown[x], "a name in quotation marks"]];
+number[x_] := With[{v = If[NumericQ[x], Quiet[N[x]], x]}, If[Head[v] === Real && MachineNumberQ[v], v, fail["cparg", shown[x], "a real number"]]];
+
+(* A text result can be longer than expected, so a second try has room for the longest one *)
+textFrom[name_, args__] := Module[{r = cpCall[lib[], name, args, {"", 10000}, 10000]},
+  If[First[r] =!= 1, errorText[]; r = cpCall[lib[], name, args, {"", 4000000}, 4000000]];
+  If[First[r] === 1, r[[2, -2]], fail["cplib", errorText[]]]];
+value[r_] := If[r === Indeterminate, fail["cplib", errorText[]], r];
+
+(* Properties *)
+
+PropsSI[output_, name1_, value1_, name2_, value2_, fluid_] := run[PropsSI,
+  value[First[cpCall[lib[], "PropsSI", text[output], text[name1], number[value1], text[name2], number[value2], text[fluid]]]]];
+expects[PropsSI, 6];
+
+Options[Props1SI] = {SuppressUnits -> False};
+Props1SI[fluid_, output : Except[_Rule | _RuleDelayed], OptionsPattern[]] := run[Props1SI, value[First[cpCall[lib[], "Props1SI", text[fluid], text[output]]]]];
+expects[Props1SI, 2];
+
+HAPropsSI[output_, name1_, value1_, name2_, value2_, name3_, value3_] := run[HAPropsSI,
+  value[First[cpCall[lib[], "HAPropsSI", text[output], text[name1], number[value1], text[name2], number[value2], text[name3], number[value3]]]]];
+expects[HAPropsSI, 7];
+
+(* PhaseSI reports success even when it fails, and returns "unknown: <error>" *)
+PhaseSI[name1_, value1_, name2_, value2_, fluid_] := run[PhaseSI,
+  With[{r = cpCall[lib[], "PhaseSI", text[name1], number[value1], text[name2], number[value2], text[fluid], {"", 50000}, 50000]},
+    With[{phase = r[[2, -2]]}, Which[
+      StringStartsQ[phase, "unknown"], fail["cplib", errorOr[StringDelete[phase, StartOfString ~~ "unknown" ~~ ":" | ""]]],
+      First[r] =!= 1 || phase === "", fail["cplib", errorText[]],
+      True, phase]]]];
+expects[PhaseSI, 5];
+
+(* Information *)
+
+GetGlobalParamString[name_] := run[GetGlobalParamString, textFrom["get_global_param_string", text[name]]];
+expects[GetGlobalParamString, 1];
+
+GetFluidParamString[fluid_, name_] := run[GetFluidParamString, textFrom["get_fluid_param_string", text[fluid], text[name]]];
+expects[GetFluidParamString, 2];
+
+$kinds = <|"Units" -> "units", "LongName" -> "long", "ShortName" -> "short", "IO" -> "IO"|>;
+information[name_, kind_] := With[{r = cpCall[lib[], "get_parameter_information_string", name, {$kinds[kind], 2000}, 2000]},
+  If[First[r] === 1, r[[2, 2]], fail["cplib", errorText[]]]];
+GetParameterInformation[name_] := run[GetParameterInformation, With[{n = text[name]}, AssociationMap[information[n, #] &, Keys[$kinds]]]];
+GetParameterInformation[name_, kind_] := run[GetParameterInformation,
+  If[! KeyExistsQ[$kinds, kind], fail["cparg", shown[kind], "\"Units\", \"LongName\", \"ShortName\", or \"IO\""]]; information[text[name], kind]];
+expects[GetParameterInformation, {1, 2}];
+
+(* Reference states *)
+
+SetReferenceState[fluid_, state_] := run[SetReferenceState,
+  If[First[cpCall[lib[], "set_reference_stateS", text[fluid], text[state]]] =!= 1, fail["cplib", errorText[]]]];
+SetReferenceState[fluid_, t_, rhomolar_, hmolar0_, smolar0_] := run[SetReferenceState,
+  If[First[cpCall[lib[], "set_reference_stateD", text[fluid], number[t], number[rhomolar], number[hmolar0], number[smolar0]]] =!= 1, fail["cplib", errorText[]]]];
+SetReferenceState[a___] := Null /; (If[Length[{a}] === 1, Message[SetReferenceState::argtu, SetReferenceState, 2, 5], Message[SetReferenceState::argt, SetReferenceState, Length[{a}], 2, 5]]; False);
+
+End[];
+EndPackage[];
