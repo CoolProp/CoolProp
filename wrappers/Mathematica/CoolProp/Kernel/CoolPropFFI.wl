@@ -69,9 +69,24 @@ $longBytes = If[$OperatingSystem === "Windows", 4, 8];
 cpFunction[library_, name_] := Module[{sig, f},
   sig = Lookup[$cpSignatures, name, Message[cpCall::nofun, name, library]; stop[]];
   If[! StringQ[library] || ! FileExistsQ[library], Message[cpCall::nolib, library]; stop[]];
-  f = Quiet[ForeignFunctionLoad[library, name, Lookup[$types, Rest[sig]] -> $types[First[sig]]]];
+  f = Quiet[load[library, name, Lookup[$types, Rest[sig]] -> $types[First[sig]]]];
   If[Head[f] =!= ForeignFunction, Message[cpCall::nofun, name, library]; stop[]];
   cpFunction[library, name] = f];
+
+(* ForeignFunctionLoad can't open a Windows path with a letter outside ASCII, as in a user name (tested
+   on Wolfram 15).  Windows' own loader can, and ForeignFunctionLoad accepts the address it gives. *)
+load[library_, name_, type_] := If[$OperatingSystem === "Windows" && Max[ToCharacterCode[library]] > 127,
+  With[{module = windows["LoadLibraryW", {"RawPointer"::["UnsignedInteger16"]}][utf16[library]]},
+    If[validAddress[module],
+      With[{address = windows["GetProcAddress", {"OpaqueRawPointer", $types["s"]}][module, put["s", name, {1, name}]]},
+        If[validAddress[address], ForeignFunctionLoad[address, type], $Failed]],
+      $Failed]],
+  ForeignFunctionLoad[library, name, type]];
+validAddress[p_] := Head[p] === OpaqueRawPointer && First[p] > 0;
+windows[name_, types_] := windows[name, types] = ForeignFunctionLoad[
+  FileNameJoin[{Environment["SystemRoot"], "System32", "kernel32.dll"}], name, types -> "OpaqueRawPointer"];
+utf16[text_] := RawMemoryExport[NumericArray[Append[Flatten[
+  If[# > 65535, {55296 + Quotient[# - 65536, 1024], 56320 + Mod[#, 1024]}, #] & /@ ToCharacterCode[text]], 0], "UnsignedInteger16"], "UnsignedInteger16"];
 
 cpCall[library_, name_, args___] := Module[{f = cpFunction[library, name], types = Rest[$cpSignatures[name]], values = {args}, given, r},
   given = prepare[name, types, values];
