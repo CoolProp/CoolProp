@@ -1,0 +1,152 @@
+(* ::Package:: *)
+
+(* The only file that calls the CoolProp library or touches its memory.
+   Every C function is one row in a table, taken from include/CoolProp/CoolPropLib.h.
+   A wrong type can crash the kernel, or give a wrong number with no message, so
+   Tests/TestFFI.wls compares every row with that header.
+
+   Argument types, in C order:
+     d   double by value            d*  array of doubles, in or out
+     l   C long by value            l*  C long or array of them, in or out
+     i   C int by value             s   text in
+     c   text buffer, given as {starting text, size}
+   The first item is the return type; v is void.
+   Never write a C pointer type followed by a closing parenthesis in a comment: it ends the comment. *)
+
+BeginPackage["CoolProp`CoolPropFFI`"];
+cpCall::usage = "cpCall[library, name, args...] returns {return value, list of all arguments after the call}.";
+cpState::usage = "cpState[library, name, args...] calls a function whose last three arguments report an error, without giving those three. It returns {return value, list of arguments after the call}, or throws cpError[code, text] with the tag cpTag.";
+cpWarning::usage = "cpWarning[library] returns CoolProp's latest warning text and clears it, or returns \"\".";
+cpSafe::usage = "cpSafe[expr] evaluates expr. It returns $Failed if a call in it could not be made, or cpError[code, text] if cpState reported an error.";
+cpError::usage = "cpError[code, text] is an error reported by CoolProp.";
+cpTag::usage = "cpTag is the tag that calls throw with when they fail.";
+cpFunction::usage = "cpFunction[library, name] loads a function, or returns the one already loaded.";
+$cpSignatures::usage = "$cpSignatures gives the return and argument types of each CoolProp function.";
+Begin["`Private`"];
+
+(* Low-level functions end with an error code, a text buffer, and its size: l* c l *)
+$cpSignatures = Map[StringSplit, <|
+  "PropsSI"                          -> "d  s s d s d s",
+  "Props1SI"                         -> "d  s s",
+  "HAPropsSI"                        -> "d  s s d s d s d",
+  "PhaseSI"                          -> "l  s d s d s c i",
+  "PropsSImulti"                     -> "v  s s d* l s d* l s s d* l d* l* l*",
+  "get_global_param_string"          -> "l  s c i",
+  "get_parameter_information_string" -> "l  s c i",
+  "get_fluid_param_string"           -> "l  s s c i",
+  "get_param_index"                  -> "l  s",
+  "get_input_pair_index"             -> "l  s",
+  "set_reference_stateS"             -> "i  s s",
+  "set_reference_stateD"             -> "i  s d d d d",
+  "AbstractState_factory"            -> "l  s s l* c l",
+  "AbstractState_free"               -> "v  l l* c l",
+  "AbstractState_set_fractions"      -> "v  l d* l l* c l",
+  "AbstractState_update"             -> "v  l l d d l* c l",
+  "AbstractState_specify_phase"      -> "v  l s l* c l",
+  "AbstractState_unspecify_phase"    -> "v  l l* c l",
+  "AbstractState_phase"              -> "i  l l* c l",
+  "AbstractState_keyed_output"       -> "d  l l l* c l",
+  "AbstractState_update_and_1_out"   -> "v  l l d* d* l l d* l* c l",
+  "AbstractState_update_and_5_out"   -> "v  l l d* d* l l* d* d* d* d* d* l* c l"
+|>];
+
+cpCall::nolib  = "The CoolProp library was not found: `1`";
+cpCall::nofun  = "The function `1` could not be loaded from `2`";
+cpCall::nargs  = "`1` takes `2` arguments, not `3`";
+cpCall::badarg = "Argument `1` of `2` is not valid: `3`";
+cpCall::failed = "The call to `1` could not be made.";
+
+SetAttributes[cpSafe, HoldAllComplete];
+cpSafe[expr_] := Catch[expr, cpTag];
+stop[] := Throw[$Failed, cpTag];
+
+(* CLong is 4 bytes on Windows and 8 on Linux and macOS, as C long is.  Never replace it with a fixed size. *)
+$types = <|"d" -> "CDouble", "l" -> "CLong", "i" -> "CInt", "v" -> "Void",
+  "s" -> "RawPointer"::["UnsignedInteger8"], "c" -> "RawPointer"::["UnsignedInteger8"],
+  "d*" -> "RawPointer"::["CDouble"], "l*" -> "RawPointer"::["CLong"]|>;
+$longBytes = If[$OperatingSystem === "Windows", 4, 8];
+
+cpFunction[library_, name_] := Module[{sig, f},
+  sig = Lookup[$cpSignatures, name, Message[cpCall::nofun, name, library]; stop[]];
+  If[! StringQ[library] || ! FileExistsQ[library], Message[cpCall::nolib, library]; stop[]];
+  f = Quiet[ForeignFunctionLoad[library, name, Lookup[$types, Rest[sig]] -> $types[First[sig]]]];
+  If[Head[f] =!= ForeignFunction, Message[cpCall::nofun, name, library]; stop[]];
+  cpFunction[library, name] = f];
+
+cpCall[library_, name_, args___] := Module[{f = cpFunction[library, name], types = Rest[$cpSignatures[name]], values = {args}, given, r},
+  given = prepare[name, types, values];
+  r = f @@ given;
+  {checked[name, r], MapThread[get, {types, values, given}]}];
+
+prepare[name_, types_, values_] := (
+  If[Length[values] =!= Length[types], Message[cpCall::nargs, name, Length[types], Length[values]]; stop[]];
+  MapThread[put[#1, #2, {#3, name}] &, {types, values, Range[Length[types]]}]);
+
+(* Wolfram returns something else if it refuses a call.  That must never look like a result. *)
+checked[name_, r_] := Switch[First[$cpSignatures[name]],
+  "v", If[r === Null, r, refused[name]],
+  "d", If[Head[r] === Real, finite[r], refused[name]],
+  _, If[IntegerQ[r], r, refused[name]]];
+refused[name_] := (Message[cpCall::failed, name]; stop[]);
+
+(* cpState and cpWarning keep their buffers for the whole session, because making new ones takes
+   most of the time of a short call.  Writing, calling, and reading are never interrupted, so a
+   Dynamic or a scheduled task can't leave its error in another call's buffers. *)
+$textSize = 1024; $warningSize = 8192;
+buffers[] := buffers[] = {RawMemoryAllocate["CLong", 1], RawMemoryAllocate["UnsignedInteger8", $textSize]};
+warningBuffers[] := warningBuffers[] = {put["s", "warnstring", {1, "get_global_param_string"}], RawMemoryAllocate["UnsignedInteger8", $warningSize]};
+SetAttributes[undisturbed, HoldAll];
+undisturbed[expr_] := AbortProtect[PreemptProtect[expr]];
+
+cpState[library_, name_, args___] := Module[{f = cpFunction[library, name], types = Rest[$cpSignatures[name]], values = {args}, given, code, text, r, error = 0},
+  If[Take[types, -3] =!= {"l*", "c", "l"}, Message[cpCall::failed, name]; stop[]];
+  types = Drop[types, -3];
+  given = prepare[name, types, values];
+  undisturbed[
+    {code, text} = buffers[];
+    RawMemoryWrite[code, 0]; RawMemoryWrite[text, 0];
+    r = f @@ Join[given, {code, text, $textSize}];
+    If[RawMemoryRead[code] =!= 0, error = cpError[RawMemoryRead[code], get["c", {"", $textSize}, text]]]];
+  If[error =!= 0, Throw[error, cpTag]];
+  {checked[name, r], MapThread[get, {types, values, given}]}];
+
+cpWarning[library_] := Module[{f = cpFunction[library, "get_global_param_string"], name, text, ok, result = ""},
+  undisturbed[
+    {name, text} = warningBuffers[];
+    RawMemoryWrite[text, 0];
+    ok = f[name, text, $warningSize];
+    If[RawMemoryRead[text] =!= 0, result = get["c", {"", $warningSize}, text]]];
+  (* CoolProp drops a text that doesn't fit, so say that there was one *)
+  If[ok === 1, result, "The text of the warning was too long to read."]];
+
+(* Infinity and NaN from C are Real and MachineNumberQ, and Inf + 1 gives 1.5.  Look at the exponent bits instead. *)
+finite[x_Real] := With[{b = BinarySerialize[x]}, If[BitAnd[256 b[[-1]] + b[[-2]], 32752] === 32752, Indeterminate, x]];
+allFinite[list_] := Max[BitAnd[Normal[ImportByteArray[ExportByteArray[list, "Real64"], "UnsignedInteger16"]][[4 ;; ;; 4]], 32752]] =!= 32752;
+
+bad[{n_, name_}, x_] := (Message[cpCall::badarg, n, name, x]; stop[]);
+number[x_, where_] := With[{v = If[NumericQ[x], N[x], x]}, If[Head[v] === Real && MachineNumberQ[v] && finite[v] =!= Indeterminate, v, bad[where, x]]];
+integer[x_, bits_, where_] := If[IntegerQ[x] && -2^(bits - 1) <= x < 2^(bits - 1), x, bad[where, x]];
+bytes[x_, where_] := If[StringQ[x] && StringFreeQ[x, FromCharacterCode[0]], ToCharacterCode[x, "UTF-8"], bad[where, x]];
+
+(* Check a whole list at once.  Look at each number only to find the one that is wrong. *)
+numbers[x_, where_] := With[{v = Developer`ToPackedArray[N[x]]},
+  If[Developer`PackedArrayQ[v, Real, 1] && allFinite[v], v, number[#, where] & /@ x]];
+
+put["d", x_, w_] := number[x, w];
+put["l", x_, w_] := integer[x, 8 $longBytes, w];
+put["i", x_, w_] := integer[x, 32, w];
+put["s", x_, w_] := RawMemoryExport[ByteArray[Append[bytes[x, w], 0]]];
+put["c", {x_, size_Integer?Positive}, w_] := With[{b = bytes[x, w]},
+  If[Length[b] >= size, bad[w, x]]; RawMemoryExport[ByteArray[PadRight[b, size + 1]]]];
+put["d*", x_List, w_] := RawMemoryExport[NumericArray[numbers[x, w], "Real64"], "CDouble"] /; x =!= {};
+put["l*", x_List, w_] := RawMemoryExport[NumericArray[integer[#, 8 $longBytes, w] & /@ x, If[$longBytes === 4, "Integer32", "Integer64"]], "CLong"] /; x =!= {};
+put[_, x_, w_] := bad[w, x];
+
+get["c", {_, size_}, p_] := Quiet[FromCharacterCode[TakeWhile[Normal[RawMemoryImport[p, {"ByteArray", size}]], # != 0 &], "UTF-8"], $CharacterEncoding::utf8];
+get["d*", x_, p_] := With[{v = Normal[RawMemoryImport[p, {"NumericArray", Length[x]}]]},
+  If[Developer`PackedArrayQ[v, Real, 1] && allFinite[v], v, If[Head[#] === Real, finite[#], Indeterminate] & /@ v]];
+get["l*", x_, p_] := Normal[RawMemoryImport[p, {"NumericArray", Length[x]}]];
+get[_, x_, _] := x;
+
+End[];
+EndPackage[];
