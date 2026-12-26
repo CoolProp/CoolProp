@@ -6,7 +6,7 @@ args = Rest[$ScriptCommandLine];
 If[Length[args] =!= 2, Print["Usage: TestCalls.wls <library> <reference.json>"]; Exit[2]];
 lib = ExpandFileName[First[args]]; ref = Import[Last[args], "RawJSON"];
 paclet = ExpandFileName[FileNameJoin[{DirectoryName[$InputFileName], "..", "CoolProp"}]];
-expected = 40;
+expected = 57;
 
 passed = 0; run = 0;
 SetAttributes[test, HoldRest];
@@ -98,6 +98,36 @@ test["a name that isn't text gives cparg", AllTrue[{5, Water, "Water" <> FromCha
 wrongCount = {Hold[PropsSI["D"]], Hold[Props1SI["Water"]], Hold[HAPropsSI["W", "T"]], Hold[PhaseSI["T", 300]], Hold[GetGlobalParamString[]], Hold[GetParameterInformation[]],
   Hold[GetFluidParamString["Water"]], Hold[SetReferenceState["Water"]], Hold[SetLibrary["a", "b"]]};
 test["the wrong number of arguments gives a message, for each function", With[{b = Select[wrongCount, With[{m = watch[ReleaseHold[#]][[2]]}, ! (Length[m] === 1 && StringContainsQ[First[m], "::arg"])] &]}, If[b === {}, True, b]]];
+
+(* Lists *)
+two = Select[ref["cases"], #["function"] === "PropsSI" && StringEndsQ[#["id"], "-310K"] &];
+test["a list of two points equals two single calls, for each fluid and output", With[{b = Select[two, With[{a = #["args"]},
+   PropsSI[a[[1]], a[[2]], {300, 310}, a[[4]], a[[5]], a[[6]]] =!= {PropsSI[a[[1]], a[[2]], 300, a[[4]], a[[5]], a[[6]]], PropsSI @@ a} // Quiet] &]}, If[b === {} && Length[two] >= 7, True, Lookup[b, "id"]]]];
+test["both values can be lists", PropsSI["D", "T", {300, 310}, "P", {101325, 2.*^5}, "Water"] === {one, PropsSI["D", "T", 310, "P", 2.*^5, "Water"]}];
+test["the second value alone can be a list", PropsSI["D", "T", 300, "P", {101325, 2.*^5}, "Water"] === {one, PropsSI["D", "T", 300, "P", 2.*^5, "Water"]}];
+test["a list of one gives a list of one", PropsSI["D", "T", {300}, "P", 101325, "Water"] === {one}];
+w = watch[PropsSI["D", "T", {300, -5, 310}, "P", 101325, "Water"]];
+failure = SelectFirst[ref["cases"], #["id"] === "PropsSI:bad-temperature" &]["error"];
+test["a bad point is Missing, with one message that names it", w[[1 ;; 2]] === {{one, Missing["Failed"], PropsSI["D", "T", 310, "P", 101325, "Water"]}, {"PropsSI::cppoints"}} && shows[w, "Point 2"] && shows[w, failure]];
+test["a bad point first or last is Missing too", Quiet[{PropsSI["D", "T", {-5, 300}, "P", 101325, "Water"], PropsSI["D", "T", {300, -5}, "P", 101325, "Water"]}] === {{Missing["Failed"], one}, {one, Missing["Failed"]}}];
+w = watch[PropsSI["D", "T", {-5, -6}, "P", 101325, "Water"]];
+test["if every point fails, each is Missing", w[[1 ;; 2]] === {{Missing["Failed"], Missing["Failed"]}, {"PropsSI::cppoints"}} && shows[w, failure]];
+test["a derivative with a bad point works the same way", watch[PropsSI["d(Hmass)/d(T)|P", "T", {300, -5}, "P", 101325, "Water"]][[1 ;; 2]] === {{PropsSI["d(Hmass)/d(T)|P", "T", 300, "P", 101325, "Water"], Missing["Failed"]}, {"PropsSI::cppoints"}}];
+test["an unknown fluid or output gives $Failed", {watch[PropsSI["D", "T", {300, 310}, "P", 101325, "NotAFluid"]][[1 ;; 2]], watch[PropsSI["NotAnOutput", "T", {300, 310}, "P", 101325, "Water"]][[1 ;; 2]]} === {{$Failed, {"PropsSI::cplib"}}, {$Failed, {"PropsSI::cplib"}}}];
+test["the reason for an unknown fluid is CoolProp's", shows[watch[PropsSI["D", "T", {300, 310}, "P", 101325, "NotAFluid"]], "[NotAFluid] was not found"]];
+test["a warning in a list appears once", watch[PropsSI["V", "T", {300, 310}, "P", 101325, "HEOS::R32[0.697615]&R125[0.302385]"]][[2]] === {"PropsSI::cpwarn"}];
+test["lists of different lengths, and a matrix, give cparg", {watch[PropsSI["D", "T", {300, 310}, "P", {1.*^5, 2.*^5, 3.*^5}, "Water"]][[1 ;; 2]], watch[PropsSI["D", "T", {{300, 310}}, "P", 1.*^5, "Water"]][[1 ;; 2]], watch[PropsSI["D", "T", {300, x}, "P", 1.*^5, "Water"]][[1 ;; 2]]} === Table[{$Failed, {"PropsSI::cparg"}}, 3]];
+keep = CoolProp`Private`$library; folders = CoolProp`CoolPropPaths`$cpFolders;
+CoolProp`Private`$library = None; CoolProp`CoolPropPaths`$cpFolders = {};
+test["an empty list gives an empty list, without the library", watch[{PropsSI["D", "T", {}, "P", 101325, "Water"], PropsSI["D", "T", {}, "P", {}, "Water"], PhaseSI["T", {}, "P", 101325, "Water"], HAPropsSI["W", "T", {}, "P", 101325, "R", 0.5]}][[1 ;; 2]] === {{{}, {}, {}, {}}, {}}];
+CoolProp`Private`$library = keep; CoolProp`CoolPropPaths`$cpFolders = folders;
+test["PhaseSI takes lists", watch[PhaseSI["T", {300, -5, 400}, "P", 101325, "Water"]][[1 ;; 2]] === {{"liquid", Missing["Failed"], "gas"}, {"PhaseSI::cppoints"}}];
+test["HAPropsSI takes lists for any value", {HAPropsSI["W", "T", {298.15, 300}, "P", 101325, "R", 0.5], HAPropsSI["W", "T", 298.15, "P", 101325, "R", {0.5, 0.6}]} === {{HAPropsSI["W", "T", 298.15, "P", 101325, "R", 0.5], HAPropsSI["W", "T", 300, "P", 101325, "R", 0.5]}, {HAPropsSI["W", "T", 298.15, "P", 101325, "R", 0.5], HAPropsSI["W", "T", 298.15, "P", 101325, "R", 0.6]}}];
+w = watch[HAPropsSI["W", "T", 298.15, "P", 101325, "R", {0.5, 2.5}]];
+test["a bad humid air point is Missing", w[[1 ;; 2]] === {{HAPropsSI["W", "T", 298.15, "P", 101325, "R", 0.5], Missing["Failed"]}, {"HAPropsSI::cppoints"}} && shows[w, "Point 2"]];
+many = N[Subdivide[280, 360, 9999]];
+batch = First[AbsoluteTiming[PropsSI["D", "T", many, "P", 101325, "Water"]]]; singles = 10 First[AbsoluteTiming[PropsSI["D", "T", #, "P", 101325, "Water"] & /@ many[[;; ;; 10]]]];
+test["a list of 10,000 points takes less than a tenth of the time of single calls", If[batch < singles/10, True, {batch, singles}]];
 
 (* Information *)
 test["GetParameterInformation gives all four kinds", GetParameterInformation["Dmass"] === <|"Units" -> "kg/m^3", "LongName" -> GetParameterInformation["Dmass", "LongName"], "ShortName" -> "Dmass", "IO" -> "IO"|>];

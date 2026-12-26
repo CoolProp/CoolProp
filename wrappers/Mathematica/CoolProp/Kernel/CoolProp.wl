@@ -10,7 +10,7 @@ If[MemberQ[$Packages, "RefpropLink`"],
 
 BeginPackage["CoolProp`"];
 
-PropsSI::usage = "PropsSI[output, name1, value1, name2, value2, fluid] gives a property of a fluid from two known properties.";
+PropsSI::usage = "PropsSI[output, name1, value1, name2, value2, fluid] gives a property of a fluid from two known properties. Lists of values give a list of results.";
 Props1SI::usage = "Props1SI[fluid, output] gives a constant of a fluid, such as its critical temperature.";
 HAPropsSI::usage = "HAPropsSI[output, name1, value1, name2, value2, name3, value3] gives a property of humid air from three known properties.";
 PhaseSI::usage = "PhaseSI[name1, value1, name2, value2, fluid] gives the name of the phase of a fluid.";
@@ -23,6 +23,7 @@ SuppressUnits::usage = "SuppressUnits is an option. With SuppressUnits -> True, 
 
 General::cplib = "CoolProp: `1`";
 General::cpwarn = "CoolProp warning: `1`";
+General::cppoints = "`1` of `2` points failed. Point `3`: CoolProp: `4`";
 General::cparg = "`1` is not `2`.";
 General::cpcall = "The call to the CoolProp library could not be made.";
 General::cpnolib = "No CoolProp library was found. Install the CoolProp shared library, version 8.1.0 or later. If it is not in the usual folder, use SetLibrary to choose the file.";
@@ -40,6 +41,7 @@ Needs["CoolProp`CoolPropPaths`"];
 
 (* Wolfram shortens long text in a message.  CoolProp's text must be shown whole. *)
 issue[symbol_, tag_, args___] := Block[{$MessagePrePrint = Identity}, Message[MessageName[symbol, tag], args]];
+note[tag_, args___] := Replace[caller, Hold[symbol_] :> issue[symbol, tag, args]];  (* a message that doesn't end the call *)
 fail[tag_, args___] := Throw[failure[tag, args], failTag];
 
 (* run[symbol, expr] gives the value of expr, or one message on symbol and $Failed.  CoolProp keeps warnings
@@ -70,7 +72,7 @@ $library = None;
 lib[] := If[StringQ[$library], $library, find[]];
 find[] := Module[{found = cpLocate[]},
   If[found["Library"] === None, If[found["Problems"] === {}, fail["cpnolib"], fail @@ Last[found["Problems"]]]];
-  Replace[caller, Hold[symbol_] :> Scan[issue[symbol, Sequence @@ #] &, found["Problems"]]];
+  Scan[note @@ # &, found["Problems"]];
   $library = found["Library"]];
 
 SetLibrary[path_String] := run[SetLibrary, use[path]];
@@ -82,7 +84,7 @@ SetLibrary[a___] := Null /; (Message[SetLibrary::argt, SetLibrary, Length[{a}], 
 use[path_] := Module[{full = cpResolve[path], check},
   check = cpCheckLibrary[full];
   If[ListQ[check], fail @@ check];
-  If[! cpSave[full], issue[SetLibrary, "cpnosave", full]];
+  If[! cpSave[full], note["cpnosave", full]];
   $library = full];
 
 (* Arguments *)
@@ -90,6 +92,23 @@ use[path_] := Module[{full = cpResolve[path], check},
 shown[x_] := StringTake[ToString[x, InputForm, PageWidth -> Infinity], UpTo[200]];
 text[x_] := If[StringQ[x] && x =!= "" && StringFreeQ[x, FromCharacterCode[0]], x, fail["cparg", shown[x], "a name in quotation marks"]];
 number[x_] := With[{v = If[NumericQ[x], Quiet[N[x]], x]}, If[Head[v] === Real && MachineNumberQ[v], v, fail["cparg", shown[x], "a real number"]]];
+
+(* Values given as lists become lists of the same length; plain numbers stay as they are if there are no lists *)
+aligned[values__] := Module[{v = If[ListQ[#], numbers[#], number[#]] & /@ {values}, sizes},
+  sizes = DeleteDuplicates[Length /@ Select[v, ListQ]];
+  Which[
+    sizes === {}, v,
+    Length[sizes] > 1, fail["cparg", "A set of lists with " <> StringRiffle[Length /@ Select[v, ListQ], ", ", " and "] <> " values", "a set of lists of the same length"],
+    True, If[ListQ[#], #, ConstantArray[#, First[sizes]]] & /@ v]];
+numbers[x_] := With[{v = Developer`ToPackedArray[N[x]]}, If[Developer`PackedArrayQ[v, Real, 1], v, number /@ x]];
+
+(* One call for each point, or for the only point.  A point that fails in CoolProp becomes Missing["Failed"]. *)
+pointwise[f_, v : {__List}] := Module[{r = MapThread[Catch[f[##], failTag] &, v]},
+  Scan[Replace[#, bad : Except[failure["cplib", _], _failure] :> Throw[bad, failTag]] &, r];
+  report[Replace[r, _failure -> Missing["Failed"], {1}], Replace[SelectFirst[r, Head[#] === failure &], failure[_, t_] :> t]]];
+pointwise[f_, v_List] := f @@ v;
+report[r_, reason_] := With[{bad = Flatten[Position[r, Missing["Failed"], {1}, Heads -> False]]},
+  If[bad =!= {}, note["cppoints", Length[bad], Length[r], First[bad], reason]]; r];
 
 (* A text result can be longer than expected, so a second try has room for the longest one *)
 textFrom[name_, args__] := Module[{r = cpCall[lib[], name, args, {"", 10000}, 10000]},
@@ -100,7 +119,27 @@ value[r_] := If[r === Indeterminate, fail["cplib", errorText[]], r];
 (* Properties *)
 
 PropsSI[output_, name1_, value1_, name2_, value2_, fluid_] := run[PropsSI,
-  value[First[cpCall[lib[], "PropsSI", text[output], text[name1], number[value1], text[name2], number[value2], text[fluid]]]]];
+  Scan[text, {output, name1, name2, fluid}];
+  propsSI[output, name1, name2, fluid, aligned[value1, value2]]];
+propsPoint[output_, name1_, name2_, fluid_][v1_, v2_] := value[First[cpCall[lib[], "PropsSI", output, name1, v1, name2, v2, fluid]]];
+propsSI[output_, name1_, name2_, fluid_, {{}, {}}] := {};
+(* The library splits a list of outputs or fluids at "|", which is also part of a derivative's name *)
+propsSI[output_, name1_, name2_, fluid_, v : {_List, _List}] /; StringFreeQ[output <> fluid, "|"] := Module[
+  {n = Length[First[v]], parts = StringSplit[fluid, "::", 2], r, bad, reason, point = propsPoint[output, name1, name2, fluid]},
+  (* The marker shows which results the library didn't write.  Fractions stay in the fluid's name. *)
+  r = cpCall[lib[], "PropsSImulti", output, name1, v[[1]], n, name2, v[[2]], n,
+    If[Length[parts] === 2, First[parts], "?"], Last[parts], {1.}, 1, ConstantArray[-1.*^99, n], {n}, {1}][[2]];
+  If[r[[-2 ;;]] === {{n}, {1}},
+    r = r[[-3]],
+    reason = errorText[];
+    If[! StringContainsQ[reason, "No outputs were able to be calculated"], fail["cplib", reason]];
+    r = ConstantArray[Indeterminate, n]];
+  If[FreeQ[r, Indeterminate | -1.*^99], Return[r, Module]];
+  r = Replace[r, Indeterminate | -1.*^99 -> Missing["Failed"], {1}];
+  bad = First[FirstPosition[r, Missing["Failed"], {1}, {1}, Heads -> False]];
+  reason = Replace[Catch[point @@ v[[All, bad]], failTag], {failure[_, t_] :> t, _ -> errorOr[""]}];  (* a list call gives no text *)
+  report[r, reason]];
+propsSI[output_, name1_, name2_, fluid_, v_] := pointwise[propsPoint[output, name1, name2, fluid], v];
 expects[PropsSI, 6];
 
 Options[Props1SI] = {SuppressUnits -> False};
@@ -108,16 +147,20 @@ Props1SI[fluid_, output : Except[_Rule | _RuleDelayed], OptionsPattern[]] := run
 expects[Props1SI, 2];
 
 HAPropsSI[output_, name1_, value1_, name2_, value2_, name3_, value3_] := run[HAPropsSI,
-  value[First[cpCall[lib[], "HAPropsSI", text[output], text[name1], number[value1], text[name2], number[value2], text[name3], number[value3]]]]];
+  Scan[text, {output, name1, name2, name3}];
+  pointwise[value[First[cpCall[lib[], "HAPropsSI", output, name1, #1, name2, #2, name3, #3]]] &, aligned[value1, value2, value3]]];
 expects[HAPropsSI, 7];
 
 (* PhaseSI reports success even when it fails, and returns "unknown: <error>" *)
 PhaseSI[name1_, value1_, name2_, value2_, fluid_] := run[PhaseSI,
-  With[{r = cpCall[lib[], "PhaseSI", text[name1], number[value1], text[name2], number[value2], text[fluid], {"", 50000}, 50000]},
-    With[{phase = r[[2, -2]]}, Which[
-      StringStartsQ[phase, "unknown"], fail["cplib", errorOr[StringDelete[phase, StartOfString ~~ "unknown" ~~ ":" | ""]]],
-      First[r] =!= 1 || phase === "", fail["cplib", errorText[]],
-      True, phase]]]];
+  Scan[text, {name1, name2, fluid}];
+  pointwise[phasePoint[name1, name2, fluid], aligned[value1, value2]]];
+phasePoint[name1_, name2_, fluid_][v1_, v2_] := Module[{r = cpCall[lib[], "PhaseSI", name1, v1, name2, v2, fluid, {"", 50000}, 50000], phase},
+  phase = r[[2, -2]];
+  Which[
+    StringStartsQ[phase, "unknown"], fail["cplib", errorOr[StringDelete[phase, StartOfString ~~ "unknown" ~~ ":" | ""]]],
+    First[r] =!= 1 || phase === "", fail["cplib", errorText[]],
+    True, phase]];
 expects[PhaseSI, 5];
 
 (* Information *)
