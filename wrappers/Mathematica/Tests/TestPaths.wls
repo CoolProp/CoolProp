@@ -6,7 +6,7 @@ args = Rest[$ScriptCommandLine];
 If[Length[args] =!= 1, Print["Usage: TestPaths.wls <library>"]; Exit[2]];
 lib = ExpandFileName[First[args]];
 kernel = FileNameJoin[{DirectoryName[$InputFileName], "..", "CoolProp", "Kernel"}];
-expected = 26;
+expected = 28;
 
 passed = 0; run = 0;
 SetAttributes[test, HoldRest];
@@ -47,7 +47,8 @@ notLibrary = If[$OperatingSystem === "Windows", "C:\\Windows\\System32\\version.
 test["another library is not CoolProp, with no other message", Check[cpCheckLibrary[notLibrary], "message"] === {"cpnotlib", notLibrary}];
 test["a folder with a space and an accented letter works", cpCheckLibrary[accented] === version];
 test["a folder in other alphabets works", cpCheckLibrary[other] === version];
-test["a function missing from an accented library is refused", Quiet[cpSafe[cpFunction[accented, "PropsSI"]; Block[{$cpSignatures = <|"NoSuch" -> {"d"}|>}, cpFunction[accented, "NoSuch"]]]] === $Failed];
+test["a function missing from an accented library is refused", Head[cpSafe[cpFunction[accented, "PropsSI"]]] === ForeignFunction &&
+  Quiet[cpSafe[Block[{$cpSignatures = <|"NoSuch" -> {"d"}|>}, cpFunction[accented, "NoSuch"]]]] === $Failed];
 
 (* Search order *)
 found[path_, problems_ : {}] := cpLocate[] === <|"Library" -> path, "Problems" -> problems|>;
@@ -77,4 +78,12 @@ test["broken settings are not overwritten by reading", Import[settings, "Text"] 
 test["the next save repairs them", cpSave[saved] && found[saved]];
 $cpSettings = FileNameJoin[{saved, "Settings.json"}];  (* a file where the folder should be *)
 test["a save that fails returns False, with no message", Check[cpSave[saved], "message"] === False];
+
+(* Two copies in one kernel must not share anything.  If they do, SetLibrary doesn't really change the
+   library, and the kernel can crash when it closes. *)
+enthalpy[path_] := cpSafe[First[cpCall[path, "PropsSI", "Hmass", "T", 300, "Q", 0, "R134a"]]];
+before = enthalpy /@ {saved, default};
+test["two copies give the same result", MatchQ[before, {_Real, _Real}] && Equal @@ before];
+test["a reference state set in one copy doesn't change the other", cpSafe[First[cpCall[saved, "set_reference_stateS", "R134a", "NBP"]]] === 1 &&
+  With[{after = enthalpy /@ {saved, default}}, MatchQ[after, {_Real, _Real}] && Abs[First[after] - First[before]] > 1000 && Last[after] === Last[before]]];
 finish[];

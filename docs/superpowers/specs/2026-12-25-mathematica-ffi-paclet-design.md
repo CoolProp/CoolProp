@@ -40,7 +40,7 @@ The current Mathematica wrapper must be compiled by each user for their own Wolf
 
 - `PacletInfo.wl` states Wolfram 13.3 or later. Only 14.2 (RHEL 9) and 15 (Windows) can be tested here. The README and help pages say so.
 - macOS is described as untested unless an outside tester confirms it.
-- CoolProp 8.1.0 or later is required, and 8.1.0 is the only version tested. An older library is refused, with a message that points to the compiled wrapper.
+- CoolProp 8.1.0 or later is required, and the paclet is tested with 8.1.0 on Windows and 8.2.0 on Linux. The released 8.1.0 file for Linux needs glibc 2.43, so it does not load on RHEL 9. An older library is refused, with a message that points to the compiled wrapper.
 - The other maintainers probably can't run Mathematica, so the results they are shown must be readable without it.
 
 ## Approaches considered
@@ -85,6 +85,8 @@ Wolfram still marks FFI as experimental. Keeping every FFI call in one private f
 3. `%APPDATA%\CoolProp\CoolProp.dll` on Windows. On Linux and macOS, `/usr/local/lib`, then the system library folders.
 
 A saved choice or variable that doesn't work gives a message, and is never skipped silently. The library is loaded by full path and confirmed by asking for its version, because the old wrapper's file is also named `CoolProp.dll`. A library older than 8.1.0 is treated as one that doesn't work.
+
+On Linux, the paclet opens the library with the system's `dlopen`, and keeps its symbols private. `ForeignFunctionLoad` shares them instead: with two copies in one kernel, the second one used the code and data of the first, and the kernel crashed when it closed. That was seen on RHEL 9 with Wolfram 14.2. `dlopen` also opens paths with letters outside ASCII, which `ForeignFunctionLoad` can't. On Windows, only those paths need the system's own loader. macOS still uses `ForeignFunctionLoad`, and is not tested.
 
 **REFPROP**
 - The paclet doesn't look for REFPROP. CoolProp does that itself, in its usual order: the `COOLPROP_REFPROP_ROOT` environment variable, then CoolProp's `ALTERNATIVE_REFPROP_LIBRARY_PATH` and `ALTERNATIVE_REFPROP_PATH` settings, then its defaults. Each of those settings can also be given as an environment variable that starts with `COOLPROP_`. The paclet changes none of this.

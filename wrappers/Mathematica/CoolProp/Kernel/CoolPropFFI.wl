@@ -73,18 +73,28 @@ cpFunction[library_, name_] := Module[{sig, f},
   If[Head[f] =!= ForeignFunction, Message[cpCall::nofun, name, library]; stop[]];
   cpFunction[library, name] = f];
 
-(* ForeignFunctionLoad can't open a Windows path with a letter outside ASCII, as in a user name (tested
-   on Wolfram 15).  Windows' own loader can, and ForeignFunctionLoad accepts the address it gives. *)
-load[library_, name_, type_] := If[$OperatingSystem === "Windows" && Max[ToCharacterCode[library]] > 127,
-  With[{module = windows["LoadLibraryW", {"RawPointer"::["UnsignedInteger16"]}][utf16[library]]},
-    If[validAddress[module],
-      With[{address = windows["GetProcAddress", {"OpaqueRawPointer", $types["s"]}][module, put["s", name, {1, name}]]},
-        If[validAddress[address], ForeignFunctionLoad[address, type], $Failed]],
-      $Failed]],
-  ForeignFunctionLoad[library, name, type]];
+(* ForeignFunctionLoad opens a library badly in two cases, so the system's own loader opens it instead,
+   and ForeignFunctionLoad gets the address of the function:
+     Windows  a path with a letter outside ASCII, as in a user name, can't be opened (tested on Wolfram 15).
+     Linux    every path.  Wolfram shares each library's symbols with the next ones, so a second CoolProp
+              would run the first one's code and data, and crash the kernel when it closes.  It also can't
+              open a path with a letter outside ASCII.  (Both seen on Wolfram 14.2.) *)
+load[library_, name_, type_] := Switch[$OperatingSystem,
+  "Windows" /; Max[ToCharacterCode[library]] > 127, loadAt[
+    windows["LoadLibraryW", {"RawPointer"::["UnsignedInteger16"]}][utf16[library]], windows["GetProcAddress", {"OpaqueRawPointer", $types["s"]}], name, type],
+  "Unix", loadAt[
+    linux["dlopen", {$types["s"], "CInt"}][put["s", library, {1, name}], $private], linux["dlsym", {"OpaqueRawPointer", $types["s"]}], name, type],
+  _, ForeignFunctionLoad[library, name, type]];
+loadAt[module_, find_, name_, type_] := If[! validAddress[module], $Failed,
+  With[{address = find[module, put["s", name, {1, name}]]}, If[validAddress[address], ForeignFunctionLoad[address, type], $Failed]]];
+$private = 2;  (* RTLD_NOW, without RTLD_GLOBAL *)
 validAddress[p_] := Head[p] === OpaqueRawPointer && First[p] > 0;
 windows[name_, types_] := windows[name, types] = ForeignFunctionLoad[
   FileNameJoin[{Environment["SystemRoot"], "System32", "kernel32.dll"}], name, types -> "OpaqueRawPointer"];
+(* dlopen is in libc.so.6 from glibc 2.34, and in libdl.so.2 before that.  They need a full path here. *)
+$linuxLoaders = Flatten[Outer[StringJoin, {"/lib64/", "/lib/x86_64-linux-gnu/", "/lib/aarch64-linux-gnu/"}, {"libc.so.6", "libdl.so.2"}]];
+linux[name_, types_] := linux[name, types] = Module[{f = $Failed},
+  Do[If[FileExistsQ[file], f = ForeignFunctionLoad[file, name, types -> "OpaqueRawPointer"]]; If[Head[f] === ForeignFunction, Break[]], {file, $linuxLoaders}]; f];
 utf16[text_] := RawMemoryExport[NumericArray[Append[Flatten[
   If[# > 65535, {55296 + Quotient[# - 65536, 1024], 56320 + Mod[#, 1024]}, #] & /@ ToCharacterCode[text]], 0], "UnsignedInteger16"], "UnsignedInteger16"];
 

@@ -58,7 +58,7 @@ Commands run from `wrappers/Mathematica/Tests`. Every test uses release 8.1.0:
 | System | Library |
 |---|---|
 | Windows | `%APPDATA%\CoolProp\CoolProp.dll`, from the installer, with `CoolPropLib.h` beside it |
-| RHEL 9 | The release's file from SourceForge (`8.1.0/shared_library/Linux/64bit`). If it doesn't load there, build the `v8.1.0` tag. |
+| RHEL 9 | CoolProp 8.2.0, built for glibc 2.28 and later. The 8.1.0 file from SourceForge needs glibc 2.43, and RHEL 9 has 2.34. |
 
 Results can differ between systems by slightly more than 1e-12, so make the reference file on the same computer as the test. CoolProp's Python package can't be used as the library, because it is a Python extension and not the C library.
 
