@@ -479,6 +479,20 @@ vel viscosity_validation_data[] = {
   vel("Toluene", "T", 400, "Dmass", 770, "V", 232.75e-6, 1e-4),
   vel("Toluene", "T", 550, "Dmass", 550, "V", 80.267e-6, 1e-4),
 
+  // n-Pentane, Quinones-Cisneros & Deiters, JPCB 110:12820 (2006).  Compared with
+  // MEASURED liquid viscosities, as tabulated in #3654, because the sign of the
+  // friction coefficient Ai[0] printed in the paper appears to be a typo: with it
+  // these points are 12 to 19 % low.  The tolerance is therefore the correlation's
+  // deviation from experiment, not an implementation error.
+  // Audonnet & Padua, Fluid Phase Equilib. 181:147 (2001)
+  vel("n-Pentane", "T", 303.15, "P", 0.11e6, "V", 207.4e-6, 3e-2),
+  vel("n-Pentane", "T", 303.15, "P", 20.08e6, "V", 252.8e-6, 3e-2),
+  vel("n-Pentane", "T", 323.15, "P", 9.98e6, "V", 195.1e-6, 3e-2),
+  vel("n-Pentane", "T", 353.15, "P", 10.02e6, "V", 154.0e-6, 3e-2),
+  // Oliveira & Wakeham, Int. J. Thermophys. 13:773 (1992)
+  vel("n-Pentane", "T", 303.15, "P", 19.72e6, "V", 254.9e-6, 3e-2),
+  vel("n-Pentane", "T", 323.15, "P", 10.14e6, "V", 192.3e-6, 3e-2),
+
 };
 
 class TransportValidationFixture
@@ -945,7 +959,8 @@ vel("ParaHydrogen", "T", 18, "Dmass", 75, "L", 100.52e-3, 1e-4),*/
   vel("Isopentane", "T", 460, "Dmass", 1e-12, "L", 35.883e-3, 1e-4),
   vel("Isopentane", "T", 460, "Dmass", 329.914, "L", 59.649e-3, 1e-1),
   vel("n-Pentane", "T", 460, "Dmass", 1e-12, "L", 34.048e-3, 1e-5),
-  vel("n-Pentane", "T", 460, "Dmass", 377.687, "L", 71.300e-3, 1e-1),
+  // 1 %: this point is 4.8 % off with the wrong sign in the viscosity (#3654)
+  vel("n-Pentane", "T", 460, "Dmass", 377.687, "L", 71.300e-3, 1e-2),
 };
 
 TEST_CASE_METHOD(TransportValidationFixture, "Compare thermal conductivities against published data", "[conductivity],[transport]") {
