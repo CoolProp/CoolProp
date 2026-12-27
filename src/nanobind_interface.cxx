@@ -70,8 +70,16 @@ static std::vector<double> _to_vec(nb::handle o, bool& is_seq) {
             is_seq = false;
             return {nb::cast<double>(nb::float_(o))};
         }
-        is_seq = true;  // 1-D ndarray
-        return nb::cast<std::vector<double>>(o);
+        is_seq = true;  // 1-D ndarray, or an array-like such as a pandas Series
+        // Iterate rather than nb::cast<std::vector<double>>(o): under the stable ABI
+        // nanobind's sequence caster reads o[0], o[1], ..., and a Series resolves
+        // those by index LABEL, not position, so a sorted or filtered column came
+        // back in the wrong order (GitHub #3655).
+        std::vector<double> out;
+        for (nb::handle item : o) {
+            out.push_back(nb::cast<double>(item));
+        }
+        return out;
     }
     if (nb::isinstance<nb::list>(o) || nb::isinstance<nb::tuple>(o)) {
         is_seq = true;
