@@ -1,0 +1,140 @@
+# CoolProp for Mathematica
+
+`CoolProp` is a Wolfram paclet that calculates properties of fluids, mixtures, and humid air. It calls the ordinary CoolProp shared library through Wolfram's Foreign Function Interface (FFI), so there is no wrapper to compile. It works in Mathematica and in other Wolfram Language products.
+
+This is version 0.9.1, a test version. States (`AbstractState`), help pages, and a palette come in later versions.
+
+The older wrapper, which has to be compiled, is still in this folder (`CoolPropMathematica.cpp` and `example.nb`). It will be removed when the paclet is complete.
+
+## What you need
+
+- Wolfram 13.3 or later
+- The CoolProp shared library, version 8.1.0 or later
+
+For a CoolProp version before 8.1.0, use the compiled wrapper from the source code of that version.
+
+## Install the library
+
+The paclet doesn't contain the library. Get it from [SourceForge](https://sourceforge.net/projects/coolprop/files/CoolProp/), in the `shared_library` folder of a release, or [build it](https://coolprop.org/coolprop/wrappers/SharedLibrary/index.html). Put it in one of these folders, where the paclet looks for it:
+
+| System | File | Folders |
+|---|---|---|
+| Windows | `CoolProp.dll`, 64-bit | `%APPDATA%\CoolProp` (the Windows installer can put it there) |
+| Linux | `libCoolProp.so` or `libCoolProp.so.8` | `/usr/local/lib`, `/usr/local/lib64`, `/usr/lib64`, `/usr/lib`, `/usr/lib/x86_64-linux-gnu`, `/usr/lib/aarch64-linux-gnu` |
+| macOS | `libCoolProp.dylib` | The same as Linux |
+
+If the library is somewhere else, give its path to `SetLibrary["path"]`, which remembers it, or set the environment variable `COOLPROP_LIBRARY`.
+
+On older Linux systems, a library that was built on a newer one doesn't load. The 8.1.0 file on SourceForge needs glibc 2.43. For RHEL 9, use 8.2.0, which needs glibc 2.28.
+
+## Build and install the paclet
+
+Download or clone this repository, and evaluate this in a notebook, with the path of your copy:
+
+```wolfram
+folder = "C:/path/to/CoolProp/wrappers/Mathematica/CoolProp";
+paclet = Get[FileNameJoin[{folder, "BuildPaclet.wls"}]]
+PacletUninstall /@ PacletFind["CoolProp"];   (* any earlier version *)
+PacletInstall[paclet]
+```
+
+To try it without installing anything, use `PacletDirectoryLoad[folder]` in place of these lines. It lasts until the kernel ends.
+
+Then load it:
+
+```wolfram
+Needs["CoolProp`"]
+```
+
+A notebook shows the version of the library that was found, and its file.
+
+## Examples
+
+Plain numbers are in SI units, and give plain numbers:
+
+```wolfram
+PropsSI["D", "T", 300, "P", 101325, "Water"]
+(* 996.557 *)
+```
+
+Values with units give results with units. Short names, such as `K`, `kPa`, and `psi`, load with the paclet:
+
+```wolfram
+PropsSI["D", "T", Quantity[25, "DegreesCelsius"], "P", 14.7 psi, "Water"]
+(* 997.048 kg/m^3 *)
+```
+
+A list of points is calculated in one call:
+
+```wolfram
+PropsSI["D", "T", {300, 310, 320}, "P", 101325, "Water"]
+(* {996.557, 993.384, 989.427} *)
+```
+
+Constants of a fluid come with their unit, unless you add `SuppressUnits -> True`:
+
+```wolfram
+Props1SI["R134a", "Tcrit"]
+(* 374.212 K *)
+```
+
+Humid air has its own function. This is the humidity ratio at 50% relative humidity:
+
+```wolfram
+HAPropsSI["W", "T", 298.15, "P", 101325, "R", 0.5]
+(* 0.00992574 *)
+```
+
+The other functions are `PhaseSI`, `GetGlobalParamString`, `GetParameterInformation`, `GetFluidParamString`, `SetReferenceState`, `SetLibrary`, and `cpUnits`. Each one has a usage message, such as `?cpUnits`.
+
+## Errors and warnings
+
+An error gives a Wolfram message with CoolProp's own text, and the result is `$Failed`:
+
+```wolfram
+PropsSI["D", "T", -5, "P", 101325, "Water"]
+(* PropsSI::cplib: CoolProp: For now, we don't support T [-5 K] below Tmelt(p) [273.153 K] : ... *)
+(* $Failed *)
+```
+
+A warning gives a message too, but the result is still returned. In a list, a point that fails becomes `Missing["Failed"]`. `Quiet` and `Check` work as usual, and `GetGlobalParamString["errstring"]` or `GetGlobalParamString["warnstring"]` gives the last text in full.
+
+## Good to know
+
+- **Don't use CoolProp and RefpropLink in the same kernel.** They share one copy of REFPROP there, and one could get the other's values with no error.
+- **A reference state applies to the whole kernel.** `SetReferenceState` changes every later calculation for that fluid, in every notebook that uses the kernel.
+- **A crash in the library ends the kernel**, because the library runs inside it. Save your notebooks.
+- **On Linux and macOS, only one library can be open in a kernel.** After `SetLibrary` chooses another, evaluate `Quit[]` and load CoolProp again.
+
+## Tests
+
+Run these from the `Tests` folder, one at a time. `Reference.py` needs only Python 3, and gets its results from the library without Wolfram. Make a new `ref.json` for each library and computer.
+
+```
+python Reference.py <library> ref.json
+wolframscript -file TestFFI.wls <library> ref.json
+wolframscript -file TestPaths.wls <library>
+wolframscript -file TestCalls.wls <library> ref.json
+wolframscript -file TestUnits.wls <library>
+```
+
+Each script ends with `PASSED: n of n`. Anything else is a failure.
+
+To see what a change to the paclet does, record the results before and after it, and compare them:
+
+```
+wolframscript -file Record.wls ../CoolProp old.wl
+wolframscript -file Record.wls ../CoolProp new.wl
+wolframscript -file Compare.wls old.wl new.wl
+```
+
+The cases are in `Cases.wl`. A difference that is meant to be there needs a rule in `Approved.wl`.
+
+## What has been tested
+
+| System | Wolfram | CoolProp |
+|---|---|---|
+| Windows 11 | 15 | 8.1.0 |
+| RHEL 9 | 14.2 | 8.2.0 |
+
+Wolfram 13.3, macOS, and Linux on ARM have not been tested. Reports are welcome in the [issues](https://github.com/CoolProp/CoolProp/issues).
