@@ -42,7 +42,7 @@ w = watch[Needs["CoolProp`"]];
 test["loads with no message and no output", w[[2 ;;]] === {{}, "", ""}];
 test["the copy under test is the one loaded", StringStartsQ[ExpandFileName[FindFile["CoolProp`"]], paclet]];
 test["only the documented names are public", Sort[Last[StringSplit[#, "`"]] & /@ Names["CoolProp`*"]] ===
-  Sort[{"PropsSI", "Props1SI", "HAPropsSI", "PhaseSI", "GetGlobalParamString", "GetParameterInformation", "GetFluidParamString", "SetReferenceState", "SetLibrary", "SuppressUnits"}]];
+  Sort[{"PropsSI", "Props1SI", "HAPropsSI", "PhaseSI", "GetGlobalParamString", "GetParameterInformation", "GetFluidParamString", "SetReferenceState", "SetLibrary", "SuppressUnits", "cpUnits"}]];
 test["every public name has a usage message", With[{b = Select[Names["CoolProp`*"], ! StringQ[ToExpression[#, InputForm, Function[s, MessageName[s, "usage"], HoldFirst]]] &]}, If[b === {} && Names["CoolProp`*"] =!= {}, True, b]]];
 
 (* Choosing the library *)

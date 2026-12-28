@@ -19,6 +19,7 @@ GetParameterInformation::usage = "GetParameterInformation[name] gives an associa
 GetFluidParamString::usage = "GetFluidParamString[fluid, name] gives a text about a fluid, such as its \"aliases\", \"CAS\", or \"formula\".";
 SetReferenceState::usage = "SetReferenceState[fluid, state] sets the reference state of a fluid to \"IIR\", \"ASHRAE\", \"NBP\", or \"DEF\".\nSetReferenceState[fluid, T, rhomolar, hmolar0, smolar0] sets the molar enthalpy and entropy at a temperature and molar density.\nA reference state applies to every calculation in this kernel.";
 SetLibrary::usage = "SetLibrary[path] uses the CoolProp library in a file or folder, and saves the choice.\nSetLibrary[] opens a dialog to choose the file.\nSetLibrary[Automatic] forgets the choice, and searches for the library again.";
+cpUnits::usage = "cpUnits[x] converts a value with units to CoolProp's SI units, and gives a plain number.\ncpUnits[x, name] gives a plain number the unit of a parameter, such as \"Dmass\" or \"T\".\ncpUnits[x, name, HAPropsSI] uses the parameter names of HAPropsSI, where some have another meaning.\nx can also be a list.";
 SuppressUnits::usage = "SuppressUnits is an option. With SuppressUnits -> True, Props1SI gives a plain number in SI units.";
 
 General::cplib = "CoolProp: `1`";
@@ -35,6 +36,8 @@ General::cpsettings = "The saved choice of a library in `1` could not be read. U
 General::cpnosave = "`1` is in use, but the choice could not be saved for the next session.";
 General::cpmixed = "Some values have units and others don't. Give units for all of them, or for none.";
 General::cpunits = "A value in `1` can't be used for \"`2`\", which `3`.";
+General::cpnosi = "A value in `1` can't be converted to a plain number in SI units.";
+General::cpunitstoo = "`1` already has units, so it was not changed.";
 General::cpunit = "CoolProp gives a unit that this paclet doesn't know: `1`. Use plain numbers in SI units.";
 General::cpnofe = "A file dialog needs a notebook. Use SetLibrary with the path of the file.";
 
@@ -203,6 +206,19 @@ phasePoint[name1_, name2_, fluid_][v1_, v2_] := Module[{r = cpCall[lib[], "Phase
     First[r] =!= 1 || phase === "", fail["cplib", errorText[]],
     True, phase]];
 expects[PhaseSI, 5];
+
+(* Units *)
+
+cpUnits[x_] := run[cpUnits, With[{r = cpSI[kelvins[x]]}, If[MatchQ[r, {"cpnosi", _}], fail @@ r]; valid[r]; r]];
+cpUnits[x_, name_, function_ : PropsSI] := run[cpUnits, Module[{unit, v = kelvins[x]},
+  unit = Switch[function, PropsSI, unitOf, HAPropsSI, humidUnitOf, _, fail["cparg", shown[function], "PropsSI or HAPropsSI"]][text[name]];
+  If[cpHasUnits[{v}], note["cpunitstoo", shown[x]]; x, valid[v]; If[unit === None, x, cpAttach[N[v], unit]]]]];
+cpUnits[a___] := Null /; (Message[cpUnits::argb, cpUnits, Length[{a}], 1, 3]; False);
+kelvins[x_] := If[Developer`PackedArrayQ[x], x, Replace[x, K -> Quantity[1., "Kelvins"], {0, -1}]];
+(* A point that failed is Missing, and stays so *)
+valid[x_List] := If[! Developer`PackedArrayQ[x, Integer] && ! Developer`PackedArrayQ[x, Real], Scan[valid, x]];
+valid[_Missing] := Null;
+valid[x_] := number[x];
 
 (* Information *)
 

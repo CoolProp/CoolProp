@@ -6,7 +6,7 @@ args = Rest[$ScriptCommandLine];
 If[Length[args] =!= 1, Print["Usage: TestUnits.wls <library>"]; Exit[2]];
 lib = ExpandFileName[First[args]];
 paclet = ExpandFileName[FileNameJoin[{DirectoryName[$InputFileName], "..", "CoolProp"}]];
-expected = 49;
+expected = 64;
 
 passed = 0; run = 0;
 SetAttributes[test, HoldRest];
@@ -132,4 +132,25 @@ test["K works in products, quotients, powers, and lists", {K/2, 5 K + 3 K, K^2, 
 test["1 K, which Wolfram shortens to K, is a temperature", refuses[PropsSI["D", "T", 1 K, "P", 1 atm, "Water"], "PropsSI::cplib"] &&
   watch[PropsSI["D", "T", {1, 300} K, "P", 1 atm, "Water"]] === {{Missing["Failed"], PropsSI["D", "T", 300 K, "P", 1 atm, "Water"]}, {"PropsSI::cppoints"}}];
 test["a unit name can be used for something else", watch[Block[{m = 5, s = 2, R = 3}, {m + s + R, PropsSI["D", "T", 300 K, "P", 1 atm, "Water"]}]] === {{10, PropsSI["D", "T", 300 K, "P", 1 atm, "Water"]}, {}}];
+
+(* cpUnits *)
+near[a_, b_] := NumberQ[a] && Abs[a - b] <= 1.*^-12 Abs[b];
+test["cpUnits gives a plain SI number for a value with units", near[cpUnits[14.7 psi], 14.7 force/inch^2] && near[cpUnits[Quantity[25, "DegreesCelsius"]], 298.15] &&
+  near[cpUnits[4.184 kJ/kg/K], 4184] && near[cpUnits[5 mol/L], 5000] && near[cpUnits[Quantity[50, "Percent"]], 0.5] && cpUnits[1 K] == 1];
+test["cpUnits gives every unit name its SI size", With[{b = Flatten[KeyValueMap[Function[{unit, table}, Select[Keys[table], ! TrueQ[Abs[cpUnits[2. ToExpression[#]]/(2 table[#]) - 1] < 2.*^-5] &]], sizes]]}, If[b === {}, True, b]]];
+test["cpUnits adds the unit of a parameter", same[cpUnits[996.56, "Dmass"], 996.56, density] && same[cpUnits[2, "d(Hmass)/d(T)|P"], 2., heat] && same[cpUnits[300, "T", PropsSI], 300., "Kelvins"]];
+test["a parameter without a unit gives a plain number", {cpUnits[0.5, "Q"], cpUnits[0.5, "R", HAPropsSI]} === {0.5, 0.5}];
+test["cpUnits knows the humid air names", same[cpUnits[0.85, "V", HAPropsSI], 0.85, "Meters"^3/"Kilograms"] && same[cpUnits[0.85, "V"], 0.85, "Pascals" "Seconds"] && same[cpUnits[290, "D", HAPropsSI], 290., "Kelvins"]];
+test["cpUnits goes both ways for every parameter", With[{b = Select[names, ! near[cpUnits[cpUnits[2.5, #]], 2.5] &]}, If[b === {}, True, b]]];
+test["values that are already as asked for come back unchanged", watch[{cpUnits[300], cpUnits[{1, 2.5}], cpUnits[{}], cpUnits[{}, "T"]}] === {{300, {1, 2.5}, {}, {}}, {}} &&
+  watch[cpUnits[14.7 psi, "P"]] === {14.7 psi, {"cpUnits::cpunitstoo"}}];
+test["cpUnits works on lists, tables, and QuantityArrays", cpUnits[{300 K, Quantity[25, "DegreesCelsius"], 7}] === {300., 298.15, 7} && cpUnits[{{1 kPa, 2 kPa}, {3 kPa, 4 kPa}}] == {{1000., 2000.}, {3000., 4000.}} &&
+  cpUnits[QuantityArray[{{1., 2.}, {3., 4.}}, "Kilopascals"]] == {{1000., 2000.}, {3000., 4000.}} && cpUnits[{{1, 2}, {3, 4}}, "T"] === {{1. K, 2. K}, {3. K, 4. K}}];
+test["a missing point stays missing both ways", cpUnits[{300 K, Missing["Failed"]}] === {300., Missing["Failed"]} && cpUnits[{300, Missing["Failed"]}, "T"] === {300 K, Missing["Failed"]}];
+test["cpUnits refuses a temperature difference, and units it can't convert", AllTrue[{Quantity[5, "DegreesCelsiusDifference"], bad, {300 K, Quantity[5, "DegreesFahrenheitDifference"]}}, refuses[cpUnits[#], "cpUnits::cpnosi"] === True &]];
+test["cpUnits refuses what isn't a number", AllTrue[{x, "300", I, Infinity, Quantity[x, "Kelvins"], {1, x}, 25 \[Degree]C}, refuses[cpUnits[#], "cpUnits::cparg"] === True &] && refuses[cpUnits[x, "T"], "cpUnits::cparg"]];
+test["cpUnits refuses a wrong name or function", {refuses[cpUnits[1, "NotAName"], "cpUnits::cplib"], refuses[cpUnits[1, "Dmass", HAPropsSI], "cpUnits::cparg"], refuses[cpUnits[1, T], "cpUnits::cparg"], refuses[cpUnits[1, "T", PhaseSI], "cpUnits::cparg"]} === {True, True, True, True}];
+test["cpUnits with too many arguments, or none, gives a message", {watch[cpUnits[]][[2]], watch[cpUnits[1, "T", PropsSI, 4]][[2]]} === {{"cpUnits::argb"}, {"cpUnits::argb"}}];
+test["plain numbers from cpUnits give the same property", same[cpUnits[PropsSI["D", "T", cpUnits[room], "P", cpUnits[1 atm], "Water"], "D"], plain, density]];
+test["cpUnits takes less than a second for 10,000 values each way", With[{t = First[AbsoluteTiming[cpUnits[cpUnits[N[Range[10000]], "T"]]]]}, If[t < 1, True, t]]];
 finish[];

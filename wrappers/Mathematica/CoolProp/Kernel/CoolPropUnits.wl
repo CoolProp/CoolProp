@@ -10,6 +10,8 @@ cpHAUnit::usage = "cpHAUnit[name] gives the Wolfram unit of a humid air paramete
 cpHasUnits::usage = "cpHasUnits[values] is True if any of the values has a unit.";
 cpIn::usage = "cpIn[values, units, names] returns {values as plain SI numbers, True if units were used}, or a problem. Each value may be a list.";
 cpOut::usage = "cpOut[result, unit, used] gives the result with its unit if used is True.";
+cpSI::usage = "cpSI[x] gives a value, or lists of values, with any units converted to SI units and removed, or a problem.";
+cpAttach::usage = "cpAttach[x, unit] gives a number, or lists of numbers, with a unit.";
 Begin["`Private`"];
 
 (* A hyphen alone means that there is no unit.  In Pa-s and C-m it means times. *)
@@ -79,6 +81,22 @@ magnitudes[x_, from_, unit_, name_] := Module[{to = If[unit === None, "Dimension
   If[ListQ[r], If[MatchQ[#, _Quantity], QuantityMagnitude[#], #] & /@ r, wrong[from, name, unit]]];
 wrong[from_, name_, unit_] := Throw[{"cpunits", shown[from], name, If[unit === None, "has no unit", "is in " <> shown[unit]]}, problem];
 shown[unit_] := ToString[unit, InputForm];
+
+(* CoolProp's units are all SI, so a value can be converted without knowing which parameter it is *)
+cpSI[x_] := Catch[plainSI[plainList[x]], problem, Function[{p, tag}, {"cpnosi", p[[2]]}]];
+plainSI[x_List] := Which[
+  Developer`PackedArrayQ[x] || FreeQ[x, Quantity], x,
+  AnyTrue[x, ListQ], plainSI /@ x,
+  True, Module[{r = x, at = Flatten[Position[x, _Quantity, {1}, Heads -> False]]}, r[[at]] = convertSI[x[[at]]]; r]];
+plainSI[x_Quantity] := First[convertSI[{x}]];
+plainSI[x_] := x;
+convertSI[x_] := Module[{from = unitPart /@ x, r = QuantityMagnitude /@ x, at},
+  Do[at = Flatten[Position[from, u, {1}, Heads -> False]]; r[[at]] = magnitudes[r[[at]], u, baseUnit[u], ""], {u, DeleteDuplicates[from]}]; r];
+baseUnit[u_] := With[{q = Quiet[Check[UnitConvert[Quantity[1., u], "SIBase"], $Failed]]},
+  Which[MatchQ[q, _Quantity], QuantityUnit[q], NumberQ[q], None, True, wrong[u, "", None]]];
+
+cpAttach[x_List, unit_] := If[AnyTrue[x, ListQ], cpAttach[#, unit] & /@ x, cpOut[x, unit, True]];
+cpAttach[x_, unit_] := If[MissingQ[x], x, cpOut[x, unit, True]];
 
 cpOut[r_, None, _] := r;
 cpOut[r_, _, False] := r;

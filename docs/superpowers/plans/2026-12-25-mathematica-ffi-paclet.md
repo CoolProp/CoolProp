@@ -303,6 +303,7 @@ Message texts are defined on `General`, and issued with `Message` on the functio
   - `Props1SI["Water", "Tcrit"]` is a `Quantity`; with `SuppressUnits -> True` it is a plain number.
   - Lists of quantities, and a `QuantityArray`, work. `Missing["Failed"]` stays as it is.
   - Every unit name in the spec, such as `kPa`, is loaded by ``Needs["CoolProp`"]`` and has the right size in SI units. `°K` and `°R` equal `K` and `R`. `°C` and `°F` are not defined. `DSolve` still works, and no name is in two contexts.
+  - `cpUnits[x]`, `cpUnits[x, name]`, and `cpUnits[x, name, HAPropsSI]` work as in the spec, and go both ways for every parameter.
   - Every humid air name in the table of `Web/fluid_properties/HumidAir.rst` has an entry in `cpHAUnit`. `"Hda"` is per kilogram of dry air, and `"Hha"` per kilogram of humid air; both are J/kg.
 - [ ] **Step 2:** Run it. Expected: FAILED.
 - [ ] **Step 3:** Implement. Build each unit once. In the library's texts, `-` alone means dimensionless, but in `Pa-s` and `C-m` it means multiplication. Convert temperatures with `UnitConvert[..., "Kelvins"]`, after refusing difference units.
@@ -439,7 +440,7 @@ The Documentation section of the spec has the list of pages, and matches each on
 ### Task 15: Text, and one trial page
 
 - [ ] **Step 1:** Make new pages from Wolfram's own templates, not by copying RefpropLink's notebooks, which still have empty template sections. Read the note colors from RefpropLink's pages (branch `wolfram/FFI-Refactor`), and use the same ones.
-- [ ] **Step 2:** Write all page text in one Markdown file, `Documentation-draft.md`, which isn't committed: 8 tutorials, the guide, and 17 function pages. `CoolPropImplementation` includes a state in `FindRoot` and `NDSolve`, with a comparison to `PropsSI`; a grid of points with `ASprops`; separate states in `ParallelTable`; and why CoolProp and RefpropLink can't share a kernel. The installation tutorial, the guide, and the `AbstractState` page carry the same warning. `AbstractStates` includes the table for Mathcad users. **Pause: Jeff approves the text.**
+- [ ] **Step 2:** Write all page text in one Markdown file, `Documentation-draft.md`, which isn't committed: 8 tutorials, the guide, and 18 function pages. `CoolPropImplementation` includes a state in `FindRoot` and `NDSolve`, with a comparison to `PropsSI`; a grid of points with `ASprops`; separate states in `ParallelTable`; and why CoolProp and RefpropLink can't share a kernel. The installation tutorial, the guide, and the `AbstractState` page carry the same warning. `AbstractStates` includes the table for Mathcad users. **Pause: Jeff approves the text.**
 - [ ] **Step 3:** Make the `PropsSI` page and `CoolPropOverview`. Add `{"Documentation", "Language" -> "English", "MainPage" -> "Tutorials/CoolPropOverview"}` to `PacletInfo.wl`, and build. **Pause: Jeff approves the look.**
 
 ### Task 16: The remaining pages, palette, and developer notebook

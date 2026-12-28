@@ -117,6 +117,7 @@ The state functions shorten `AbstractState_` to `AS`, and the next letter is alw
 |---|---|
 | Properties | `PropsSI`, `Props1SI`, `HAPropsSI`, `PhaseSI` |
 | Information | `GetGlobalParamString`, `GetParameterInformation`, `GetFluidParamString` |
+| Units | `cpUnits` |
 | Setup | `SetReferenceState`, `SetLibrary` |
 | States | `AbstractState`, `ASupdate`, `ASprops`, `ASsetFractions`, `ASspecifyPhase`, `ASunspecifyPhase`, `ASlist`, `ASfree` |
 
@@ -133,6 +134,11 @@ The state functions shorten `AbstractState_` to `AS`, and the next letter is alw
 - `K` is Wolfram's own symbol, with rules for when it is multiplied, divided, or raised to a power. A value would appear in the results of `DSolve`, which uses `K[1]`, and a second `K` in the paclet's context would be shown in red in a notebook. The other names are in no other context.
 - `°C` and `°F` are not defined, because Wolfram takes 25 times 1 °C as 6853.75 K. The help pages show `Quantity[25, "DegreesCelsius"]`.
 - `μP` is the micropoise.
+- **`cpUnits`** lets users convert values themselves, for example around `FindRoot` or `Plot`. It works on numbers, lists, and tables.
+  - `cpUnits[14.7 psi]` gives a plain number in SI units. `cpUnits[996.56, "Dmass"]` gives a plain number CoolProp's unit for that parameter.
+  - The names are those of `PropsSI`. An optional third argument, `HAPropsSI`, uses the humid air names, because some differ: `"V"` is viscosity in one and volume in the other.
+  - A plain number stays as it is without a name. A value that already has units, with a name, gives a message and stays as it is.
+  - The property functions don't use it. They check all of their inputs together, so that they can find mixed units.
 
 ## States
 
@@ -252,7 +258,7 @@ It follows the unreleased RefpropLink 2.0.0 (branch `wolfram/FFI-Refactor` of RE
 | The two `...LegacyAPI` tutorials | `Tutorials/AbstractStates` | The low-level interface: states, inputs, `ASprops`, fractions, and phase |
 | (none) | `Tutorials/HumidAir` | `HAPropsSI` |
 | `Guides/RefpropLink` | `Guides/CoolProp` | Every function, in the groups under Public functions |
-| `ReferencePages/Symbols/*` | The same | One page for each public function, 17 in all |
+| `ReferencePages/Symbols/*` | The same | One page for each public function, 18 in all |
 | `FrontEnd/Palettes/RefpropLink.nb` | `FrontEnd/Palettes/CoolProp.nb` | Buttons that paste each function, and open the help |
 | `Installation.nb` | `Installation.nb` | Uninstall, build, install, and check |
 | `ForDevelopers.nb` | `ForDevelopers.nb` | Working from a local copy, and testing changes |
