@@ -1,6 +1,6 @@
 (* ::Package:: *)
 
-(* Short names for units, so that a value can be written as 300 K or 101.325 kPa.  The names are RefpropLink's.
+(* Short names for units, so that a value can be written as 300 K or 101.325 kPa.  The names belong to the CoolProp paclet.
    They have their own context, are always loaded with the paclet, and are not protected, so a name such as m can
    be used for something else.  None of the paclet's own code uses them. *)
 
