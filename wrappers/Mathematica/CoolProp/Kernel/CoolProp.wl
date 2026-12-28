@@ -86,7 +86,7 @@ expects[symbol_, n_Integer] := symbol[a___] := Null /; (If[Length[{a}] =!= n,
 expects[symbol_, {least_, most_}] := symbol[a___] := Null /; (
   If[Length[{a}] === 1, Message[symbol::argtu, symbol, least, most], Message[symbol::argt, symbol, Length[{a}], least, most]]; False);
 
-(* The library.  It is found at the first call, not when the paclet loads. *)
+(* The library.  It is found when the paclet loads in a notebook, and otherwise at the first call. *)
 
 $library = None;
 lib[] := If[StringQ[$library], $library, find[]];
@@ -110,6 +110,10 @@ use[path_] := Module[{full = cpResolve[path], check},
 restart[path_] := If[StringQ[$library], note["cprestart", path]; $library, fail["cprestart", path]];  (* the library in use stays in use *)
 automatic[] := Module[{wait = SelectFirst[cpLocate[]["Problems"], First[#] === "cprestart" &]},
   If[ListQ[wait], restart[Last[wait]], $library = None; lib[]]];
+
+(* Shows which library was found, or a message that says how to get one *)
+welcome[] := With[{path = run[SetLibrary, lib[]]}, If[StringQ[path],
+  Print[Framed["CoolProp library version " <> GetGlobalParamString["version"] <> "\n" <> path, Background -> LightGreen, FrameStyle -> None]]]];
 
 (* Arguments *)
 
@@ -252,3 +256,6 @@ EndPackage[];
 
 (* Unit names, such as kPa, for the user.  They load last, so that none of the code above can use one by mistake. *)
 Needs["CoolProp`CoolPropUnitNames`"];
+
+(* Only in a notebook: the text would get into a script's output, and each parallel kernel would show its own *)
+If[TrueQ[$Notebooks], CoolProp`Private`welcome[]];

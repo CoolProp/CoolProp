@@ -16,7 +16,7 @@
 - CoolProp 8.1.0 is the oldest supported library, and the only one tested. Use only C functions in its header.
 - No change to the C API. The paclet never contains a CoolProp library. Users build the paclet; no built one is published.
 - Public names are exactly those in the spec. State functions are `AS` followed by a lower case letter.
-- Every C argument is checked in Wolfram before the call. A failed call gives one Wolfram message, with CoolProp's text, and `$Failed`. A CoolProp warning gives one message, and the result is still returned. Never use `Print`.
+- Every C argument is checked in Wolfram before the call. A failed call gives one Wolfram message, with CoolProp's text, and `$Failed`. A CoolProp warning gives one message, and the result is still returned. Never use `Print`, except for the library's version when the paclet loads in a notebook.
 - Never write an input-pair or parameter number in code. Look it up by name, for each library.
 - All FFI calls and memory stay in `CoolPropFFI.wl`. Other files pass and receive ordinary Wolfram values.
 - Results agree with the Python reference to 1e-12, relative. Don't loosen this.
@@ -245,7 +245,7 @@ SetReferenceState[fluid, state]      SetReferenceState[fluid, T, rhomolar, hmola
 SetLibrary[path]   SetLibrary[]   SetLibrary[Automatic]      (* choose, open a dialog, forget the choice *)
 ```
 
-**Produces (private):** `run[symbol, expr]`, which holds `expr`, catches failures, and gives one message on `symbol`; `lib[]`, the library in use, found at first call and not when the paclet loads; and `errorText[]`, which reads `errstring` once with a 1,000,000-byte buffer.
+**Produces (private):** `run[symbol, expr]`, which holds `expr`, catches failures, and gives one message on `symbol`; `lib[]`, the library in use, found when the paclet loads in a notebook, and otherwise at first call; and `errorText[]`, which reads `errstring` once with a 1,000,000-byte buffer.
 
 Message texts are defined on `General`, and issued with `Message` on the function the user called: `cplib` (CoolProp's error text), `cpwarn` (CoolProp's warning text), `cparg` (bad argument), `cpnolib` (not found: how to install it, and `SetLibrary`), `cpnotlib`, and `cpold` (8.1.0 or later is needed; for older versions, use the compiled wrapper from that version).
 

@@ -6,7 +6,7 @@ args = Rest[$ScriptCommandLine];
 If[Length[args] =!= 2, Print["Usage: TestCalls.wls <library> <reference.json>"]; Exit[2]];
 lib = ExpandFileName[First[args]]; ref = Import[Last[args], "RawJSON"];
 paclet = ExpandFileName[FileNameJoin[{DirectoryName[$InputFileName], "..", "CoolProp"}]];
-expected = 75;
+expected = 78;
 
 passed = 0; run = 0;
 SetAttributes[test, HoldRest];
@@ -180,4 +180,15 @@ test["SetReferenceState changes the enthalpy", watch[SetReferenceState["R134a", 
 test["SetReferenceState with numbers works", watch[SetReferenceState["R134a", 300, 5000, 1000, 1]][[1 ;; 2]] === {Null, {}} && NumberQ[h[]]];
 test["SetReferenceState can go back", SetReferenceState["R134a", "DEF"]; Abs[h[] - h0] < 1.*^-6 Abs[h0]];
 test["SetReferenceState gives CoolProp's error", watch[SetReferenceState["R134a", "NotAState"]][[1 ;; 2]] === {$Failed, {"SetReferenceState::cplib"}}];
+
+(* The text block that Needs shows in a notebook.  $Notebooks is False in a script, so it is changed here.  This is last,
+   because it reads the paclet's files again. *)
+Unprotect[$Notebooks];
+again[notebook_, folders_] := Block[{$Notebooks = notebook, CoolProp`CoolPropPaths`$cpFolders = folders}, With[{w = watch[Get["CoolProp`"]]}, {w[[2]], w[[4]], CoolProp`Private`$library}]];
+SetEnvironment["COOLPROP_LIBRARY" -> lib]; SetLibrary[Automatic];
+version = GetGlobalParamString["version"];
+test["in a notebook, loading shows the library's version and file", With[{r = again[True, {}]}, If[r[[1]] === {} && StringContainsQ[r[[2]], version] && StringContainsQ[StringDelete[r[[2]], WhitespaceCharacter | "\\"], StringDelete[lib, WhitespaceCharacter | "\\"]] && r[[3]] === lib, True, r]]];
+test["in a script, loading shows nothing, and doesn't look for the library", again[False, {}] === {{}, "", None}];
+SetEnvironment["COOLPROP_LIBRARY" -> None];
+test["in a notebook with no library, loading says how to get one", again[True, {}] === {{"SetLibrary::cpnolib"}, "", None}];
 finish[];
