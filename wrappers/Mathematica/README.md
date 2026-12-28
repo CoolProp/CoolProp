@@ -87,7 +87,18 @@ HAPropsSI["W", "T", 298.15, "P", 101325, "R", 0.5]
 (* 0.00992574 *)
 ```
 
-The other functions are `PhaseSI`, `GetGlobalParamString`, `GetParameterInformation`, `GetFluidParamString`, `SetReferenceState`, `SetLibrary`, and `cpUnits`. Each one has a help page with more examples. To open the guide to all of them, search for "CoolProp" in the help window, or select a function name and press F1. A short description is also shown by `?cpUnits`, for example.
+The other functions are `PhaseSI`, `GetGlobalParamString`, `GetParameterInformation`, `GetFluidParamString`, `SetReferenceState`, `SetLibrary`, and `cpUnits`.
+
+## Documentation
+
+The paclet has a guide page, and a help page with more examples for each function. When the paclet is installed and loaded, there are two ways to view them:
+
+1. Open the Help Center (**Help > Wolfram Documentation**) and search for "CoolProp", then select a function name from the list.
+2. Place the cursor on a function in the notebook, and hover over it with the mouse. Press F1 to open its help page, or
+   - select the dropdown button on the left for a brief description of the function, or
+   - select the dropdown button on the right to open the documentation page for that function.
+
+A brief description is also shown by `?`, such as `?cpUnits`.
 
 ## Errors and warnings
 
