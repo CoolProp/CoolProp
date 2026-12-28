@@ -53,7 +53,10 @@ fail[tag_, args___] := Throw[failure[tag, args], failTag];
 (* Reading CoolProp's error or warning text clears it, and it is always read for the message.  So the last ones are
    saved here, for GetGlobalParamString.  A failure that isn't CoolProp's saves "", so that an old error isn't taken for it. *)
 $texts = <|"errstring" -> "", "warnstring" -> ""|>;
-save[name_, t_] := ($texts[name] = t);
+(* save[name, text] gives the text for the message.  A very long one is cut in the middle, because CoolProp puts names
+   that the user gave before and after the reason. *)
+save[name_, t_] := ($texts[name] = t; If[StringLength[t] <= 2000, t,
+  StringTake[t, 1000] <> " ... " <> StringTake[t, -500] <> "\nThis is part of a text of " <> ToString[StringLength[t]] <> " characters. GetGlobalParamString[\"" <> name <> "\"] gives all of it."]);
 
 (* run[symbol, expr] gives the value of expr, or one message on symbol and $Failed.  CoolProp keeps warnings
    apart from errors, so an old warning is dropped first, and a new one is shown with the result. *)
@@ -62,15 +65,16 @@ run[symbol_, expr_] := Block[{caller = Hold[symbol]}, Module[{r, warning},
   If[StringQ[$library], Quiet[cpSafe[cpWarning[$library]]]];
   r = Catch[Quiet[cpSafe[expr], {cpCall::nolib, cpCall::nofun, cpCall::nargs, cpCall::badarg, cpCall::failed}], failTag];
   If[Head[r] === cpError, r = failure["cplib", errorOr[Last[r]]]];
-  If[Head[r] === failure || r === $Failed, save["errstring", Replace[r, {failure["cplib", t_] :> t, _ -> ""}]]];
+  Switch[r, failure["cplib", _], r = failure["cplib", save["errstring", Last[r]]], _failure | $Failed, save["errstring", ""]];
   Switch[r,
     _failure, issue[symbol, Sequence @@ r]; $Failed,
     $Failed, issue[symbol, "cpcall"]; $Failed,
     _, warning = If[StringQ[$library], cpWarning[$library], ""];
-      If[warning =!= "", warning = StringTrim[warning]; save["warnstring", warning]; issue[symbol, "cpwarn", warning]]; r]]];
+      If[warning =!= "", issue[symbol, "cpwarn", save["warnstring", StringTrim[warning]]]]; r]]];
 errorOr[text_] := With[{t = StringTrim[text]}, If[t === "", "the calculation failed, and no reason was given.", t]];
 $room = 1000000;  (* CoolProp drops a text that doesn't fit *)
-errorText[] := errorOr[cpCall[lib[], "get_global_param_string", "errstring", {"", $room}, $room][[2, 2]]];
+errorText[] := With[{r = cpCall[lib[], "get_global_param_string", "errstring", {"", $room}, $room]},
+  If[First[r] === 1, errorOr[r[[2, 2]]], "The text of the error was too long to read."]];
 
 (* f[a, b] with the wrong number of arguments gives a message, and stays as it is, like a built-in function *)
 SetAttributes[expects, HoldFirst];
@@ -140,7 +144,7 @@ pointwise[f_, v : {__List}] := Module[{r = MapThread[Catch[f[##], failTag] &, v]
   report[Replace[r, _failure -> Missing["Failed"], {1}], Replace[SelectFirst[r, Head[#] === failure &], failure[_, t_] :> t]]];
 pointwise[f_, v_List] := f @@ v;
 report[r_, reason_] := With[{bad = Flatten[Position[r, Missing["Failed"], {1}, Heads -> False]]},
-  If[bad =!= {}, save["errstring", reason]; note["cppoints", Length[bad], Length[r], First[bad], reason]]; r];
+  If[bad =!= {}, note["cppoints", Length[bad], Length[r], First[bad], save["errstring", reason]]]; r];
 
 (* A text result can be longer than expected, so a second try has room for the longest one *)
 textFrom[name_, args__] := Module[{r = cpCall[lib[], name, args, {"", 10000}, 10000]},

@@ -6,7 +6,7 @@ args = Rest[$ScriptCommandLine];
 If[Length[args] =!= 2, Print["Usage: TestCalls.wls <library> <reference.json>"]; Exit[2]];
 lib = ExpandFileName[First[args]]; ref = Import[Last[args], "RawJSON"];
 paclet = ExpandFileName[FileNameJoin[{DirectoryName[$InputFileName], "..", "CoolProp"}]];
-expected = 70;
+expected = 75;
 
 passed = 0; run = 0;
 SetAttributes[test, HoldRest];
@@ -118,7 +118,15 @@ test["a list gives the text for its first bad point", Quiet[PropsSI["D", "T", {3
 test["a problem that the paclet finds leaves no old error behind", Quiet[bad; PropsSI["D", "T", x, "P", 101325, "Water"]]; last[] === {"", ""}];
 test["a call that works leaves no error", Props1SI["Tcrit", "Water"]; PropsSI["Z", "T", 300, "P", 101325, "Water"]; last[] === {"", ""}];
 longName = "Water" <> StringRepeat["x", 60000];
-test["a very long error is shown and kept whole", w = watch[PropsSI["D", "T", 300, "P", 101325, longName]]; text = First[last[]]; StringLength[text] > 180000 && StringEndsQ[text, longName <> "\")"] && shows[w, text]];
+points[w_, name_] := shows[w, "GetGlobalParamString[\"" <> name <> "\"]"] && StringLength[StringJoin[w[[3]]]] < 2500;
+w = watch[PropsSI["D", "T", 300, "P", 101325, longName]]; text = First[last[]];
+test["a very long error is kept whole", StringLength[text] > 180000 && StringEndsQ[text, longName <> "\")"]];
+test["its message has the beginning and the end, and says how to get the rest", w[[2]] === {"PropsSI::cplib"} && points[w, "errstring"] && shows[w, StringTake[text, 900]] && shows[w, StringTake[text, -400]] && shows[w, ToString[StringLength[text]]]];
+test["so does the message for a list", points[watch[PropsSI["d(Hmass)/d(T)|P", "T", {300, 310}, "P", 101325, longName]], "errstring"]];
+last[]; long = "start " <> StringRepeat["long ", 1000] <> "end";
+test["so does a very long warning", w = Block[{CoolProp`CoolPropFFI`cpWarning = (long &)}, watch[PropsSI["D", "T", 300, "P", 101325, "Water"]]]; w[[1 ;; 2]] === {PropsSI["D", "T", 300, "P", 101325, "Water"], {"PropsSI::cpwarn"}} && points[w, "warnstring"] && last[] === {"", long}];
+test["a message of the usual length doesn't mention it", With[{w = watch[bad; mixture]}, shows[w, cold] && shows[w, approximate] && ! shows[w, "GetGlobalParamString"]]]; last[];
+test["a text that even the library's reader has no room for is reported as such", Block[{CoolProp`Private`$room = 50}, shows[watch[bad], "too long to read"]]]; last[];
 test["so is one from PhaseSI", Quiet[PhaseSI["T", 300, "P", 101325, longName]]; StringContainsQ[First[last[]], longName]];
 
 (* Arguments *)

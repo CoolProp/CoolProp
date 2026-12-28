@@ -154,7 +154,8 @@ cpWarning[library_] := Module[{f = cpFunction[library, "get_global_param_string"
     RawMemoryWrite[text, 0];
     ok = f[name, text, $warningSize];
     If[RawMemoryRead[text] =!= 0, result = get["c", {"", $warningSize}, text]]];
-  (* CoolProp drops a text that doesn't fit, so say that there was one *)
+  (* CoolProp drops a text that doesn't fit, so it can't be read again.  Say that there was one.  A shorter text that is
+     too long for a message is cut in CoolProp.wl, which says how to get all of it. *)
   If[ok === 1, result, "The text of the warning was too long to read."]];
 
 (* Infinity and NaN from C are Real and MachineNumberQ, and Inf + 1 gives 1.5.  Look at the exponent bits instead. *)

@@ -212,7 +212,7 @@ PropsSI["V", "T", 300, "P", 101325, "R32[0.7]&R125[0.3]"]
 
 - **Error:** the call gives one message on the function the user called, and returns `$Failed`.
 - **The text itself:** `GetGlobalParamString["errstring"]` and `GetGlobalParamString["warnstring"]` give the last error or warning text in full, also inside `Quiet`. Reading a text clears it, as in CoolProp. The paclet keeps its own copy, because showing the message has already cleared CoolProp's, and the C API can't put it back. A list gives the text for its first bad point. A problem the paclet finds itself leaves `"errstring"` empty, so that an old error isn't taken for it.
-- **Long texts:** there is room for 1,000,000 bytes. CoolProp drops a text that doesn't fit, and it can't be read again.
+- **Long texts:** a message shows a text of up to 2,000 characters whole. A longer one is cut in the middle, and the message says to use `GetGlobalParamString["errstring"]` or `GetGlobalParamString["warnstring"]` for all of it. There is room for 1,000,000 bytes. CoolProp drops a text that doesn't fit, and it can't be read again, so the message only says that it was too long to read.
 - **Warning:** CoolProp keeps warnings apart from errors. The call gives a `cpwarn` message, and still returns its result. A list call gives one, because CoolProp keeps only the latest warning.
 - `Quiet`, `Check`, `Off`, and `$MessageList` work as they do for built-in functions. Nothing is printed, and no error text is returned as a result.
 - Problems the paclet finds itself, such as mixed units or no library, use the same system, with their own message names.
