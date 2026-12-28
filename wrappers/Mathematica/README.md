@@ -23,20 +23,22 @@ The paclet doesn't contain the library. Get it from [SourceForge](https://source
 | Linux | `libCoolProp.so` or `libCoolProp.so.8` | `/usr/local/lib`, `/usr/local/lib64`, `/usr/lib64`, `/usr/lib`, `/usr/lib/x86_64-linux-gnu`, `/usr/lib/aarch64-linux-gnu` |
 | macOS | `libCoolProp.dylib` | The same as Linux |
 
-If the library is somewhere else, give its path to `SetLibrary["path"]`, which remembers it, or set the environment variable `COOLPROP_LIBRARY`.
+The library can also be anywhere else, for example if you can't write to the Linux folders without `sudo`. Give its path to `SetLibrary["path"]`, which remembers it, or set the environment variable `COOLPROP_LIBRARY`. The paclet uses the first library it finds, in this order: the choice that `SetLibrary` remembered, `COOLPROP_LIBRARY`, and then the folders above. `SetLibrary[Automatic]` forgets the choice.
 
-On older Linux systems, a library that was built on a newer one doesn't load. The 8.1.0 file on SourceForge needs glibc 2.43. For RHEL 9, use 8.2.0, which needs glibc 2.28.
+On older Linux systems, a library that was built on a newer one doesn't load. The 8.1.0 file on SourceForge needs glibc 2.43, and RHEL 9 has 2.34. CoolProp 8.2.0 works on RHEL 9.
 
 ## Build and install the paclet
 
-Download or clone this repository, and evaluate this in a notebook, with the path of your copy:
+Download or clone this repository, and evaluate this in a notebook, with the path of your copy, such as `C:/Users/me/CoolProp/...` or `/home/me/CoolProp/...`:
 
 ```wolfram
-folder = "C:/path/to/CoolProp/wrappers/Mathematica/CoolProp";
+folder = "/path/to/CoolProp/wrappers/Mathematica/CoolProp";
 paclet = Get[FileNameJoin[{folder, "BuildPaclet.wls"}]]
 PacletUninstall /@ PacletFind["CoolProp"];   (* any earlier version *)
 PacletInstall[paclet]
 ```
+
+The paclet can also be built from a terminal, with `wolframscript -file BuildPaclet.wls` in the paclet's folder. The file is then in its `build` folder.
 
 To try it without installing anything, use `PacletDirectoryLoad[folder]` in place of these lines. It lasts until the kernel ends.
 
@@ -108,10 +110,10 @@ A warning gives a message too, but the result is still returned. In a list, a po
 
 ## Tests
 
-Run these from the `Tests` folder, one at a time. `Reference.py` needs only Python 3, and gets its results from the library without Wolfram. Make a new `ref.json` for each library and computer.
+Run these from the `Tests` folder, one at a time. `Reference.py` needs only Python 3, and gets its results from the library without Wolfram. Make a new `ref.json` for each library and computer. On Windows, the command is usually `python`.
 
 ```
-python Reference.py <library> ref.json
+python3 Reference.py <library> ref.json
 wolframscript -file TestFFI.wls <library> ref.json
 wolframscript -file TestPaths.wls <library>
 wolframscript -file TestCalls.wls <library> ref.json
