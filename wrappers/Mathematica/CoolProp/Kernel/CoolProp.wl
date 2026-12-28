@@ -10,16 +10,16 @@ If[MemberQ[$Packages, "RefpropLink`"],
 
 BeginPackage["CoolProp`"];
 
-PropsSI::usage = "PropsSI[output, name1, value1, name2, value2, fluid] gives a property of a fluid from two known properties. Lists of values give a list of results.";
-Props1SI::usage = "Props1SI[fluid, output] gives a constant of a fluid, such as its critical temperature.";
-HAPropsSI::usage = "HAPropsSI[output, name1, value1, name2, value2, name3, value3] gives a property of humid air from three known properties.";
+PropsSI::usage = "PropsSI[output, name1, value1, name2, value2, fluid] gives a property of a fluid from two known properties. Lists of values give a list of results.\nPlain numbers are in SI units. Values with units give results with units.";
+Props1SI::usage = "Props1SI[fluid, output] gives a constant of a fluid, such as its critical temperature, with its unit. With SuppressUnits -> True, it is a plain number in SI units.";
+HAPropsSI::usage = "HAPropsSI[output, name1, value1, name2, value2, name3, value3] gives a property of humid air from three known properties.\nPlain numbers are in SI units. Values with units give results with units.";
 PhaseSI::usage = "PhaseSI[name1, value1, name2, value2, fluid] gives the name of the phase of a fluid.";
 GetGlobalParamString::usage = "GetGlobalParamString[name] gives a text from CoolProp, such as \"version\", \"fluids_list\", or \"parameter_list\".";
 GetParameterInformation::usage = "GetParameterInformation[name] gives an association that describes a parameter.\nGetParameterInformation[name, kind] gives its \"Units\", \"LongName\", \"ShortName\", or \"IO\".";
 GetFluidParamString::usage = "GetFluidParamString[fluid, name] gives a text about a fluid, such as its \"aliases\", \"CAS\", or \"formula\".";
 SetReferenceState::usage = "SetReferenceState[fluid, state] sets the reference state of a fluid to \"IIR\", \"ASHRAE\", \"NBP\", or \"DEF\".\nSetReferenceState[fluid, T, rhomolar, hmolar0, smolar0] sets the molar enthalpy and entropy at a temperature and molar density.\nA reference state applies to every calculation in this kernel.";
 SetLibrary::usage = "SetLibrary[path] uses the CoolProp library in a file or folder, and saves the choice.\nSetLibrary[] opens a dialog to choose the file.\nSetLibrary[Automatic] forgets the choice, and searches for the library again.";
-SuppressUnits::usage = "SuppressUnits is an option. With SuppressUnits -> True, results are plain numbers in SI units.";
+SuppressUnits::usage = "SuppressUnits is an option. With SuppressUnits -> True, Props1SI gives a plain number in SI units.";
 
 General::cplib = "CoolProp: `1`";
 General::cpwarn = "CoolProp warning: `1`";
@@ -33,11 +33,15 @@ General::cprestart = "`1` will be used after the kernel restarts, because only o
 General::cpnotkept = "`1` can only be used after the kernel restarts, and the choice could not be saved for then.";
 General::cpsettings = "The saved choice of a library in `1` could not be read. Use SetLibrary to choose it again.";
 General::cpnosave = "`1` is in use, but the choice could not be saved for the next session.";
+General::cpmixed = "Some values have units and others don't. Give units for all of them, or for none.";
+General::cpunits = "A value in `1` can't be used for \"`2`\", which `3`.";
+General::cpunit = "CoolProp gives a unit that this paclet doesn't know: `1`. Use plain numbers in SI units.";
 General::cpnofe = "A file dialog needs a notebook. Use SetLibrary with the path of the file.";
 
 Begin["`Private`"];
 Needs["CoolProp`CoolPropFFI`"];
 Needs["CoolProp`CoolPropPaths`"];
+Needs["CoolProp`CoolPropUnits`"];
 
 (* Messages and failures *)
 
@@ -108,6 +112,17 @@ aligned[values__] := Module[{v = If[ListQ[#], numbers[#], number[#]] & /@ {value
     True, If[ListQ[#], #, ConstantArray[#, First[sizes]]] & /@ v]];
 numbers[x_] := With[{v = Developer`ToPackedArray[N[x]]}, If[Developer`PackedArrayQ[v, Real, 1], v, number /@ x]];
 
+(* withUnits[f, values, names, unitOf, output] gives f[values as plain numbers], with the unit of the output if the
+   values had units.  Nothing is looked up for plain numbers. *)
+withUnits[f_, values_, names_, unitOf_, output_] := If[! cpHasUnits[values], f[values],
+  Module[{in = cpIn[values, unitOf /@ names, names], r},
+    If[StringQ[First[in]], fail @@ in];
+    r = f[First[in]];
+    If[output === None || ! Last[in], r, cpOut[r, unitOf[output], True]]]];
+(* A name that the library doesn't know gives the library's own text *)
+unitOf[name_] := Replace[cpUnit[lib[], name], {$Failed :> fail["cplib", errorText[]], p_List :> fail @@ p}];
+humidUnitOf[name_] := Replace[cpHAUnit[name], $Failed :> fail["cparg", shown[name], "a humid air parameter"]];
+
 (* One call for each point, or for the only point.  A point that fails in CoolProp becomes Missing["Failed"]. *)
 pointwise[f_, v : {__List}] := Module[{r = MapThread[Catch[f[##], failTag] &, v]},
   Scan[Replace[#, bad : Except[failure["cplib", _], _failure] :> Throw[bad, failTag]] &, r];
@@ -126,7 +141,7 @@ value[r_] := If[r === Indeterminate, fail["cplib", errorText[]], r];
 
 PropsSI[output_, name1_, value1_, name2_, value2_, fluid_] := run[PropsSI,
   Scan[text, {output, name1, name2, fluid}];
-  propsSI[output, name1, name2, fluid, aligned[value1, value2]]];
+  withUnits[propsSI[output, name1, name2, fluid, aligned @@ #] &, {value1, value2}, {name1, name2}, unitOf, output]];
 propsPoint[output_, name1_, name2_, fluid_][v1_, v2_] := value[First[cpCall[lib[], "PropsSI", output, name1, v1, name2, v2, fluid]]];
 propsSI[output_, name1_, name2_, fluid_, {{}, {}}] := {};
 (* The library splits a list of outputs or fluids at "|", which is also part of a derivative's name *)
@@ -149,18 +164,23 @@ propsSI[output_, name1_, name2_, fluid_, v_] := pointwise[propsPoint[output, nam
 expects[PropsSI, 6];
 
 Options[Props1SI] = {SuppressUnits -> False};
-Props1SI[fluid_, output : Except[_Rule | _RuleDelayed], OptionsPattern[]] := run[Props1SI, value[First[cpCall[lib[], "Props1SI", text[fluid], text[output]]]]];
+Props1SI[fluid_, output : Except[_Rule | _RuleDelayed], OptionsPattern[]] := run[Props1SI, With[
+  {r = value[First[cpCall[lib[], "Props1SI", text[fluid], text[output]]]]},
+  If[TrueQ[OptionValue[SuppressUnits]], r,
+    (* The library takes the two names in either order *)
+    cpOut[r, If[cpUnit[lib[], output] === $Failed, unitOf[fluid], unitOf[output]], True]]]];
 expects[Props1SI, 2];
 
 HAPropsSI[output_, name1_, value1_, name2_, value2_, name3_, value3_] := run[HAPropsSI,
   Scan[text, {output, name1, name2, name3}];
-  pointwise[value[First[cpCall[lib[], "HAPropsSI", output, name1, #1, name2, #2, name3, #3]]] &, aligned[value1, value2, value3]]];
+  withUnits[pointwise[humidPoint[output, name1, name2, name3], aligned @@ #] &, {value1, value2, value3}, {name1, name2, name3}, humidUnitOf, output]];
+humidPoint[output_, name1_, name2_, name3_][v1_, v2_, v3_] := value[First[cpCall[lib[], "HAPropsSI", output, name1, v1, name2, v2, name3, v3]]];
 expects[HAPropsSI, 7];
 
 (* PhaseSI reports success even when it fails, and returns "unknown: <error>" *)
 PhaseSI[name1_, value1_, name2_, value2_, fluid_] := run[PhaseSI,
   Scan[text, {name1, name2, fluid}];
-  pointwise[phasePoint[name1, name2, fluid], aligned[value1, value2]]];
+  withUnits[pointwise[phasePoint[name1, name2, fluid], aligned @@ #] &, {value1, value2}, {name1, name2}, unitOf, None]];
 phasePoint[name1_, name2_, fluid_][v1_, v2_] := Module[{r = cpCall[lib[], "PhaseSI", name1, v1, name2, v2, fluid, {"", 50000}, 50000], phase},
   phase = r[[2, -2]];
   Which[
@@ -190,7 +210,9 @@ expects[GetParameterInformation, {1, 2}];
 SetReferenceState[fluid_, state_] := run[SetReferenceState,
   If[First[cpCall[lib[], "set_reference_stateS", text[fluid], text[state]]] =!= 1, fail["cplib", errorText[]]]];
 SetReferenceState[fluid_, t_, rhomolar_, hmolar0_, smolar0_] := run[SetReferenceState,
-  If[First[cpCall[lib[], "set_reference_stateD", text[fluid], number[t], number[rhomolar], number[hmolar0], number[smolar0]]] =!= 1, fail["cplib", errorText[]]]];
+  text[fluid];
+  withUnits[If[First[cpCall[lib[], "set_reference_stateD", fluid, Sequence @@ (number /@ #)]] =!= 1, fail["cplib", errorText[]]] &,
+    {t, rhomolar, hmolar0, smolar0}, {"T", "Dmolar", "Hmolar", "Smolar"}, unitOf, None]];
 SetReferenceState[a___] := Null /; (If[Length[{a}] === 1, Message[SetReferenceState::argtu, SetReferenceState, 2, 5], Message[SetReferenceState::argt, SetReferenceState, Length[{a}], 2, 5]]; False);
 
 End[];
