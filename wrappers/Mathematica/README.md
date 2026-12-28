@@ -2,7 +2,7 @@
 
 `CoolProp` is a Wolfram paclet that calculates properties of fluids, mixtures, and humid air. It calls the ordinary CoolProp shared library through Wolfram's Foreign Function Interface (FFI), so there is no wrapper to compile. It works in Mathematica and in other Wolfram Language products.
 
-This is version 0.9.1, a test version. States (`AbstractState`), help pages, and a palette come in later versions.
+This is version 0.9.1, a test version. States (`AbstractState`), tutorials, and a palette come in later versions.
 
 The older wrapper, which has to be compiled, is still in this folder (`CoolPropMathematica.cpp` and `example.nb`). It will be removed when the paclet is complete.
 
@@ -87,7 +87,7 @@ HAPropsSI["W", "T", 298.15, "P", 101325, "R", 0.5]
 (* 0.00992574 *)
 ```
 
-The other functions are `PhaseSI`, `GetGlobalParamString`, `GetParameterInformation`, `GetFluidParamString`, `SetReferenceState`, `SetLibrary`, and `cpUnits`. Each one has a usage message, such as `?cpUnits`.
+The other functions are `PhaseSI`, `GetGlobalParamString`, `GetParameterInformation`, `GetFluidParamString`, `SetReferenceState`, `SetLibrary`, and `cpUnits`. Each one has a help page with more examples. To open the guide to all of them, search for "CoolProp" in the help window, or select a function name and press F1. A short description is also shown by `?cpUnits`, for example.
 
 ## Errors and warnings
 
