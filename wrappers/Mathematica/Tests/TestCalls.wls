@@ -6,7 +6,7 @@ args = Rest[$ScriptCommandLine];
 If[Length[args] =!= 2, Print["Usage: TestCalls.wls <library> <reference.json>"]; Exit[2]];
 lib = ExpandFileName[First[args]]; ref = Import[Last[args], "RawJSON"];
 paclet = ExpandFileName[FileNameJoin[{DirectoryName[$InputFileName], "..", "CoolProp"}]];
-expected = 61;
+expected = 70;
 
 passed = 0; run = 0;
 SetAttributes[test, HoldRest];
@@ -104,6 +104,22 @@ test["Off works for one function", {watch[bad][[1 ;; 2]], watch[PhaseSI["T", -5,
 On[PropsSI::cplib];
 test["CoolProp's text is shown exactly", With[{t = "a `1` b `` c `name` <<3>> \\n %d \"q\" " <> StringJoin[Table["long ", 300]] <> "end"}, shows[watch[CoolProp`Private`issue[PropsSI, "cplib", t]], t]]];
 test["PhaseSI doesn't return its error as a result", watch[PhaseSI["T", -5, "P", 101325, "Water"]][[1 ;; 2]] === {$Failed, {"PhaseSI::cplib"}}];
+
+(* The last error and warning text, for a program that hides the messages.  Reading a text clears it, as in CoolProp. *)
+last[] := GetGlobalParamString /@ {"errstring", "warnstring"};
+reason[id_] := With[{c = SelectFirst[ref["cases"], #["id"] === id &]}, StringTrim[Lookup[c, "error", c["warning"]]]];
+cold = reason["PropsSI:bad-temperature"]; approximate = reason["PropsSI:mixture-viscosity"];
+last[];
+test["the last error can be read once, also with Quiet", {watch[bad; GetGlobalParamString["errstring"]][[1]], GetGlobalParamString["errstring"], Quiet[bad]; last[], last[]} === {cold, "", {cold, ""}, {"", ""}}];
+test["the last warning can be read once, also with Quiet", {Quiet[mixture]; last[], last[]} === {{"", approximate}, {"", ""}}];
+test["the texts stay until they are read, whatever is called", Quiet[bad; mixture]; {one = PropsSI["D", "T", 300., "P", 101325., "Water"]; Props1SI["Water", "Tcrit"]; GetGlobalParamString["version"]; last[], last[]} === {{cold, approximate}, {"", ""}}];
+test["a newer error replaces the last one", Quiet[bad; PhaseSI["T", 300, "P", 101325, "NotAFluid"]]; StringContainsQ[First[last[]], "NotAFluid"]];
+test["a list gives the text for its first bad point", Quiet[PropsSI["D", "T", {300, -5, -6}, "P", 101325, "Water"]]; last[] === {cold, ""}];
+test["a problem that the paclet finds leaves no old error behind", Quiet[bad; PropsSI["D", "T", x, "P", 101325, "Water"]]; last[] === {"", ""}];
+test["a call that works leaves no error", Props1SI["Tcrit", "Water"]; PropsSI["Z", "T", 300, "P", 101325, "Water"]; last[] === {"", ""}];
+longName = "Water" <> StringRepeat["x", 60000];
+test["a very long error is shown and kept whole", w = watch[PropsSI["D", "T", 300, "P", 101325, longName]]; text = First[last[]]; StringLength[text] > 180000 && StringEndsQ[text, longName <> "\")"] && shows[w, text]];
+test["so is one from PhaseSI", Quiet[PhaseSI["T", 300, "P", 101325, longName]]; StringContainsQ[First[last[]], longName]];
 
 (* Arguments *)
 one = PropsSI["D", "T", 300., "P", 101325., "Water"];

@@ -14,7 +14,7 @@ PropsSI::usage = "PropsSI[output, name1, value1, name2, value2, fluid] gives a p
 Props1SI::usage = "Props1SI[fluid, output] gives a constant of a fluid, such as its critical temperature, with its unit. With SuppressUnits -> True, it is a plain number in SI units.";
 HAPropsSI::usage = "HAPropsSI[output, name1, value1, name2, value2, name3, value3] gives a property of humid air from three known properties.\nPlain numbers are in SI units. Values with units give results with units.";
 PhaseSI::usage = "PhaseSI[name1, value1, name2, value2, fluid] gives the name of the phase of a fluid.";
-GetGlobalParamString::usage = "GetGlobalParamString[name] gives a text from CoolProp, such as \"version\", \"fluids_list\", or \"parameter_list\".";
+GetGlobalParamString::usage = "GetGlobalParamString[name] gives a text from CoolProp, such as \"version\", \"fluids_list\", or \"parameter_list\".\nGetGlobalParamString[\"errstring\"] and GetGlobalParamString[\"warnstring\"] give the text of the last error or warning, also if its message was hidden, and clear it.";
 GetParameterInformation::usage = "GetParameterInformation[name] gives an association that describes a parameter.\nGetParameterInformation[name, kind] gives its \"Units\", \"LongName\", \"ShortName\", or \"IO\".";
 GetFluidParamString::usage = "GetFluidParamString[fluid, name] gives a text about a fluid, such as its \"aliases\", \"CAS\", or \"formula\".";
 SetReferenceState::usage = "SetReferenceState[fluid, state] sets the reference state of a fluid to \"IIR\", \"ASHRAE\", \"NBP\", or \"DEF\".\nSetReferenceState[fluid, T, rhomolar, hmolar0, smolar0] sets the molar enthalpy and entropy at a temperature and molar density.\nA reference state applies to every calculation in this kernel.";
@@ -50,20 +50,27 @@ issue[symbol_, tag_, args___] := Block[{$MessagePrePrint = Identity}, Message[Me
 note[tag_, args___] := Replace[caller, Hold[symbol_] :> issue[symbol, tag, args]];  (* a message that doesn't end the call *)
 fail[tag_, args___] := Throw[failure[tag, args], failTag];
 
+(* Reading CoolProp's error or warning text clears it, and it is always read for the message.  So the last ones are
+   saved here, for GetGlobalParamString.  A failure that isn't CoolProp's saves "", so that an old error isn't taken for it. *)
+$texts = <|"errstring" -> "", "warnstring" -> ""|>;
+save[name_, t_] := ($texts[name] = t);
+
 (* run[symbol, expr] gives the value of expr, or one message on symbol and $Failed.  CoolProp keeps warnings
    apart from errors, so an old warning is dropped first, and a new one is shown with the result. *)
 SetAttributes[run, HoldAll];
 run[symbol_, expr_] := Block[{caller = Hold[symbol]}, Module[{r, warning},
   If[StringQ[$library], Quiet[cpSafe[cpWarning[$library]]]];
   r = Catch[Quiet[cpSafe[expr], {cpCall::nolib, cpCall::nofun, cpCall::nargs, cpCall::badarg, cpCall::failed}], failTag];
+  If[Head[r] === cpError, r = failure["cplib", errorOr[Last[r]]]];
+  If[Head[r] === failure || r === $Failed, save["errstring", Replace[r, {failure["cplib", t_] :> t, _ -> ""}]]];
   Switch[r,
     _failure, issue[symbol, Sequence @@ r]; $Failed,
-    _cpError, issue[symbol, "cplib", errorOr[Last[r]]]; $Failed,
     $Failed, issue[symbol, "cpcall"]; $Failed,
     _, warning = If[StringQ[$library], cpWarning[$library], ""];
-      If[warning =!= "", issue[symbol, "cpwarn", StringTrim[warning]]]; r]]];
+      If[warning =!= "", warning = StringTrim[warning]; save["warnstring", warning]; issue[symbol, "cpwarn", warning]]; r]]];
 errorOr[text_] := With[{t = StringTrim[text]}, If[t === "", "the calculation failed, and no reason was given.", t]];
-errorText[] := errorOr[cpCall[lib[], "get_global_param_string", "errstring", {"", 50000}, 50000][[2, 2]]];
+$room = 1000000;  (* CoolProp drops a text that doesn't fit *)
+errorText[] := errorOr[cpCall[lib[], "get_global_param_string", "errstring", {"", $room}, $room][[2, 2]]];
 
 (* f[a, b] with the wrong number of arguments gives a message, and stays as it is, like a built-in function *)
 SetAttributes[expects, HoldFirst];
@@ -133,7 +140,7 @@ pointwise[f_, v : {__List}] := Module[{r = MapThread[Catch[f[##], failTag] &, v]
   report[Replace[r, _failure -> Missing["Failed"], {1}], Replace[SelectFirst[r, Head[#] === failure &], failure[_, t_] :> t]]];
 pointwise[f_, v_List] := f @@ v;
 report[r_, reason_] := With[{bad = Flatten[Position[r, Missing["Failed"], {1}, Heads -> False]]},
-  If[bad =!= {}, note["cppoints", Length[bad], Length[r], First[bad], reason]]; r];
+  If[bad =!= {}, save["errstring", reason]; note["cppoints", Length[bad], Length[r], First[bad], reason]]; r];
 
 (* A text result can be longer than expected, so a second try has room for the longest one *)
 textFrom[name_, args__] := Module[{r = cpCall[lib[], name, args, {"", 10000}, 10000]},
@@ -185,7 +192,7 @@ expects[HAPropsSI, 7];
 PhaseSI[name1_, value1_, name2_, value2_, fluid_] := run[PhaseSI,
   Scan[text, {name1, name2, fluid}];
   withUnits[pointwise[phasePoint[name1, name2, fluid], aligned @@ #] &, {value1, value2}, {name1, name2}, unitOf, None]];
-phasePoint[name1_, name2_, fluid_][v1_, v2_] := Module[{r = cpCall[lib[], "PhaseSI", name1, v1, name2, v2, fluid, {"", 50000}, 50000], phase},
+phasePoint[name1_, name2_, fluid_][v1_, v2_] := Module[{r = cpCall[lib[], "PhaseSI", name1, v1, name2, v2, fluid, {"", $room}, $room], phase},
   phase = r[[2, -2]];
   Which[
     StringStartsQ[phase, "unknown"], fail["cplib", errorOr[StringDelete[phase, StartOfString ~~ "unknown" ~~ ":" | ""]]],
@@ -195,6 +202,7 @@ expects[PhaseSI, 5];
 
 (* Information *)
 
+GetGlobalParamString[name : "errstring" | "warnstring"] := With[{t = $texts[name]}, save[name, ""]; t];
 GetGlobalParamString[name_] := run[GetGlobalParamString, textFrom["get_global_param_string", text[name]]];
 expects[GetGlobalParamString, 1];
 

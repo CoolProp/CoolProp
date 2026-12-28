@@ -200,7 +200,7 @@ Posted 2026-12-26: GitHub issue [CoolProp/CoolProp#3653](https://github.com/Cool
   Remove `set_config_bool`, which nothing here uses.
 
   Change the handoff's code in two ways:
-  - **Reused buffers.** `cpState` keeps one `"CLong"` and one 1,024-byte text buffer, made at the first call. `cpWarning` keeps its own text buffer and name. Before each call, write 0 to the error code and to the first text byte. Read the text only if the code isn't 0. Code 2 means that the text didn't fit, so repeat nothing and report the code. Put the writes, the call, and the reads together inside `AbortProtect[PreemptProtect[...]]`.
+  - **Reused buffers.** `cpState` keeps one `"CLong"` and one 1,000,000-byte text buffer, made at the first call. `cpWarning` keeps its own text buffer and name. Before each call, write 0 to the error code and to the first text byte. Read the text only if the code isn't 0. Code 2 means that the text didn't fit, so repeat nothing and report the code. Put the writes, the call, and the reads together inside `AbortProtect[PreemptProtect[...]]`.
   - **Whole arrays.** `put["d*"]` and `get["d*"]` check a list at once: turn it into bytes with `ExportByteArray[..., "Real64"]`, read them as `"UnsignedInteger16"`, and test the exponent bits (32752) of every fourth value. Only if a check fails, look at the numbers one at a time, to name the bad one or replace it with `Indeterminate`.
 - [ ] **Step 4:** Create `PacletInfo.wl`: Name `CoolProp`, Version `0.9.1` (`0.9.2` in PR 2, `0.9.3` in PR 3, and `1.0.0` in PR 4), WolframVersion `13.3+`, SystemID `{"Windows-x86-64", "Linux-x86-64", "Linux-ARM64", "MacOSX-x86-64", "MacOSX-ARM64"}`, Creator `The CoolProp developers`, URL `https://github.com/CoolProp/CoolProp`, and a Kernel extension with context `` CoolProp` ``.
 - [ ] **Step 5:** Run the test. Expected: `PASSED: n of n`. Commit.
@@ -245,7 +245,7 @@ SetReferenceState[fluid, state]      SetReferenceState[fluid, T, rhomolar, hmola
 SetLibrary[path]   SetLibrary[]   SetLibrary[Automatic]      (* choose, open a dialog, forget the choice *)
 ```
 
-**Produces (private):** `run[symbol, expr]`, which holds `expr`, catches failures, and gives one message on `symbol`; `lib[]`, the library in use, found at first call and not when the paclet loads; and `errorText[]`, which reads `errstring` once with a 50,000-byte buffer.
+**Produces (private):** `run[symbol, expr]`, which holds `expr`, catches failures, and gives one message on `symbol`; `lib[]`, the library in use, found at first call and not when the paclet loads; and `errorText[]`, which reads `errstring` once with a 1,000,000-byte buffer.
 
 Message texts are defined on `General`, and issued with `Message` on the function the user called: `cplib` (CoolProp's error text), `cpwarn` (CoolProp's warning text), `cparg` (bad argument), `cpnolib` (not found: how to install it, and `SetLibrary`), `cpnotlib`, and `cpold` (8.1.0 or later is needed; for older versions, use the compiled wrapper from that version).
 
@@ -428,7 +428,7 @@ Lists follow the rules in Task 5.
 
 ### Task 14: Pull request 2
 
-- [ ] Add states to `Cases.wl` and `README.md`. Say that `copy = water` isn't a copy, and that each parallel kernel needs its own states. Repeat Task 7 steps 2, 3, and 5, and all of Task 9, on branch `wolfram/ffi-paclet-2` from the updated `upstream/master`.
+- [ ] Check that a failed state call also saves its text for `GetGlobalParamString["errstring"]`, and a warning for `"warnstring"`. Add states to `Cases.wl` and `README.md`. Say that `copy = water` isn't a copy, and that each parallel kernel needs its own states. Repeat Task 7 steps 2, 3, and 5, and all of Task 9, on branch `wolfram/ffi-paclet-2` from the updated `upstream/master`.
 
 ---
 

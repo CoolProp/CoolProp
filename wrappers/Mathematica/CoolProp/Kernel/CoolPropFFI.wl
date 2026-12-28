@@ -130,7 +130,7 @@ refused[name_] := (Message[cpCall::failed, name]; stop[]);
 (* cpState and cpWarning keep their buffers for the whole session, because making new ones takes
    most of the time of a short call.  Writing, calling, and reading are never interrupted, so a
    Dynamic or a scheduled task can't leave its error in another call's buffers. *)
-$textSize = 1024; $warningSize = 8192;
+$textSize = $warningSize = 1000000;  (* CoolProp drops a text that doesn't fit *)
 buffers[] := buffers[] = {RawMemoryAllocate["CLong", 1], RawMemoryAllocate["UnsignedInteger8", $textSize]};
 warningBuffers[] := warningBuffers[] = {put["s", "warnstring", {1, "get_global_param_string"}], RawMemoryAllocate["UnsignedInteger8", $warningSize]};
 SetAttributes[undisturbed, HoldAll];
@@ -175,12 +175,16 @@ put["l", x_, w_] := integer[x, 8 $longBytes, w];
 put["i", x_, w_] := integer[x, 32, w];
 put["s", x_, w_] := RawMemoryExport[ByteArray[Append[bytes[x, w], 0]]];
 put["c", {x_, size_Integer?Positive}, w_] := With[{b = bytes[x, w]},
-  If[Length[b] >= size, bad[w, x]]; RawMemoryExport[ByteArray[PadRight[b, size + 1]]]];
+  If[Length[b] >= size, bad[w, x]];
+  With[{p = RawMemoryAllocate["UnsignedInteger8", size + 1]}, MapIndexed[RawMemoryWrite[p, #1, First[#2] - 1] &, Append[b, 0]]; p]];
 put["d*", x_List, w_] := RawMemoryExport[NumericArray[numbers[x, w], "Real64"], "CDouble"] /; x =!= {};
 put["l*", x_List, w_] := RawMemoryExport[NumericArray[integer[#, 8 $longBytes, w] & /@ x, If[$longBytes === 4, "Integer32", "Integer64"]], "CLong"] /; x =!= {};
 put[_, x_, w_] := bad[w, x];
 
-get["c", {_, size_}, p_] := Quiet[FromCharacterCode[TakeWhile[Normal[RawMemoryImport[p, {"ByteArray", size}]], # != 0 &], "UTF-8"], $CharacterEncoding::utf8];
+(* Most texts are short, and there may be room for a very long one.  So read a little first, and more only if the end isn't there. *)
+get["c", {_, size_}, p_] := Module[{n = Min[size, 1024], b},
+  While[b = Normal[RawMemoryImport[p, {"ByteArray", n}]]; FreeQ[b, 0] && n < size, n = Min[size, 32 n]];
+  Quiet[FromCharacterCode[TakeWhile[b, # != 0 &], "UTF-8"], $CharacterEncoding::utf8]];
 get["d*", x_, p_] := With[{v = Normal[RawMemoryImport[p, {"NumericArray", Length[x]}]]},
   If[Developer`PackedArrayQ[v, Real, 1] && allFinite[v], v, If[Head[#] === Real, finite[#], Indeterminate] & /@ v]];
 get["l*", x_, p_] := Normal[RawMemoryImport[p, {"NumericArray", Length[x]}]];

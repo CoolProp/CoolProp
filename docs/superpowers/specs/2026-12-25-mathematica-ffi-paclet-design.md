@@ -75,7 +75,7 @@ The paclet goes in `wrappers/Mathematica/CoolProp`, with `Tests` beside it so th
 Wolfram still marks FFI as experimental. Keeping every FFI call in one private file means that a change in Wolfram needs a fix in one place. The public functions take and return only ordinary Wolfram expressions.
 
 **Speed and memory**
-- State calls reuse one error-code buffer and one 1,024-byte text buffer for the whole session, and warning checks reuse another. Making new buffers for each call takes about seven times as long.
+- State calls reuse one error-code buffer and one text buffer for the whole session, and warning checks reuse another. Making new buffers for each call takes about seven times as long.
 - The buffers are cleared before each call. The call and the reading of its buffers can't be interrupted by an abort or by a `Dynamic` update, so one call never sees another's error. Freeing a state happens at times Wolfram chooses, so it uses its own buffers.
 - Lists go to the library as whole `Real64` arrays. They are checked for infinity and other bad values all at once, not one number at a time.
 
@@ -211,6 +211,8 @@ PropsSI["V", "T", 300, "P", 101325, "R32[0.7]&R125[0.3]"]
 ```
 
 - **Error:** the call gives one message on the function the user called, and returns `$Failed`.
+- **The text itself:** `GetGlobalParamString["errstring"]` and `GetGlobalParamString["warnstring"]` give the last error or warning text in full, also inside `Quiet`. Reading a text clears it, as in CoolProp. The paclet keeps its own copy, because showing the message has already cleared CoolProp's, and the C API can't put it back. A list gives the text for its first bad point. A problem the paclet finds itself leaves `"errstring"` empty, so that an old error isn't taken for it.
+- **Long texts:** there is room for 1,000,000 bytes. CoolProp drops a text that doesn't fit, and it can't be read again.
 - **Warning:** CoolProp keeps warnings apart from errors. The call gives a `cpwarn` message, and still returns its result. A list call gives one, because CoolProp keeps only the latest warning.
 - `Quiet`, `Check`, `Off`, and `$MessageList` work as they do for built-in functions. Nothing is printed, and no error text is returned as a result.
 - Problems the paclet finds itself, such as mixed units or no library, use the same system, with their own message names.
