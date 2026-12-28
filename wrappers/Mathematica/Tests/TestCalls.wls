@@ -21,7 +21,7 @@ temp = CreateDirectory[];
 SetAttributes[watch, HoldFirst];
 watch[expr_] := Module[{names = {}, r, shown = OpenWrite[FileNameJoin[{temp, "messages.txt"}], PageWidth -> Infinity, CharacterEncoding -> "UTF-8"],
     printed = OpenWrite[FileNameJoin[{temp, "printed.txt"}]]},
-  r = Internal`HandlerBlock[{"Message", Replace[#, Hold[Message[m_MessageName, ___], True] :> AppendTo[names, ToString[Unevaluated[m], InputForm]]] &},
+  r = Internal`HandlerBlock[{"Message", Replace[#, Hold[Message[message_MessageName, ___], True] :> AppendTo[names, ToString[Unevaluated[message], InputForm]]] &},
     Block[{$Messages = {shown}, $Output = {printed}}, CheckAbort[expr, "aborted"]]];
   {r, names, Import[Close[shown], "Text", CharacterEncoding -> "UTF-8"], Import[Close[printed], "Text"]}];
 squash[t_] := StringReplace[t, WhitespaceCharacter .. -> " "];

@@ -6,7 +6,7 @@ args = Rest[$ScriptCommandLine];
 If[Length[args] =!= 1, Print["Usage: TestUnits.wls <library>"]; Exit[2]];
 lib = ExpandFileName[First[args]];
 paclet = ExpandFileName[FileNameJoin[{DirectoryName[$InputFileName], "..", "CoolProp"}]];
-expected = 46;
+expected = 49;
 
 passed = 0; run = 0;
 SetAttributes[test, HoldRest];
@@ -19,7 +19,7 @@ Off[General::stop];
 (* watch[expr] gives {result, {"symbol::tag"...} of the messages shown} *)
 SetAttributes[watch, HoldFirst];
 watch[expr_] := Module[{names = {}, r},
-  r = Internal`HandlerBlock[{"Message", Replace[#, Hold[Message[m_MessageName, ___], True] :> AppendTo[names, ToString[Unevaluated[m], InputForm]]] &},
+  r = Internal`HandlerBlock[{"Message", Replace[#, Hold[Message[message_MessageName, ___], True] :> AppendTo[names, ToString[Unevaluated[message], InputForm]]] &},
     Block[{$Messages = {}}, expr]];
   {r, names}];
 SetAttributes[refuses, HoldFirst];
@@ -116,14 +116,20 @@ sizes = <|
 wrongSize = Flatten[KeyValueMap[Function[{unit, table}, KeyValueMap[Function[{name, size}, With[{q = Quiet[UnitConvert[ToExpression[name], unit]]},
   If[MatchQ[q, _Quantity] && Abs[QuantityMagnitude[q]/size - 1] < 2.*^-5, Nothing, {name, q}]]], table]], sizes], 1];
 test["every unit name has the right size", If[wrongSize === {}, True, wrongSize]];
-test["there are no other unit names, except the two that explain temperatures",
-  Sort[Last[StringSplit[#, "`"]] & /@ Names[unitNames <> "*"]] === Sort[Join[Flatten[Keys /@ Values[sizes]], {"\[Degree]C", "\[Degree]F"}]]];
+test["there are no other unit names, and K is Wolfram's own",
+  Sort[Last[StringSplit[#, "`"]] & /@ Names[unitNames <> "*"]] === Sort[DeleteCases[Flatten[Keys /@ Values[sizes]], "K"]]];
+(* A notebook shows a name that is in two contexts in red *)
+test["no unit name is also one of Wolfram's", Names["System`" <> #] & /@ DeleteCases[Flatten[Keys /@ Values[sizes]], "K"] // Flatten // # === {} &];
 test["every unit name has a usage message", With[{b = Select[Names[unitNames <> "*"], ! StringQ[ToExpression[#, InputForm, Function[x, x::usage, HoldFirst]]] &]}, If[b === {}, True, b]]];
 test["values can be written with unit names", same[PropsSI["D", "T", 300 K, "P", 101.325 kPa, "Water"], plain, density] && same[PropsSI["D", "T", 540 R, "P", 1 atm, "Water"], plain, density]];
 test["the degree sign can be used with K and R", {300 \[Degree]K, 540 \[Degree]R} === {300 K, 540 R}];
 test["unit names can be combined", same[PropsSI["T", "P", 1 atm, "S", 0.4184 kJ/kg/K, "Water"], PropsSI["T", "P", 101325, "S", 418.4, "Water"], "Kelvins"]];
 test["results can be converted to a unit name's unit", Abs[QuantityMagnitude[UnitConvert[PropsSI["P", "T", 300 K, "Q", 0, "Water"], kPa]] - PropsSI["P", "T", 300, "Q", 0, "Water"]/1000] < 1.*^-9];
-test["\[Degree]C and \[Degree]F are refused, not guessed", {refuses[PropsSI["D", "T", 25 \[Degree]C, "P", 1 atm, "Water"], "PropsSI::cparg"], refuses[PropsSI["D", "T", 77 \[Degree]F, "P", 1 atm, "Water"], "PropsSI::cparg"]} === {True, True}];
-test["Wolfram's own K is left alone", ! ValueQ[System`K] && FreeQ[DSolveValue[y'[x] == g[x], y[x], x], Quantity]];
+test["\[Degree]C and \[Degree]F are not units, and are refused", {refuses[PropsSI["D", "T", 25 \[Degree]C, "P", 1 atm, "Water"], "PropsSI::cparg"], refuses[PropsSI["D", "T", 77 \[Degree]F, "P", 1 atm, "Water"], "PropsSI::cparg"]} === {True, True}];
+test["DSolve still works, since it uses K[1]", FreeQ[{DSolveValue[y'[x] == 3 x g[x], y[x], x], DSolveValue[y'[x] + g[x] y[x] == 0, y[x], x]}, Quantity]];
+test["K works in products, quotients, powers, and lists", {K/2, 5 K + 3 K, K^2, 6 W/m/K, {300, 310} K, UnitConvert[Quantity[300., "Kelvins"], K]} ===
+  {Quantity[0.5, "Kelvins"], Quantity[8., "Kelvins"], Quantity[1., "Kelvins"^2], Quantity[6., "Watts"/("Meters" "Kelvins")], {Quantity[300., "Kelvins"], Quantity[310., "Kelvins"]}, Quantity[300., "Kelvins"]}];
+test["1 K, which Wolfram shortens to K, is a temperature", refuses[PropsSI["D", "T", 1 K, "P", 1 atm, "Water"], "PropsSI::cplib"] &&
+  watch[PropsSI["D", "T", {1, 300} K, "P", 1 atm, "Water"]] === {{Missing["Failed"], PropsSI["D", "T", 300 K, "P", 1 atm, "Water"]}, {"PropsSI::cppoints"}}];
 test["a unit name can be used for something else", watch[Block[{m = 5, s = 2, R = 3}, {m + s + R, PropsSI["D", "T", 300 K, "P", 1 atm, "Water"]}]] === {{10, PropsSI["D", "T", 300 K, "P", 1 atm, "Water"]}, {}}];
 finish[];

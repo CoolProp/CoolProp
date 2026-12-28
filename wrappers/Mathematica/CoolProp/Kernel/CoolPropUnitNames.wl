@@ -26,7 +26,7 @@ $names = <|
   "Pa" -> "Pascals", "\[Mu]Pa" -> "Micropascals", "kPa" -> "Kilopascals", "MPa" -> "Megapascals", "bar" -> "Bars", "torr" -> "Torr",
   "mmHg" -> "MillimetersOfMercury", "inHg" -> "InchesOfMercury", "inH2O" -> "InchesOfWaterColumn",
   (* Temperature *)
-  "K" -> "Kelvins", "\[Degree]K" -> "Kelvins", "R" -> "DegreesRankine", "\[Degree]R" -> "DegreesRankine",
+  "\[Degree]K" -> "Kelvins", "R" -> "DegreesRankine", "\[Degree]R" -> "DegreesRankine",
   (* Amount *)
   "mol" -> "Moles", "kmol" -> "Kilomoles",
   (* Energy *)
@@ -40,18 +40,22 @@ $names = <|
   "debye" -> "Debyes"
 |>;
 
-(* define[name, f] applies f to the symbol without evaluating it.  Wolfram has a K of its own, which it uses in the
-   results of DSolve, so that one must not get a value.  The K here comes before it, and Wolfram's message about
-   two symbols with the same name is turned off while they are made. *)
-define[name_, f_] := Quiet[ToExpression["CoolProp`CoolPropUnitNames`" <> name, InputForm, f], General::shdw];
+(* ToExpression gives the symbol without evaluating it, in case the file is read twice *)
 KeyValueMap[Function[{name, unit}, With[{q = If[ListQ[unit], Quantity @@ unit, Quantity[1., unit]], usage = name <> " is a unit: " <> ToString[If[ListQ[unit], unit[[1]] unit[[2]], unit], InputForm] <> "."},
-  define[name, Function[symbol, symbol = q; symbol::usage = usage, HoldFirst]]]], $names];
+  ToExpression["CoolProp`CoolPropUnitNames`" <> name, InputForm, Function[symbol, symbol = q; symbol::usage = usage, HoldFirst]]]], $names];
 
-(* A number times a unit such as "DegreesCelsius" is a wrong temperature: 25 times 1 degree is taken as 25 times
-   274.15 K.  So these have no value, and only explain what to do. *)
-Scan[define[First[#], Function[symbol, symbol::usage = Last[#], HoldFirst]] &, {
-  {"\[Degree]C", "\[Degree]C can't be used as a unit. Write a temperature as Quantity[25, \"DegreesCelsius\"]."},
-  {"\[Degree]F", "\[Degree]F can't be used as a unit. Write a temperature as Quantity[77, \"DegreesFahrenheit\"]."}}];
+(* K is Wolfram's own symbol.  DSolve and others use K[1] in their results, so K can't have a value, and a second K
+   in this context would be shown in red in a notebook.  So it has rules for when it is used as a unit.
+   Wolfram shortens 1 K to K before any rule is tried, so CoolProp.wl takes K alone as 1 kelvin. *)
+With[{kelvin = Quantity[1., "Kelvins"]},
+  K /: Times[K, x_?NumericQ] := x kelvin;
+  K /: Times[K, x_Quantity] := x kelvin;
+  K /: Power[K, n_?NumericQ] := kelvin^n;
+  K /: UnitConvert[K, to___] := UnitConvert[kelvin, to];
+  K /: UnitConvert[from_, K] := UnitConvert[from, "Kelvins"]];
+
+(* There is no \[Degree]C or \[Degree]F.  A number times "DegreesCelsius" is a wrong temperature: 25 times 1 degree is taken as
+   25 times 274.15 K.  Write Quantity[25, "DegreesCelsius"]. *)
 
 End[];
 EndPackage[];

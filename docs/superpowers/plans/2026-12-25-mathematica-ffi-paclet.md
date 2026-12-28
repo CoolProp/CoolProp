@@ -302,7 +302,7 @@ Message texts are defined on `General`, and issued with `Message` on the functio
   - `d(Hmass)/d(T)|P` with units is in J/(kg K). A second derivative divides by both units.
   - `Props1SI["Water", "Tcrit"]` is a `Quantity`; with `SuppressUnits -> True` it is a plain number.
   - Lists of quantities, and a `QuantityArray`, work. `Missing["Failed"]` stays as it is.
-  - Every unit name in the spec, such as `kPa`, is loaded by ``Needs["CoolProp`"]`` and has the right size in SI units. `°K` and `°R` equal `K` and `R`. `°C` and `°F` are refused. `DSolve` still works.
+  - Every unit name in the spec, such as `kPa`, is loaded by ``Needs["CoolProp`"]`` and has the right size in SI units. `°K` and `°R` equal `K` and `R`. `°C` and `°F` are not defined. `DSolve` still works, and no name is in two contexts.
   - Every humid air name in the table of `Web/fluid_properties/HumidAir.rst` has an entry in `cpHAUnit`. `"Hda"` is per kilogram of dry air, and `"Hha"` per kilogram of humid air; both are J/kg.
 - [ ] **Step 2:** Run it. Expected: FAILED.
 - [ ] **Step 3:** Implement. Build each unit once. In the library's texts, `-` alone means dimensionless, but in `Pa-s` and `C-m` it means multiplication. Convert temperatures with `UnitConvert[..., "Kelvins"]`, after refusing difference units.

@@ -114,13 +114,15 @@ numbers[x_] := With[{v = Developer`ToPackedArray[N[x]]}, If[Developer`PackedArra
 
 (* withUnits[f, values, names, unitOf, output] gives f[values as plain numbers], with the unit of the output if the
    values had units.  Nothing is looked up for plain numbers. *)
-withUnits[f_, values_, names_, unitOf_, output_] := If[! cpHasUnits[values], f[values],
+withUnits[f_, given_, names_, unitOf_, output_] := With[{values = kelvin /@ given}, If[! cpHasUnits[values], f[values],
   Module[{in, r},
     Scan[If[! cpHasUnits[{#}], aligned[#]] &, values];  (* so that 25 x is reported as not a number, and not as one without a unit *)
     in = cpIn[values, unitOf /@ names, names];
     If[StringQ[First[in]], fail @@ in];
     r = f[First[in]];
-    If[output === None || ! Last[in], r, cpOut[r, unitOf[output], True]]]];
+    If[output === None || ! Last[in], r, cpOut[r, unitOf[output], True]]]]];
+(* Wolfram shortens 1 K to K *)
+kelvin[x_] := Which[x === K, Quantity[1., "Kelvins"], ListQ[x] && ! Developer`PackedArrayQ[x] && MemberQ[x, K], Replace[x, K -> Quantity[1., "Kelvins"], {1}], True, x];
 (* A name that the library doesn't know gives the library's own text *)
 unitOf[name_] := Replace[cpUnit[lib[], name], {$Failed :> fail["cplib", errorText[]], p_List :> fail @@ p}];
 humidUnitOf[name_] := Replace[cpHAUnit[name], $Failed :> fail["cparg", shown[name], "a humid air parameter"]];

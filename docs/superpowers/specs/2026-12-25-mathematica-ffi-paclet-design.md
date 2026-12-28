@@ -130,8 +130,8 @@ The state functions shorten `AbstractState_` to `AS`, and the next letter is alw
 - A state follows its most recent `ASupdate`. `ASprops` follows its own inputs.
 - Units come from the library's own parameter information. `HAPropsSI` has its own table.
 - **Unit names:** RefpropLink's short names, such as `kPa`, `psi`, and `BTU`, are always loaded with the paclet, so a value can be written as `300 K` or `101.325 kPa`. Both `K` and `R` work, and so do `°K` and `°R`. The names are in their own context, ``CoolProp`CoolPropUnitNames` ``, and are not protected, so a user can give one another meaning.
-- The paclet has its own `K`. Giving a value to Wolfram's `K` puts that value in the results of `DSolve`.
-- `°C` and `°F` have no value, as in RefpropLink, because Wolfram takes 25 times 1 °C as 6853.75 K. Their usage messages show `Quantity[25, "DegreesCelsius"]`.
+- `K` is Wolfram's own symbol, with rules for when it is multiplied, divided, or raised to a power. A value would appear in the results of `DSolve`, which uses `K[1]`, and a second `K` in the paclet's context would be shown in red in a notebook. The other names are in no other context.
+- `°C` and `°F` are not defined, because Wolfram takes 25 times 1 °C as 6853.75 K. The help pages show `Quantity[25, "DegreesCelsius"]`.
 - `μP` is the micropoise. RefpropLink calls it `μcP`, which reads as a millionth of a centipoise.
 
 ## States
