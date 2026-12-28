@@ -6,7 +6,7 @@ args = Rest[$ScriptCommandLine];
 If[Length[args] =!= 2, Print["Usage: TestCalls.wls <library> <reference.json>"]; Exit[2]];
 lib = ExpandFileName[First[args]]; ref = Import[Last[args], "RawJSON"];
 paclet = ExpandFileName[FileNameJoin[{DirectoryName[$InputFileName], "..", "CoolProp"}]];
-expected = 78;
+expected = 87;
 
 passed = 0; run = 0;
 SetAttributes[test, HoldRest];
@@ -86,9 +86,11 @@ public = <|"PropsSI" -> PropsSI, "Props1SI" -> Props1SI, "HAPropsSI" -> HAPropsS
 plain = SuppressUnits -> True;  (* Props1SI gives units unless told not to *)
 call[c_] := With[{f = public[c["function"]], a = c["args"]}, If[c["function"] === "Props1SI", f[Sequence @@ a, plain], f @@ a]];
 wrongs[f_, check_] := With[{cases = Select[ref["cases"], #["function"] === f &]}, If[cases === {}, "no cases", With[{b = Select[cases, ! TrueQ[check[#, watch[call[#]]]] &]}, If[b === {}, True, Lookup[b, "id"]]]]];
+(* A list of names comes back as a list, and in C as one text with commas *)
+joined[x_] := If[ListQ[x], StringRiffle[x, ","], x];
 right[c_, w_] := If[KeyExistsQ[c, "error"],
   w[[1]] === $Failed && Length[w[[2]]] === 1 && StringEndsQ[First[w[[2]]], "::cplib"] && shows[w, StringTrim[c["error"]]],
-  If[StringQ[c["value"]], w[[1]] === c["value"], close[w[[1]], c["value"]]] &&
+  If[StringQ[c["value"]], joined[w[[1]]] === c["value"], close[w[[1]], c["value"]]] &&
     If[KeyExistsQ[c, "warning"], w[[2]] === {c["function"] <> "::cpwarn"} && shows[w, c["warning"]], w[[2]] === {}]] && w[[4]] === "";
 Do[test["reference: " <> f, wrongs[f, right]], {f, Keys[public]}];
 
@@ -97,6 +99,19 @@ bad := PropsSI["D", "T", -5, "P", 101325, "Water"];
 mixture := PropsSI["V", "T", 300, "P", 101325, "HEOS::R32[0.697615]&R125[0.302385]"];
 test["a warning doesn't appear again on the next call", mixture // watch; watch[PropsSI["D", "T", 300, "P", 101325, "Water"]][[2]] === {}];
 test["a failed call gives the error only", watch[PropsSI["V", "T", -5, "P", 101325, "HEOS::R32[0.697615]&R125[0.302385]"]][[2]] === {"PropsSI::cplib"}];
+starts[w_, text_] := StringStartsQ[StringTrim[squash[w[[3]]]], text];
+test["CoolProp's own error and warning are shown without the name of the function", {starts[watch[bad], "CoolProp: For now"], starts[watch[mixture], "CoolProp Warning: Mixture"]} === {True, True}];
+test["so is an error from the other functions", AllTrue[{Hold[Props1SI["Water", "NotAnOutput"]], Hold[PhaseSI["T", -5, "P", 101325, "Water"]], Hold[HAPropsSI["W", "T", 298.15, "P", 101325, "R", 2]], Hold[GetFluidParamString["Water", "NotAName"]], Hold[SetReferenceState["R134a", "NotAState"]]},
+  starts[watch[ReleaseHold[#]], "CoolProp: "] &]];
+test["a problem that the paclet finds has the name of the function", {starts[watch[PropsSI["D", "T", x, "P", 101325, "Water"]], "PropsSI::cparg:"], starts[watch[PropsSI["D", "T", {300, -5}, "P", 101325, "Water"]], "PropsSI::cppoints:"]} === {True, True}];
+test["Wolfram's own messages are not changed", On[General::stop]; w = watch[Do[CoolProp`Private`issue[manyTimes, "cplib", "For now"], 5]];  (* a name that no earlier test has used, because Wolfram counts them *)
+  Off[General::stop];
+  StringCount[squash[w[[3]]], "CoolProp: For now"] === 3 && StringCount[squash[w[[3]]], "General::stop: Further output of manyTimes::cplib"] === 1 && starts[watch[bad; Message[General::argx, f, 2]], "CoolProp: "] && shows[watch[Message[General::argx, f, 2]], "General::argx:"]];
+(* watch writes to a file, where Wolfram formats a message in another way than on the screen or in a notebook *)
+onScreen[] := Module[{s = OpenWrite[FileNameJoin[{temp, "screen.txt"}], FormatType -> ScriptForm, PageWidth -> Infinity]}, Block[{$Messages = {s}}, bad; mixture]; StringTrim[Import[Close[s], "Text"]]];
+test["a script's own output has the plain text", With[{t = squash[onScreen[]]}, If[StringStartsQ[t, "CoolProp: For now"] && StringContainsQ[t, "\"Water\") CoolProp Warning: Mixture"] && StringEndsQ[t, "approximate"], True, t]]];
+test["a notebook gets a cell that holds the plain text", With[{given = Hold[PropsSI::cpwarn], filled = StringForm["CoolProp Warning: `1`", "some [text] \"x\""]},
+  Block[{$Notebooks = True}, CoolProp`Private`bare @@ Join[given, Hold[filled]]] === OutputForm["CoolProp Warning: some [text] \"x\""]]];
 test["Check catches an error", watch[Check[bad, "caught"]][[1]] === "caught"];
 test["Quiet hides an error and a warning, and changes no result", watch[{Quiet[bad], Quiet[mixture]}][[{1, 2}]] === {{$Failed, First[watch[mixture]]}, {}}];
 Off[PropsSI::cplib];
@@ -170,6 +185,10 @@ batch = First[AbsoluteTiming[PropsSI["D", "T", many, "P", 101325, "Water"]]]; si
 test["a list of 10,000 points takes less than a tenth of the time of single calls", If[batch < singles/10, True, {batch, singles}]];
 
 (* Information *)
+lists = {"fluids_list", "FluidsList", "fluidslist", "incompressible_list_pure", "incompressible_list_solution", "mixture_binary_pairs_list", "parameter_list", "predefined_mixtures", "cubic_fluids_list"};
+test["a list of names is a list", With[{b = Select[lists, ! MatchQ[watch[GetGlobalParamString[#]], {l : {__String}, {}, "", ""} /; Length[l] > 40 && FreeQ[StringFreeQ[l, "," | " "], False] && FreeQ[l, ""]] &]}, If[b === {}, True, b]]];
+test["the names in it work", MemberQ[GetGlobalParamString["fluids_list"], "Water"] && MemberQ[GetGlobalParamString["parameter_list"], "Dmass"] && MemberQ[GetGlobalParamString["predefined_mixtures"], "R410A.mix"]];
+test["other texts stay as they are, also with commas", StringQ[GetGlobalParamString["version"]] && StringQ[GetGlobalParamString["cubic_fluids_schema"]] && StringContainsQ[GetFluidParamString["Water", "aliases"], ","]];
 test["GetParameterInformation gives all four kinds", GetParameterInformation["Dmass"] === <|"Units" -> "kg/m^3", "LongName" -> GetParameterInformation["Dmass", "LongName"], "ShortName" -> "Dmass", "IO" -> "IO"|>];
 test["GetParameterInformation refuses an unknown kind", watch[GetParameterInformation["Dmass", "Color"]][[1 ;; 2]] === {$Failed, {"GetParameterInformation::cparg"}}];
 test["a very long fluid text is returned whole", With[{r = watch[GetFluidParamString["Water", "JSON"]]}, r[[2]] === {} && StringLength[r[[1]]] > 10000 && ListQ[ImportString[r[[1]], "RawJSON"]]]];

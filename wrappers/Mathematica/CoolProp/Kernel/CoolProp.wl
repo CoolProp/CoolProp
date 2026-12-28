@@ -14,7 +14,7 @@ PropsSI::usage = "PropsSI[output, name1, value1, name2, value2, fluid] gives a p
 Props1SI::usage = "Props1SI[fluid, output] gives a constant of a fluid, such as its critical temperature, with its unit. With SuppressUnits -> True, it is a plain number in SI units.";
 HAPropsSI::usage = "HAPropsSI[output, name1, value1, name2, value2, name3, value3] gives a property of humid air from three known properties.\nPlain numbers are in SI units. Values with units give results with units.";
 PhaseSI::usage = "PhaseSI[name1, value1, name2, value2, fluid] gives the name of the phase of a fluid.";
-GetGlobalParamString::usage = "GetGlobalParamString[name] gives a text from CoolProp, such as \"version\", \"fluids_list\", or \"parameter_list\".\nGetGlobalParamString[\"errstring\"] and GetGlobalParamString[\"warnstring\"] give the text of the last error or warning, also if its message was hidden, and clear it.";
+GetGlobalParamString::usage = "GetGlobalParamString[name] gives a text from CoolProp, such as \"version\". A list of names, such as \"fluids_list\" or \"parameter_list\", is given as a list.\nGetGlobalParamString[\"errstring\"] and GetGlobalParamString[\"warnstring\"] give the text of the last error or warning, also if its message was hidden, and clear it.";
 GetParameterInformation::usage = "GetParameterInformation[name] gives an association that describes a parameter.\nGetParameterInformation[name, kind] gives its \"Units\", \"LongName\", \"ShortName\", or \"IO\".";
 GetFluidParamString::usage = "GetFluidParamString[fluid, name] gives a text about a fluid, such as its \"aliases\", \"CAS\", or \"formula\".";
 SetReferenceState::usage = "SetReferenceState[fluid, state] sets the reference state of a fluid to \"IIR\", \"ASHRAE\", \"NBP\", or \"DEF\".\nSetReferenceState[fluid, T, rhomolar, hmolar0, smolar0] sets the molar enthalpy and entropy at a temperature and molar density.\nA reference state applies to every calculation in this kernel.";
@@ -23,7 +23,7 @@ cpUnits::usage = "cpUnits[x] converts a value with units to CoolProp's SI units,
 SuppressUnits::usage = "SuppressUnits is an option. With SuppressUnits -> True, Props1SI gives a plain number in SI units.";
 
 General::cplib = "CoolProp: `1`";
-General::cpwarn = "CoolProp warning: `1`";
+General::cpwarn = "CoolProp Warning: `1`";
 General::cppoints = "`1` of `2` points failed. Point `3`: CoolProp: `4`";
 General::cparg = "`1` is not `2`.";
 General::cpcall = "The call to the CoolProp library could not be made.";
@@ -49,7 +49,17 @@ Needs["CoolProp`CoolPropUnits`"];
 (* Messages and failures *)
 
 (* Wolfram shortens long text in a message.  CoolProp's text must be shown whole. *)
+issue[symbol_, tag : "cplib" | "cpwarn", args___] := Block[{$MessagePrePrint = Identity, Internal`$MessageFormatter = bare}, Message[MessageName[symbol, tag], args]];
 issue[symbol_, tag_, args___] := Block[{$MessagePrePrint = Identity}, Message[MessageName[symbol, tag], args]];
+(* CoolProp's own text starts with "CoolProp:" or "CoolProp Warning:", and not with the function and the tag, which are
+   the paclet's.  It is still that message for Quiet, Check, and Off.  Wolfram gives its formatter the message's name and
+   its text, for these messages and for its own General::stop, which keeps its name.  The formatter isn't documented:
+   a Wolfram version without it shows the name, as in PropsSI::cplib, and nothing else changes. *)
+SetAttributes[bare, HoldFirst];
+bare[_[_, "cplib" | "cpwarn"], StringForm[template_String, t_String]] := plain[StringReplace[template, "`1`" -> t]];
+bare[name_, filled_] := plain[ToString[HoldForm[name]] <> ": " <> ToString[filled, PageWidth -> Infinity]];
+(* The screen, a file, and a notebook each show a text in another way.  These give it without quotation marks. *)
+plain[t_] := If[TrueQ[$Notebooks], OutputForm[t], TextForm[t]];
 note[tag_, args___] := Replace[caller, Hold[symbol_] :> issue[symbol, tag, args]];  (* a message that doesn't end the call *)
 fail[tag_, args___] := Throw[failure[tag, args], failTag];
 
@@ -227,7 +237,9 @@ valid[x_] := number[x];
 (* Information *)
 
 GetGlobalParamString[name : "errstring" | "warnstring"] := With[{t = $texts[name]}, save[name, ""]; t];
-GetGlobalParamString[name_] := run[GetGlobalParamString, textFrom["get_global_param_string", text[name]]];
+(* These texts are lists of names with commas.  They come back as a list. *)
+$lists = {"fluids_list", "FluidsList", "fluidslist", "incompressible_list_pure", "incompressible_list_solution", "mixture_binary_pairs_list", "parameter_list", "predefined_mixtures", "cubic_fluids_list"};
+GetGlobalParamString[name_] := run[GetGlobalParamString, With[{t = textFrom["get_global_param_string", text[name]]}, If[MemberQ[$lists, name], StringSplit[t, ","], t]]];
 expects[GetGlobalParamString, 1];
 
 GetFluidParamString[fluid_, name_] := run[GetFluidParamString, textFrom["get_fluid_param_string", text[fluid], text[name]]];

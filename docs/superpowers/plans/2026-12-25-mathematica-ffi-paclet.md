@@ -248,6 +248,8 @@ SetLibrary[path]   SetLibrary[]   SetLibrary[Automatic]      (* choose, open a d
 
 **Produces (private):** `run[symbol, expr]`, which holds `expr`, catches failures, and gives one message on `symbol`; `lib[]`, the library in use, found when the paclet loads in a notebook, and otherwise at first call; and `errorText[]`, which reads `errstring` once with a 1,000,000-byte buffer.
 
+Messages with CoolProp's own text are shown without the function's name, and begin with "CoolProp:" or "CoolProp Warning:" (changed by Jeff on 2026-12-28; see Errors in the spec). `GetGlobalParamString` gives a list for the names that are lists.
+
 Message texts are defined on `General`, and issued with `Message` on the function the user called: `cplib` (CoolProp's error text), `cpwarn` (CoolProp's warning text), `cparg` (bad argument), `cpnolib` (not found: how to install it, and `SetLibrary`), `cpnotlib`, and `cpold` (8.1.0 or later is needed; for older versions, use the compiled wrapper from that version).
 
 `run` reads `warnstring` with `cpWarning` before the call, to drop any old text, and again after it. If it isn't empty, `run` gives `cpwarn` and returns the result. If the call failed, only `cplib` is given.
@@ -330,7 +332,7 @@ Jeff added this on 2026-12-28, so that testers have help for the functions in PR
 
 **Templates:** Every page starts from the template that Wolfram's Documentation Tools use for a new page, in `AddOns/Applications/DocumentationTools/FrontEnd/TextResources` of the Wolfram installation: `FunctionBaseTemplateExt.nb` for symbols, `GuideBaseTemplateExt.nb` for guides, and `TechNoteBaseTemplateExt.nb` for tutorials. A page keeps the template's stylesheet, cell styles, section order, and metadata, with the paclet's name set, so that Jeff can edit it with the Documentation Tools palette. Don't invent styles or sections.
 
-- [ ] **Step 1:** Write the text of the guide and the 10 pages in one Markdown file, `Documentation-draft.md`, which isn't committed. Calculate each output with the real function. **Pause: Jeff approves the text.**
+- [ ] **Step 1:** Write the text of the guide and the 10 pages in one Markdown file, `Documentation-draft.md`, which isn't committed. Calculate each output with the real function. An example that shows a warning is followed by one that hides it with `Quiet`. A table that doesn't list every name is followed by a link to the full list on the CoolProp website. **Pause: Jeff approves the text.**
 - [ ] **Step 2:** Make the guide and the `PropsSI` page from the templates. Add `{"Documentation", "Language" -> "English", "MainPage" -> "Guides/CoolProp"}` to `PacletInfo.wl`, and build. Open both with the Documentation Tools palette, and check that it accepts them as pages of this paclet. **Pause: Jeff approves the look.**
 - [ ] **Step 3:** Make the other pages. Remove empty template sections and `XXXX` placeholders. `SuppressUnits` is described on the `Props1SI` page, and the table of unit names is on the `cpUnits` page until the Units tutorial exists. No page links to a page that doesn't exist yet.
 - [ ] **Step 4:** Compare the pages with ``Names["CoolProp`*"]``. Expected: one page for each name, except `SuppressUnits`. Run the skill's link check. Expected: no broken links. Search for `XXXX` and Jeff's user name. Expected: none. Build and run `check_paclet.py`. Expected: exit 0 for both.

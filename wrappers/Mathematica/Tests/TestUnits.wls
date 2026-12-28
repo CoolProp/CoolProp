@@ -37,7 +37,7 @@ room = Quantity[26.85, "DegreesCelsius"]; oneAtm = Quantity[1, "Atmospheres"];
 plain = PropsSI["D", "T", 300, "P", 101325, "Water"];
 
 (* Tables *)
-names = StringSplit[GetGlobalParamString["parameter_list"], ","];
+names = GetGlobalParamString["parameter_list"];
 texts = DeleteDuplicates[GetParameterInformation[#, "Units"] & /@ names];
 test["every unit that the library uses is known", With[{b = Select[names, ! MatchQ[cpUnit[lib, #], None | _String | _Times | _Power] &]}, If[b === {} && Length[names] > 100, True, b]]];
 test["every known unit is a real one, with the right dimensions", With[{b = Select[texts, With[{u = cpUnitFromText[#]}, u =!= None && ! QuantityQ[Quantity[1., u]]] &]}, If[b === {} && Length[texts] > 10, True, b]]];

@@ -116,7 +116,7 @@ The state functions shorten `AbstractState_` to `AS`, and the next letter is alw
 | Group | Functions |
 |---|---|
 | Properties | `PropsSI`, `Props1SI`, `HAPropsSI`, `PhaseSI` |
-| Information | `GetGlobalParamString`, `GetParameterInformation`, `GetFluidParamString` |
+| Information | `GetGlobalParamString` (a list of names comes back as a list), `GetParameterInformation`, `GetFluidParamString` |
 | Units | `cpUnits` |
 | Setup | `SetReferenceState`, `SetLibrary` |
 | States | `AbstractState`, `ASupdate`, `ASprops`, `ASsetFractions`, `ASspecifyPhase`, `ASunspecifyPhase`, `ASlist`, `ASfree` |
@@ -209,13 +209,14 @@ Errors and warnings use the Wolfram message system, and always carry CoolProp's 
 
 ```wolfram
 PropsSI["D", "T", -5, "P", 101325, "Water"]
-    PropsSI::cplib: CoolProp: <CoolProp's error text>
+    CoolProp: <CoolProp's error text>
     $Failed
 PropsSI["V", "T", 300, "P", 101325, "R32[0.7]&R125[0.3]"]
-    PropsSI::cpwarn: CoolProp warning: Mixture model for viscosity is highly approximate
+    CoolProp Warning: Mixture model for viscosity is highly approximate
     0.0000127532
 ```
 
+- **Prefix:** CoolProp's own text starts with "CoolProp:" or "CoolProp Warning:", without the name of the function, so that users can tell it from the paclet's own messages. It is still `PropsSI::cplib` or `PropsSI::cpwarn` for `Quiet`, `Check`, and `Off`. This uses ``Internal`$MessageFormatter``, which Wolfram doesn't document. A Wolfram version without it shows the name, and nothing else changes. The paclet's own messages keep the name.
 - **Error:** the call gives one message on the function the user called, and returns `$Failed`.
 - **The text itself:** `GetGlobalParamString["errstring"]` and `GetGlobalParamString["warnstring"]` give the last error or warning text in full, also inside `Quiet`. Reading a text clears it, as in CoolProp. The paclet keeps its own copy, because showing the message has already cleared CoolProp's, and the C API can't put it back. A list gives the text for its first bad point. A problem the paclet finds itself leaves `"errstring"` empty, so that an old error isn't taken for it.
 - **Long texts:** a message shows a text of up to 2,000 characters whole. A longer one is cut in the middle, and the message says to use `GetGlobalParamString["errstring"]` or `GetGlobalParamString["warnstring"]` for all of it. There is room for 1,000,000 bytes. CoolProp drops a text that doesn't fit, and it can't be read again, so the message only says that it was too long to read.

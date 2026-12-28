@@ -95,11 +95,11 @@ An error gives a Wolfram message with CoolProp's own text, and the result is `$F
 
 ```wolfram
 PropsSI["D", "T", -5, "P", 101325, "Water"]
-(* PropsSI::cplib: CoolProp: For now, we don't support T [-5 K] below Tmelt(p) [273.153 K] : ... *)
+(* CoolProp: For now, we don't support T [-5 K] below Tmelt(p) [273.153 K] : ... *)
 (* $Failed *)
 ```
 
-A warning gives a message too, but the result is still returned. In a list, a point that fails becomes `Missing["Failed"]`. `Quiet` and `Check` work as usual, and `GetGlobalParamString["errstring"]` or `GetGlobalParamString["warnstring"]` gives the last text in full.
+A warning gives a message that starts with "CoolProp Warning:", and the result is still returned. A message that starts with the name of a function, such as `PropsSI::cpmixed`, comes from the paclet and not from CoolProp. In a list, a point that fails becomes `Missing["Failed"]`. `Quiet` and `Check` work as usual, and `GetGlobalParamString["errstring"]` or `GetGlobalParamString["warnstring"]` gives the last text in full.
 
 ## Good to know
 
