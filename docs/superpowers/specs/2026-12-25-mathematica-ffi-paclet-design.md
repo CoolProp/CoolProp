@@ -86,7 +86,14 @@ Wolfram still marks FFI as experimental. Keeping every FFI call in one private f
 
 A saved choice or variable that doesn't work gives a message, and is never skipped silently. The library is loaded by full path and confirmed by asking for its version, because the old wrapper's file is also named `CoolProp.dll`. A library older than 8.1.0 is treated as one that doesn't work.
 
-On Linux, the paclet opens the library with the system's `dlopen`, and keeps its symbols private. `ForeignFunctionLoad` shares them instead: with two copies in one kernel, the second one used the code and data of the first, and the kernel crashed when it closed. That was seen on RHEL 9 with Wolfram 14.2. `dlopen` also opens paths with letters outside ASCII, which `ForeignFunctionLoad` can't. On Windows, only those paths need the system's own loader. macOS still uses `ForeignFunctionLoad`, and is not tested.
+On Linux, the paclet opens the library with the system's `dlopen`, and keeps its symbols private. `ForeignFunctionLoad` shares them instead, so with two copies in one kernel, the kernel crashed when it closed. That was seen on RHEL 9 with Wolfram 14.2. `dlopen` also opens paths with letters outside ASCII, which `ForeignFunctionLoad` can't. On Windows, only those paths need the system's own loader. macOS still uses `ForeignFunctionLoad`, and is not tested.
+
+**One library per kernel, except on Windows.** Even with `dlopen`, Linux merges some C++ data of all the open copies, so the copy opened last does the calculations for all of them. So once a CoolProp library is open, the paclet never opens a different one:
+
+- `SetLibrary` saves the new choice, keeps the library in use, and gives a message that asks for `Quit[]`. It first checks that the file contains CoolProp's function names. The full check, with the version, comes after the restart.
+- The search stops at the first library that would need a restart. If the search has already opened a library that is too old, the message is about that one, and says that `SetLibrary` can choose a newer one.
+- Links to the same file count as one library.
+- macOS is treated like Linux, because it hasn't been tested. Windows keeps each library separate, so `SetLibrary` works at once.
 
 **REFPROP**
 - The paclet doesn't look for REFPROP. CoolProp does that itself, in its usual order: the `COOLPROP_REFPROP_ROOT` environment variable, then CoolProp's `ALTERNATIVE_REFPROP_LIBRARY_PATH` and `ALTERNATIVE_REFPROP_PATH` settings, then its defaults. Each of those settings can also be given as an environment variable that starts with `COOLPROP_`. The paclet changes none of this.

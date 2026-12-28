@@ -28,7 +28,9 @@ General::cparg = "`1` is not `2`.";
 General::cpcall = "The call to the CoolProp library could not be made.";
 General::cpnolib = "No CoolProp library was found. Install the CoolProp shared library, version 8.1.0 or later. If it is not in the usual folder, use SetLibrary to choose the file.";
 General::cpnotlib = "`1` was not found, or is not a CoolProp library that this computer can use.";
-General::cpold = "`1` is CoolProp `2`. This paclet needs CoolProp 8.1.0 or later. For an older version, use the compiled Mathematica wrapper from the source code of that version.";
+General::cpold = "`1` is CoolProp `2`. This paclet needs CoolProp 8.1.0 or later. If you also have a newer library, use SetLibrary to choose it. For an older version, use the compiled Mathematica wrapper from the source code of that version.";
+General::cprestart = "`1` will be used after the kernel restarts, because only one CoolProp library can be open at a time on this system. Evaluate Quit[], and then load CoolProp again.";
+General::cpnotkept = "`1` can only be used after the kernel restarts, and the choice could not be saved for then.";
 General::cpsettings = "The saved choice of a library in `1` could not be read. Use SetLibrary to choose it again.";
 General::cpnosave = "`1` is in use, but the choice could not be saved for the next session.";
 General::cpnofe = "A file dialog needs a notebook. Use SetLibrary with the path of the file.";
@@ -78,14 +80,18 @@ find[] := Module[{found = cpLocate[]},
 SetLibrary[path_String] := run[SetLibrary, use[path]];
 SetLibrary[] := run[SetLibrary, If[$FrontEnd === Null, fail["cpnofe"],
   With[{file = SystemDialogInput["FileOpen", First[$cpFolders, $HomeDirectory]]}, If[StringQ[file], use[file], $Canceled]]]];
-SetLibrary[Automatic] := run[SetLibrary, If[! cpSave[None], fail["cpsettings", $cpSettings]]; $library = None; lib[]];
+SetLibrary[Automatic] := run[SetLibrary, If[! cpSave[None], fail["cpsettings", $cpSettings]]; automatic[]];
 SetLibrary[other_] := run[SetLibrary, fail["cparg", shown[other], "the path of a file, or Automatic"]];
 SetLibrary[a___] := Null /; (Message[SetLibrary::argt, SetLibrary, Length[{a}], 0, 1]; False);
 use[path_] := Module[{full = cpResolve[path], check},
   check = cpCheckLibrary[full];
+  If[MatchQ[check, {"cprestart", _}], If[! cpSave[full], fail["cpnotkept", full]]; Return[restart[full], Module]];
   If[ListQ[check], fail @@ check];
   If[! cpSave[full], note["cpnosave", full]];
   $library = full];
+restart[path_] := If[StringQ[$library], note["cprestart", path]; $library, fail["cprestart", path]];  (* the library in use stays in use *)
+automatic[] := Module[{wait = SelectFirst[cpLocate[]["Problems"], First[#] === "cprestart" &]},
+  If[ListQ[wait], restart[Last[wait]], $library = None; lib[]]];
 
 (* Arguments *)
 

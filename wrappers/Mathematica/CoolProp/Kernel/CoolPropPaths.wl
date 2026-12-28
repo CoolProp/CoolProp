@@ -26,9 +26,14 @@ $cpFolders = If[$OperatingSystem === "Windows",
   {"/usr/local/lib", "/usr/local/lib64", "/usr/lib64", "/usr/lib", "/usr/lib/x86_64-linux-gnu", "/usr/lib/aarch64-linux-gnu"}];
 
 cpCheckLibrary[path_String] := Module[{r = $Failed},
+  If[FileExistsQ[path] && ! DirectoryQ[path] && cpBlocked[path], Return[{If[looksRight[path], "cprestart", "cpnotlib"], path}, Module]];
   If[FileExistsQ[path] && ! DirectoryQ[path],
     r = Quiet[cpSafe[cpCall[path, "get_global_param_string", "version", {"", 200}, 200]]]];
   If[MatchQ[r, {1, _List}], checkVersion[path, r[[2, 2]]], {"cpnotlib", path}]];
+
+(* For a library that can't be opened until the kernel restarts *)
+looksRight[path_] := With[{bytes = Quiet[ReadByteArray[path]]},
+  ByteArrayQ[bytes] && StringContainsQ[ByteArrayToString[bytes, "ISO8859-1"], "get_global_param_string"]];
 
 checkVersion[path_, text_] := Module[{v = StringCases[text, StartOfString ~~ a : DigitCharacter .. ~~ "." ~~ b : DigitCharacter .. ~~ "." ~~ c : DigitCharacter .. :> ToExpression[{a, b, c}]]},
   Which[
@@ -40,13 +45,17 @@ checkVersion[path_, text_] := Module[{v = StringCases[text, StartOfString ~~ a :
 cpResolve[path_String] := With[{full = ExpandFileName[path]}, If[DirectoryQ[full], First[inFolder[full], full], full]];
 inFolder[folder_] := Select[FileNameJoin[{folder, #}] & /@ $cpFileNames, FileExistsQ];
 
-cpLocate[] := Module[{problems = {}, usable, choice = readChoice[], variable = Environment["COOLPROP_LIBRARY"], candidates},
+cpLocate[] := Module[{problems = {}, usable = None, choice = readChoice[], variable = Environment["COOLPROP_LIBRARY"], candidates},
   If[choice === $Failed, AppendTo[problems, {"cpsettings", $cpSettings}]];
   candidates = Join[
     If[StringQ[choice], {cpResolve[choice]}, {}],
     If[StringQ[variable] && variable =!= "", {cpResolve[variable]}, {}],
     Flatten[inFolder /@ $cpFolders]];
-  usable = SelectFirst[candidates, With[{r = cpCheckLibrary[#]}, If[AssociationQ[r], True, AppendTo[problems, r]; False]] &, None];
+  Do[With[{r = cpCheckLibrary[path]}, Which[
+      AssociationQ[r], usable = path; Break[],
+      (* The next libraries would need a restart too.  After one that is too old, a restart alone wouldn't help. *)
+      First[r] === "cprestart", If[FreeQ[problems[[All, 1]], "cpold"], AppendTo[problems, r]]; Break[],
+      True, AppendTo[problems, r]]], {path, candidates}];
   <|"Library" -> usable, "Problems" -> problems|>];
 
 (* The saved path, None if there isn't one, or $Failed if the file can't be read *)

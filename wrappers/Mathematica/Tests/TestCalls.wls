@@ -6,7 +6,7 @@ args = Rest[$ScriptCommandLine];
 If[Length[args] =!= 2, Print["Usage: TestCalls.wls <library> <reference.json>"]; Exit[2]];
 lib = ExpandFileName[First[args]]; ref = Import[Last[args], "RawJSON"];
 paclet = ExpandFileName[FileNameJoin[{DirectoryName[$InputFileName], "..", "CoolProp"}]];
-expected = 57;
+expected = 61;
 
 passed = 0; run = 0;
 SetAttributes[test, HoldRest];
@@ -62,6 +62,22 @@ CoolProp`Private`$library = None;
 w = watch[PropsSI["D", "T", 300, "P", 101325, "Water"]];
 test["a variable that doesn't work is reported once, and the result still given", Abs[w[[1]] - 996.5569352652] < 1.*^-6 && w[[2]] === {"PropsSI::cpnotlib"}];
 SetEnvironment["COOLPROP_LIBRARY" -> None];
+
+(* A library that can't be opened until the kernel restarts.  This happens on Linux and macOS only, so it is imitated here. *)
+second = CopyFile[lib, FileNameJoin[{CreateDirectory[], First[CoolProp`CoolPropPaths`$cpFileNames]}]];
+keep = {CoolProp`Private`$library, CoolProp`CoolPropPaths`$cpFolders};
+saved[] := Import[CoolProp`CoolPropPaths`$cpSettings, "RawJSON"];
+Block[{CoolProp`CoolPropFFI`cpBlocked = (# === second &)},
+  w = watch[SetLibrary[second]];
+  test["SetLibrary saves a second library, asks for a restart, and keeps the first", w[[1 ;; 2]] === {lib, {"SetLibrary::cprestart"}} && shows[w, "Quit[]"] && saved[]["Library"] === second &&
+    watch[PropsSI["D", "T", 300, "P", 101325, "Water"]][[2]] === {}];
+  CoolProp`Private`$library = None;
+  test["with no library in use, a call asks for the restart", watch[PropsSI["D", "T", 300, "P", 101325, "Water"]][[1 ;; 2]] === {$Failed, {"PropsSI::cprestart"}}];
+  CoolProp`Private`$library = lib; CoolProp`CoolPropPaths`$cpFolders = {DirectoryName[second]};
+  test["SetLibrary[Automatic] asks for a restart too", watch[SetLibrary[Automatic]][[1 ;; 2]] === {lib, {"SetLibrary::cprestart"}} && saved[] === <||>];
+  Block[{CoolProp`CoolPropPaths`$cpSettings = FileNameJoin[{second, "Settings.json"}]},
+    test["a choice that can't be saved is not promised", watch[SetLibrary[second]][[1 ;; 2]] === {$Failed, {"SetLibrary::cpnotkept"}}]]];
+{CoolProp`Private`$library, CoolProp`CoolPropPaths`$cpFolders} = keep;
 
 (* Every high-level reference result *)
 kinds = <|"units" -> "Units", "long" -> "LongName", "short" -> "ShortName", "IO" -> "IO"|>;

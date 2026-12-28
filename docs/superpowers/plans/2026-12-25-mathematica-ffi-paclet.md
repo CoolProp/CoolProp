@@ -384,7 +384,7 @@ The object is shown as a summary box (`` BoxForm`ArrangeSummaryBox ``) with the 
   - After a failed update (400 K and 1.*^12 Pa), every read gives `cpfailed` and `$Failed`. The next good update fixes it. The same applies to `"Hmass" -> 1.*^9, "P" -> 101325`, for which the library itself still gives a density. An update that is aborted also leaves the state failed: set the status to `"Failed"` before the call, and to `"Ready"` after it.
   - With `Quantity` inputs, reads give quantities. After an update with plain numbers, they give plain numbers.
   - `s["Phase"]` gives the text that `PhaseSI` gives, for liquid, gas, two-phase, and each supercritical region.
-  - After `SetLibrary` changes to a copy of the library in another folder, the old state still updates and reads correctly.
+  - On Windows, after `SetLibrary` changes to a copy of the library in another folder, the old state still updates and reads correctly. Elsewhere, `SetLibrary` asks for a restart, and the old state still works.
 - [ ] **Step 2:** Run (expect FAILED). Implement names and pairs as in the spec: ask the library for both orders, then for the shared quality names, and remember each number by library and name. Keep choosing the pair and values separate from calling `AbstractState_update`, so that the choice can be tested with a replaced lookup. `s["Phase"]` uses `AbstractState_phase` and a table of the `phases` values in `DataStructures.h`. Run (expect PASSED), and commit.
 
 ### Task 12: Fractions and phase

@@ -6,7 +6,7 @@ args = Rest[$ScriptCommandLine];
 If[Length[args] =!= 1, Print["Usage: TestPaths.wls <library>"]; Exit[2]];
 lib = ExpandFileName[First[args]];
 kernel = FileNameJoin[{DirectoryName[$InputFileName], "..", "CoolProp", "Kernel"}];
-expected = 28;
+expected = 31;
 
 passed = 0; run = 0;
 SetAttributes[test, HoldRest];
@@ -27,7 +27,12 @@ test["the test's settings file is in use, not the user's", StringStartsQ[$cpSett
 test["the default folders are full paths", $cpFolders =!= {} && AllTrue[$cpFolders, ExpandFileName[#] === # &]];
 
 name = FileNameTake[lib];
-copy[folder_] := With[{d = CreateDirectory[FileNameJoin[{temp, folder}]]}, CopyFile[lib, FileNameJoin[{d, First[$cpFileNames]}]]];
+(* Only Windows can open several copies in one kernel, so the others get links to one file.  Each link is made in
+   a folder with a plain name, which is then renamed. *)
+windowsQ = $OperatingSystem === "Windows";
+realCopy[folder_] := With[{d = CreateDirectory[FileNameJoin[{temp, folder}]]}, CopyFile[lib, FileNameJoin[{d, First[$cpFileNames]}]]];
+copy[folder_] := If[windowsQ, realCopy[folder], With[{d = CreateDirectory[FileNameJoin[{temp, "new link"}]], final = FileNameJoin[{temp, folder}]},
+  RunProcess[{"ln", "-s", lib, FileNameJoin[{d, First[$cpFileNames]}]}]; RenameDirectory[d, final]; FileNameJoin[{final, First[$cpFileNames]}]]];
 saved = copy["saved"]; variable = copy["variable"]; default = copy["default"]; accented = copy["M\[UDoubleDot]ller test"]; other = copy["\:03b1\:6c34"];
 empty = CreateDirectory[FileNameJoin[{temp, "empty"}]];
 missing = FileNameJoin[{temp, "no", "such.dll"}];
@@ -79,11 +84,22 @@ test["the next save repairs them", cpSave[saved] && found[saved]];
 $cpSettings = FileNameJoin[{saved, "Settings.json"}];  (* a file where the folder should be *)
 test["a save that fails returns False, with no message", Check[cpSave[saved], "message"] === False];
 
-(* Two copies in one kernel must not share anything.  If they do, SetLibrary doesn't really change the
-   library, and the kernel can crash when it closes. *)
+(* A second library.  On Windows it is separate from the first.  Elsewhere they would share data, so it is refused. *)
+$cpSettings = FileNameJoin[{temp, "last", "Settings.json"}]; setVariable[None];
 enthalpy[path_] := cpSafe[First[cpCall[path, "PropsSI", "Hmass", "T", 300, "Q", 0, "R134a"]]];
-before = enthalpy /@ {saved, default};
-test["two copies give the same result", MatchQ[before, {_Real, _Real}] && Equal @@ before];
-test["a reference state set in one copy doesn't change the other", cpSafe[First[cpCall[saved, "set_reference_stateS", "R134a", "NBP"]]] === 1 &&
-  With[{after = enthalpy /@ {saved, default}}, MatchQ[after, {_Real, _Real}] && Abs[First[after] - First[before]] > 1000 && Last[after] === Last[before]]];
+second = realCopy["second"];
+If[windowsQ,
+  before = enthalpy /@ {second, default};
+  test["two libraries give the same result", MatchQ[before, {_Real, _Real}] && Equal @@ before];
+  test["a reference state set in one library doesn't change the other", cpSafe[First[cpCall[second, "set_reference_stateS", "R134a", "NBP"]]] === 1 &&
+    With[{after = enthalpy /@ {second, default}}, MatchQ[after, {_Real, _Real}] && Abs[First[after] - First[before]] > 1000 && Last[after] === Last[before]]],
+  test["a second library needs a restart", cpCheckLibrary[second] === {"cprestart", second} && Quiet[enthalpy[second]] === $Failed];
+  test["the first library still works, also through a link", MatchQ[enthalpy /@ {lib, default}, {x_Real, x_Real}]]];
+Block[{cpBlocked = (# === second &)},
+  test["a library that must wait for a restart is recognized without opening it", cpCheckLibrary[second] === {"cprestart", second}];
+  $cpFolders = DirectoryName /@ {second, default};
+  test["the search stops at a library that needs a restart", found[None, {{"cprestart", second}}]];
+  $cpFolders = DirectoryName /@ {default, second};
+  test["after a library that is too old, only that is reported", Block[{CoolProp`CoolPropPaths`Private`$oldest = {99, 0, 0}},
+    With[{r = cpLocate[]}, r["Library"] === None && r["Problems"][[All, 1 ;; 2]] === {{"cpold", default}}]]]];
 finish[];

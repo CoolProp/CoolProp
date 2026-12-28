@@ -21,6 +21,7 @@ cpSafe::usage = "cpSafe[expr] evaluates expr. It returns $Failed if a call in it
 cpError::usage = "cpError[code, text] is an error reported by CoolProp.";
 cpTag::usage = "cpTag is the tag that calls throw with when they fail.";
 cpFunction::usage = "cpFunction[library, name] loads a function, or returns the one already loaded.";
+cpBlocked::usage = "cpBlocked[library] is True if the library can't be opened, because this kernel already has a different CoolProp library open. It is always False on Windows.";
 $cpSignatures::usage = "$cpSignatures gives the return and argument types of each CoolProp function.";
 Begin["`Private`"];
 
@@ -69,25 +70,37 @@ $longBytes = If[$OperatingSystem === "Windows", 4, 8];
 cpFunction[library_, name_] := Module[{sig, f},
   sig = Lookup[$cpSignatures, name, Message[cpCall::nofun, name, library]; stop[]];
   If[! StringQ[library] || ! FileExistsQ[library], Message[cpCall::nolib, library]; stop[]];
+  If[cpBlocked[library], Message[cpCall::nofun, name, library]; stop[]];
   f = Quiet[load[library, name, Lookup[$types, Rest[sig]] -> $types[First[sig]]]];
   If[Head[f] =!= ForeignFunction, Message[cpCall::nofun, name, library]; stop[]];
+  If[$opened === None, $opened = library];
   cpFunction[library, name] = f];
+
+(* Only one CoolProp library in a kernel, except on Windows.  Linux merges some C++ data of all the open copies,
+   whatever way they are opened, so the copy opened last does the calculations for all of them (seen on RHEL 9 with
+   CoolProp 8.2.0).  macOS is not tested, and is treated the same way.  Links to one file count as one library. *)
+$opened = None;
+cpBlocked[library_] := $OperatingSystem =!= "Windows" && StringQ[$opened] && library =!= $opened && ! sameFile[library, $opened];
+sameFile[a_, b_] := With[{ids = fileId /@ {a, b}}, FreeQ[ids, $Failed] && SameQ @@ ids];
+fileId[path_] := If[$OperatingSystem === "Unix",
+  With[{module = open[path, 6]}, If[validAddress[module], module, $Failed]],  (* 6 is RTLD_NOW with RTLD_NOLOAD: only if it is already open *)
+  With[{r = Quiet[RunProcess[{"/usr/bin/stat", "-L", "-f", "%d:%i", path}]]}, If[AssociationQ[r] && r["ExitCode"] === 0, StringTrim[r["StandardOutput"]], $Failed]]];
+open[path_, flags_] := linux["dlopen", {$types["s"], "CInt"}][put["s", path, {1, "dlopen"}], flags];
 
 (* ForeignFunctionLoad opens a library badly in two cases, so the system's own loader opens it instead,
    and ForeignFunctionLoad gets the address of the function:
      Windows  a path with a letter outside ASCII, as in a user name, can't be opened (tested on Wolfram 15).
      Linux    every path.  Wolfram shares each library's symbols with the next ones, so a second CoolProp
-              would run the first one's code and data, and crash the kernel when it closes.  It also can't
+              would run the first one's code, and crash the kernel when it closes.  It also can't
               open a path with a letter outside ASCII.  (Both seen on Wolfram 14.2.) *)
 load[library_, name_, type_] := Switch[$OperatingSystem,
   "Windows" /; Max[ToCharacterCode[library]] > 127, loadAt[
     windows["LoadLibraryW", {"RawPointer"::["UnsignedInteger16"]}][utf16[library]], windows["GetProcAddress", {"OpaqueRawPointer", $types["s"]}], name, type],
-  "Unix", loadAt[
-    linux["dlopen", {$types["s"], "CInt"}][put["s", library, {1, name}], $private], linux["dlsym", {"OpaqueRawPointer", $types["s"]}], name, type],
+  "Unix", loadAt[  (* 2 is RTLD_NOW, without RTLD_GLOBAL *)
+    open[library, 2], linux["dlsym", {"OpaqueRawPointer", $types["s"]}], name, type],
   _, ForeignFunctionLoad[library, name, type]];
 loadAt[module_, find_, name_, type_] := If[! validAddress[module], $Failed,
   With[{address = find[module, put["s", name, {1, name}]]}, If[validAddress[address], ForeignFunctionLoad[address, type], $Failed]]];
-$private = 2;  (* RTLD_NOW, without RTLD_GLOBAL *)
 validAddress[p_] := Head[p] === OpaqueRawPointer && First[p] > 0;
 windows[name_, types_] := windows[name, types] = ForeignFunctionLoad[
   FileNameJoin[{Environment["SystemRoot"], "System32", "kernel32.dll"}], name, types -> "OpaqueRawPointer"];
