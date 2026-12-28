@@ -290,7 +290,7 @@ Message texts are defined on `General`, and issued with `Message` on the functio
 
 ### Task 6: Units
 
-**Files:** Create `CoolProp/Kernel/CoolPropUnits.wl`, `Tests/TestUnits.wls`. Modify `CoolProp/Kernel/CoolProp.wl`.
+**Files:** Create `CoolProp/Kernel/CoolPropUnits.wl`, `CoolProp/Kernel/CoolPropUnitNames.wl`, `Tests/TestUnits.wls`. Modify `CoolProp/Kernel/CoolProp.wl`.
 
 **Produces:** `cpUnit[library, parameter]`, a Wolfram unit or `None` if dimensionless; `cpHAUnit[name]`; `cpIn[values, units]`, returning `{plain SI numbers, True if units were used}`; and `cpOut[number, unit, used]`.
 
@@ -302,6 +302,7 @@ Message texts are defined on `General`, and issued with `Message` on the functio
   - `d(Hmass)/d(T)|P` with units is in J/(kg K). A second derivative divides by both units.
   - `Props1SI["Water", "Tcrit"]` is a `Quantity`; with `SuppressUnits -> True` it is a plain number.
   - Lists of quantities, and a `QuantityArray`, work. `Missing["Failed"]` stays as it is.
+  - Every unit name in the spec, such as `kPa`, is loaded by ``Needs["CoolProp`"]`` and has the right size in SI units. `°K` and `°R` equal `K` and `R`. `°C` and `°F` are refused. `DSolve` still works.
   - Every humid air name in the table of `Web/fluid_properties/HumidAir.rst` has an entry in `cpHAUnit`. `"Hda"` is per kilogram of dry air, and `"Hha"` per kilogram of humid air; both are J/kg.
 - [ ] **Step 2:** Run it. Expected: FAILED.
 - [ ] **Step 3:** Implement. Build each unit once. In the library's texts, `-` alone means dimensionless, but in `Pa-s` and `C-m` it means multiplication. Convert temperatures with `UnitConvert[..., "Kelvins"]`, after refusing difference units.
@@ -427,7 +428,7 @@ Lists follow the rules in Task 5.
 
 ### Task 14: Pull request 2
 
-- [ ] Add states to `Cases.wl` and `README.md`. Say that `t = s` isn't a copy, and that each parallel kernel needs its own states. Repeat Task 7 steps 2, 3, and 5, and all of Task 9, on branch `wolfram/ffi-paclet-2` from the updated `upstream/master`.
+- [ ] Add states to `Cases.wl` and `README.md`. Say that `copy = water` isn't a copy, and that each parallel kernel needs its own states. Repeat Task 7 steps 2, 3, and 5, and all of Task 9, on branch `wolfram/ffi-paclet-2` from the updated `upstream/master`.
 
 ---
 
@@ -446,7 +447,7 @@ The Documentation section of the spec has the list of pages, and matches each on
 - [ ] **Step 1:** Make the other pages. Calculate every example's output from the real function.
 - [ ] **Step 2:** Make the palette, with the groups of the guide, and buttons for the overview and guide. Add `{"FrontEnd"}` to `PacletInfo.wl`. Test each button in a new notebook: it must paste a call that runs once its placeholders are filled in.
 - [ ] **Step 3:** Make `ForDevelopers.nb` (load from a local copy, test, and unload), and update `Installation.nb` for the help pages. Repeat Task 8 step 2. Leave no saved outputs that show a local path. Write `Tests/README.md`.
-- [ ] **Step 4:** Run the skill's link check. Expected: no broken links, and no links to a misspelled paclet name. Search the notebooks for `XXXX` and for Jeff's user name. Expected: none. Compare the function pages with ``Names["CoolProp`*"]``. Expected: one page for each name, except `SuppressUnits`.
+- [ ] **Step 4:** Run the skill's link check. Expected: no broken links, and no links to a misspelled paclet name. Search the notebooks for `XXXX` and for Jeff's user name. Expected: none. Compare the function pages with ``Names["CoolProp`*"]``. Expected: one page for each name, except `SuppressUnits`. The Units tutorial has a table of every name in ``Names["CoolProp`CoolPropUnitNames`*"]``. Examples use `water` for a state and not `s`, which is seconds.
 - [ ] **Step 5:** Build and run `check_paclet.py`. Expected: exit 0. Jeff tests the installation on Windows and RHEL 9.
 
 ### Task 17: Pull request 3

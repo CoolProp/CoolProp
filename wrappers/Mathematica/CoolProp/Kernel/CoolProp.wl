@@ -115,7 +115,9 @@ numbers[x_] := With[{v = Developer`ToPackedArray[N[x]]}, If[Developer`PackedArra
 (* withUnits[f, values, names, unitOf, output] gives f[values as plain numbers], with the unit of the output if the
    values had units.  Nothing is looked up for plain numbers. *)
 withUnits[f_, values_, names_, unitOf_, output_] := If[! cpHasUnits[values], f[values],
-  Module[{in = cpIn[values, unitOf /@ names, names], r},
+  Module[{in, r},
+    Scan[If[! cpHasUnits[{#}], aligned[#]] &, values];  (* so that 25 x is reported as not a number, and not as one without a unit *)
+    in = cpIn[values, unitOf /@ names, names];
     If[StringQ[First[in]], fail @@ in];
     r = f[First[in]];
     If[output === None || ! Last[in], r, cpOut[r, unitOf[output], True]]]];
@@ -217,3 +219,6 @@ SetReferenceState[a___] := Null /; (If[Length[{a}] === 1, Message[SetReferenceSt
 
 End[];
 EndPackage[];
+
+(* Unit names, such as kPa, for the user.  They load last, so that none of the code above can use one by mistake. *)
+Needs["CoolProp`CoolPropUnitNames`"];

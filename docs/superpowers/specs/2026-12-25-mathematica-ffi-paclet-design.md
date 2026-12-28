@@ -57,8 +57,8 @@ The current Mathematica wrapper must be compiled by each user for their own Wolf
 
 **An `AbstractState` in Wolfram**
 1. An object, plus named functions that change it. **Chosen.** Each action has its own help page and usage message.
-2. An object only, as in `s["Update", ...]`. The actions share one help page.
-3. Functions only, as in `ASkeyedOutput[s, "Dmass"]`. This is the wordiest.
+2. An object only, as in `water["Update", ...]`. The actions share one help page.
+3. Functions only, as in `ASkeyedOutput[water, "Dmass"]`. This is the wordiest.
 
 ## Structure
 
@@ -70,6 +70,7 @@ The paclet goes in `wrappers/Mathematica/CoolProp`, with `Tests` beside it so th
 | `Kernel/CoolPropFFI.wl` | The only file that touches memory or the library |
 | `Kernel/CoolPropPaths.wl` | Finds the library, and keeps saved choices |
 | `Kernel/CoolPropUnits.wl` | `Quantity` in and out |
+| `Kernel/CoolPropUnitNames.wl` | Unit names, such as `kPa` |
 
 Wolfram still marks FFI as experimental. Keeping every FFI call in one private file means that a change in Wolfram needs a fix in one place. The public functions take and return only ordinary Wolfram expressions.
 
@@ -127,21 +128,25 @@ The state functions shorten `AbstractState_` to `AS`, and the next letter is alw
 - Dimensionless inputs, such as quality, don't count as mixed.
 - `Props1SI` has no numeric input, so it returns a `Quantity` unless `SuppressUnits -> True` is given, as in RefpropLink.
 - A state follows its most recent `ASupdate`. `ASprops` follows its own inputs.
-- Units come from the library's own parameter information. `HAPropsSI` has its own table. No short unit symbols, such as `K` or `R`, are exported.
+- Units come from the library's own parameter information. `HAPropsSI` has its own table.
+- **Unit names:** RefpropLink's short names, such as `kPa`, `psi`, and `BTU`, are always loaded with the paclet, so a value can be written as `300 K` or `101.325 kPa`. Both `K` and `R` work, and so do `°K` and `°R`. The names are in their own context, ``CoolProp`CoolPropUnitNames` ``, and are not protected, so a user can give one another meaning.
+- The paclet has its own `K`. Giving a value to Wolfram's `K` puts that value in the results of `DSolve`.
+- `°C` and `°F` have no value, as in RefpropLink, because Wolfram takes 25 times 1 °C as 6853.75 K. Their usage messages show `Quantity[25, "DegreesCelsius"]`.
+- `μP` is the micropoise. RefpropLink calls it `μcP`, which reads as a millionth of a centipoise.
 
 ## States
 
 ```wolfram
-s = AbstractState["HEOS", "Water"];
-ASupdate[s, "T" -> 300, "P" -> 101325];
-s["Dmass"]                                   (* 996.557 *)
-ASupdate[s, "PT_INPUTS", 101325, 300];       (* the same *)
-ASprops[s, "T" -> 300, "P" -> 101325, "Dmass"]   (* 996.557, in one step *)
+water = AbstractState["HEOS", "Water"];
+ASupdate[water, "T" -> 300, "P" -> 101325];
+water["Dmass"]                                   (* 996.557 *)
+ASupdate[water, "PT_INPUTS", 101325, 300];       (* the same *)
+ASprops[water, "T" -> 300, "P" -> 101325, "Dmass"]   (* 996.557, in one step *)
 ```
 
-- As in the Mathcad wrapper, `ASupdate` takes one input pair, sets the state, and returns the state itself, not a property. `ASprops` takes an input pair and returns values. `s["Dmass"]` reads the current state, like Mathcad's `AS_get`.
+- As in the Mathcad wrapper, `ASupdate` takes one input pair, sets the state, and returns the state itself, not a property. `ASprops` takes an input pair and returns values. `water["Dmass"]` reads the current state, like Mathcad's `AS_get`.
 - The object hides CoolProp's integer handle, and frees it after the last use. `ASfree` frees it at once. `ASlist` lists the live ones.
-- `t = s` is a second name for the same state, not a copy. The help page says so.
+- `copy = water` is a second name for the same state, not a copy. The help page says so.
 - After a failed update, reading the state gives a message and `$Failed` until an update succeeds. The library itself can return numbers there, with no error: in 8.1.0, a failed update with an enthalpy of 1.*^9 J/kg left a density of 0.073 kg/m^3 to be read. An update that is aborted counts as failed.
 - A state from an earlier session, or one that was freed, gives a clear message.
 - In a notebook, a state is shown as a summary box with its backend, fluids, and status. Drawing the box never calls the library.
@@ -151,10 +156,10 @@ ASprops[s, "T" -> 300, "P" -> 101325, "Dmass"]   (* 996.557, in one step *)
 **`ASprops`**
 
 ```wolfram
-ASprops[s, "T" -> 300, "P" -> 101325, "Dmass"]                       (* 996.557 *)
-ASprops[s, "T" -> {300, 310}, "P" -> 101325, "Dmass"]                (* {996.557, 993.384} *)
-ASprops[s, "T" -> {300, 310}, "P" -> 101325, {"Hmass", "Smass"}]     (* one row for each point *)
-ASprops[s, "T" -> {300}, "P" -> {101325}, {"Hmass", "Smass"}]        (* {{h, s}} *)
+ASprops[water, "T" -> 300, "P" -> 101325, "Dmass"]                       (* 996.557 *)
+ASprops[water, "T" -> {300, 310}, "P" -> 101325, "Dmass"]                (* {996.557, 993.384} *)
+ASprops[water, "T" -> {300, 310}, "P" -> 101325, {"Hmass", "Smass"}]     (* one row for each point *)
+ASprops[water, "T" -> {300}, "P" -> {101325}, {"Hmass", "Smass"}]        (* {{h, s}} *)
 ```
 
 - **Plain inputs** give one property. A list of outputs with plain inputs gives a message that suggests lists of one point.
@@ -325,4 +330,4 @@ Not yet tested: the full function table with release 8.1.0, Linux, macOS, Wolfra
 
 ## Left to the implementer
 
-Internal function names, the layout of the unit table, message wording, and how `s["Phase"]` turns the phase into text.
+Internal function names, the layout of the unit table, message wording, and how `water["Phase"]` turns the phase into text.
