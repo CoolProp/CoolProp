@@ -265,11 +265,13 @@ It follows the unreleased RefpropLink 2.0.0 (branch `wolfram/FFI-Refactor` of RE
 | `ForDevelopers.nb` | `ForDevelopers.nb` | Working from a local copy, and testing changes |
 | `README.md`, `Tests/README.md` | The same | |
 
+- Every page starts from the template that Wolfram's Documentation Tools use for a new Symbol, Guide, or Tech Note page, and keeps its stylesheet, styles, and section order. So the pages look like Wolfram's own, and can be edited with the Documentation Tools palette.
+- The guide and the pages of the functions in PR 1 come with PR 1, for the testers. PR 2 adds the pages of the state functions, and PR 3 the tutorials.
 - Each function page has usage, details, options, Basic Examples, Scope, Possible Issues, related functions, the guide, and the tutorials. Pages also have Applications where there is something to show. Empty template sections are removed.
 - Mathcad users get a short table in `AbstractStates` that matches the `AS_` functions there to the ones here.
 - `SuppressUnits` is described on the pages that use it, and in the Units tutorial.
 - Notes use RefpropLink's colors.
-- Jeff approves the text in one Markdown file first, then the look of one page, before the rest is made.
+- For each set of pages, Jeff approves the text in one Markdown file first, then the look of one page, before the rest is made.
 
 ## Review plan
 
@@ -279,9 +281,9 @@ It follows the unreleased RefpropLink 2.0.0 (branch `wolfram/FFI-Refactor` of RE
 
 | PR | Contents |
 |---|---|
-| 1 | Calling layer, library search, properties, units, tests, build script, `Installation.nb`, and a short README |
-| 2 | `AbstractState` |
-| 3 | Help pages, palette, and `ForDevelopers.nb` |
+| 1 | Calling layer, library search, properties, units, tests, build script, guide, 10 function pages, `Installation.nb`, and a short README |
+| 2 | `AbstractState`, with its function pages |
+| 3 | Tutorials, palette, and `ForDevelopers.nb` |
 | 4 | Old wrapper removal, and the new web page |
 
 Testers build each PR with `Installation.nb`. Each PR shows the Python results beside the paclet's results, for reviewers without Mathematica. Only Jeff's approval is needed to merge. Jeff gets agreement and test results from the other maintainers and from wrapper users. Jeff also approves every post and push first.

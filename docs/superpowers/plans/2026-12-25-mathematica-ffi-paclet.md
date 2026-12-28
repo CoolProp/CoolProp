@@ -46,8 +46,9 @@ All paths are under `wrappers/Mathematica/`.
 | `CoolProp/Kernel/CoolProp.wl` | 4, 5, 10 to 13 |
 | `CoolProp/Kernel/CoolPropUnits.wl` | 6 |
 | `CoolProp/BuildPaclet.wls`, `CoolProp/.gitignore`, `README.md` | 7 |
+| `CoolProp/Documentation/` | 7b, 14, 15, 16 |
 | `CoolProp/Installation.nb` | 8 |
-| `CoolProp/ForDevelopers.nb`, `CoolProp/Documentation/`, `CoolProp/FrontEnd/Palettes/CoolProp.nb` | 15, 16 |
+| `CoolProp/ForDevelopers.nb`, `CoolProp/FrontEnd/Palettes/CoolProp.nb` | 15, 16 |
 | `Tests/Reference.py`, `Tests/TestFFI.wls`, `Tests/TestPaths.wls`, `Tests/TestCalls.wls`, `Tests/TestUnits.wls`, `Tests/TestStates.wls` | 1 to 6, 10 to 13 |
 | `Tests/{Record.wls,Compare.wl,Compare.wls,CompareTest.wls,Project.wl,Cases.wl,Approved.wl}` | 7 |
 
@@ -321,6 +322,20 @@ Message texts are defined on `General`, and issued with `Message` on the functio
 - [ ] **Step 4:** Write `README.md`, 150 lines at most: what it is, how to install the library and paclet, that CoolProp before 8.1.0 needs the compiled wrapper from its own version, five examples with real output, how errors and warnings appear, how to run the tests, and what hasn't been tested (13.3, macOS, and Linux on ARM). Say that reference states apply to the whole kernel, that a crash in the library ends the kernel, and that CoolProp and RefpropLink must not be loaded in the same kernel.
 - [ ] **Step 5:** Commit. Run every test again on RHEL 9. Expected: PASSED.
 
+### Task 7b: Guide and function pages
+
+Jeff added this on 2026-12-28, so that testers have help for the functions in PR 1. The tutorials and palette stay in PR 3. PR 2 adds the pages of its own functions.
+
+**Files:** Create `CoolProp/Documentation/English/Guides/CoolProp.nb`, and `CoolProp/Documentation/English/ReferencePages/Symbols/<name>.nb` for `PropsSI`, `Props1SI`, `HAPropsSI`, `PhaseSI`, `GetGlobalParamString`, `GetParameterInformation`, `GetFluidParamString`, `cpUnits`, `SetReferenceState`, and `SetLibrary`. Modify `CoolProp/PacletInfo.wl`.
+
+**Templates:** Every page starts from the template that Wolfram's Documentation Tools use for a new page, in `AddOns/Applications/DocumentationTools/FrontEnd/TextResources` of the Wolfram installation: `FunctionBaseTemplateExt.nb` for symbols, `GuideBaseTemplateExt.nb` for guides, and `TechNoteBaseTemplateExt.nb` for tutorials. A page keeps the template's stylesheet, cell styles, section order, and metadata, with the paclet's name set, so that Jeff can edit it with the Documentation Tools palette. Don't invent styles or sections.
+
+- [ ] **Step 1:** Write the text of the guide and the 10 pages in one Markdown file, `Documentation-draft.md`, which isn't committed. Calculate each output with the real function. **Pause: Jeff approves the text.**
+- [ ] **Step 2:** Make the guide and the `PropsSI` page from the templates. Add `{"Documentation", "Language" -> "English", "MainPage" -> "Guides/CoolProp"}` to `PacletInfo.wl`, and build. Open both with the Documentation Tools palette, and check that it accepts them as pages of this paclet. **Pause: Jeff approves the look.**
+- [ ] **Step 3:** Make the other pages. Remove empty template sections and `XXXX` placeholders. `SuppressUnits` is described on the `Props1SI` page, and the table of unit names is on the `cpUnits` page until the Units tutorial exists. No page links to a page that doesn't exist yet.
+- [ ] **Step 4:** Compare the pages with ``Names["CoolProp`*"]``. Expected: one page for each name, except `SuppressUnits`. Run the skill's link check. Expected: no broken links. Search for `XXXX` and Jeff's user name. Expected: none. Build and run `check_paclet.py`. Expected: exit 0 for both.
+- [ ] **Step 5:** Add the help pages to `README.md`, and commit. Make a PDF of each page for reviewers without Mathematica.
+
 ### Task 8: Installation notebook for testers
 
 **Files:** Create `CoolProp/Installation.nb`.
@@ -429,23 +444,24 @@ Lists follow the rules in Task 5.
 
 ### Task 14: Pull request 2
 
+- [ ] Make a page for each of the eight state functions, and add them to the guide, as in Task 7b. Jeff approves the text first. The `AbstractState` page carries the warning about RefpropLink.
 - [ ] Check that a failed state call also saves its text for `GetGlobalParamString["errstring"]`, and a warning for `"warnstring"`. Add states to `Cases.wl` and `README.md`. Say that `copy = water` isn't a copy, and that each parallel kernel needs its own states. Repeat Task 7 steps 2, 3, and 5, and all of Task 9, on branch `wolfram/ffi-paclet-2` from the updated `upstream/master`.
 
 ---
 
-## PR 3: help pages and palette
+## PR 3: tutorials and palette
 
 The Documentation section of the spec has the list of pages, and matches each one to its RefpropLink page.
 
 ### Task 15: Text, and one trial page
 
-- [ ] **Step 1:** Make new pages from Wolfram's own templates, not by copying RefpropLink's notebooks, which still have empty template sections. Read the note colors from RefpropLink's pages (branch `wolfram/FFI-Refactor`), and use the same ones.
-- [ ] **Step 2:** Write all page text in one Markdown file, `Documentation-draft.md`, which isn't committed: 8 tutorials, the guide, and 18 function pages. `CoolPropImplementation` includes a state in `FindRoot` and `NDSolve`, with a comparison to `PropsSI`; a grid of points with `ASprops`; separate states in `ParallelTable`; and why CoolProp and RefpropLink can't share a kernel. The installation tutorial, the guide, and the `AbstractState` page carry the same warning. `AbstractStates` includes the table for Mathcad users. **Pause: Jeff approves the text.**
-- [ ] **Step 3:** Make the `PropsSI` page and `CoolPropOverview`. Add `{"Documentation", "Language" -> "English", "MainPage" -> "Tutorials/CoolPropOverview"}` to `PacletInfo.wl`, and build. **Pause: Jeff approves the look.**
+- [ ] **Step 1:** Make the tutorials from Wolfram's Tech Note template (see Task 7b), not by copying RefpropLink's notebooks, which still have empty template sections. Read the note colors from RefpropLink's pages (branch `wolfram/FFI-Refactor`), and use the same ones.
+- [ ] **Step 2:** Write all page text in one Markdown file, `Documentation-draft.md`, which isn't committed: 8 tutorials. `CoolPropImplementation` includes a state in `FindRoot` and `NDSolve`, with a comparison to `PropsSI`; a grid of points with `ASprops`; separate states in `ParallelTable`; and why CoolProp and RefpropLink can't share a kernel. The installation tutorial carries the same warning as the guide and the `AbstractState` page. `AbstractStates` includes the table for Mathcad users. **Pause: Jeff approves the text.**
+- [ ] **Step 3:** Make `CoolPropOverview`. Change `"MainPage"` to `"Tutorials/CoolPropOverview"` in `PacletInfo.wl`, and build. **Pause: Jeff approves the look.**
 
 ### Task 16: The remaining pages, palette, and developer notebook
 
-- [ ] **Step 1:** Make the other pages. Calculate every example's output from the real function.
+- [ ] **Step 1:** Make the other tutorials, and link them from the function pages and the guide. Move the table of unit names from the `cpUnits` page to the Units tutorial. Calculate every example's output from the real function.
 - [ ] **Step 2:** Make the palette, with the groups of the guide, and buttons for the overview and guide. Add `{"FrontEnd"}` to `PacletInfo.wl`. Test each button in a new notebook: it must paste a call that runs once its placeholders are filled in.
 - [ ] **Step 3:** Make `ForDevelopers.nb` (load from a local copy, test, and unload), and update `Installation.nb` for the help pages. Repeat Task 8 step 2. Leave no saved outputs that show a local path. Write `Tests/README.md`.
 - [ ] **Step 4:** Run the skill's link check. Expected: no broken links, and no links to a misspelled paclet name. Search the notebooks for `XXXX` and for Jeff's user name. Expected: none. Compare the function pages with ``Names["CoolProp`*"]``. Expected: one page for each name, except `SuppressUnits`. The Units tutorial has a table of every name in ``Names["CoolProp`CoolPropUnitNames`*"]``. Examples use `water` for a state and not `s`, which is seconds.
