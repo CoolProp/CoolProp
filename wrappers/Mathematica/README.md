@@ -29,7 +29,19 @@ On older Linux systems, a library that was built on a newer one doesn't load. Th
 
 ## Build and install the paclet
 
-Download or clone this repository, and evaluate this in a notebook, with the path of your copy, such as `C:/Users/me/CoolProp/...` or `/home/me/CoolProp/...`:
+1. Download or clone this repository. To test a pull request, use its branch: choose the branch on GitHub, and then **Code > Download ZIP**. Unpack the file.
+2. Install the CoolProp library, as described above.
+3. Open `wrappers/Mathematica/CoolProp/Installation.nb` in Mathematica, and evaluate its cells one at a time, from top to bottom. It checks for the library, removes any earlier version of the paclet, builds the new one, installs it, and calculates an example.
+
+This needs the Mathematica or Wolfram desktop program, because the help pages can't be built without it.
+
+### Report what you found
+
+Reports from testers are welcome in the [issues](https://github.com/CoolProp/CoolProp/issues), or on the pull request, also if everything worked. Please include the operating system, and the versions of Wolfram, the paclet, and the CoolProp library. The last cell of `Installation.nb` shows all of them. It also shows the folder where the paclet is installed, so remove your user name from that.
+
+### Without the notebook
+
+Evaluate this in any notebook, with the path of your copy, such as `C:/Users/me/CoolProp/...` or `/home/me/CoolProp/...`:
 
 ```wolfram
 folder = "/path/to/CoolProp/wrappers/Mathematica/CoolProp";
