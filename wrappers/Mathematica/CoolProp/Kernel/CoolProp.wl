@@ -123,7 +123,7 @@ automatic[] := Module[{wait = SelectFirst[cpLocate[]["Problems"], First[#] === "
 
 (* Shows which library was found, or a message that says how to get one *)
 welcome[] := With[{path = run[SetLibrary, lib[]]}, If[StringQ[path],
-  Print[Framed["CoolProp library version " <> GetGlobalParamString["version"] <> "\n" <> path, Background -> LightGreen, FrameStyle -> None]]]];
+  Print[Framed["Found CoolProp library version " <> GetGlobalParamString["version"] <> "\n" <> path, Background -> LightGreen, FrameStyle -> None]]]];
 
 (* Arguments *)
 
