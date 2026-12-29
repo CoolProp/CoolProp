@@ -76,7 +76,7 @@ Wolfram still marks FFI as experimental. Keeping every FFI call in one private f
 
 **Speed and memory**
 - State calls reuse one error-code buffer and one text buffer for the whole session, and warning checks reuse another. Making new buffers for each call takes about seven times as long.
-- The buffers are cleared before each call. The call and the reading of its buffers can't be interrupted by an abort or by a `Dynamic` update, so one call never sees another's error. Freeing a state happens at times Wolfram chooses, so it uses its own buffers.
+- The buffers are cleared before each call. The call and the reading of its buffers can't be interrupted by an abort or by a `Dynamic` update, so one call never sees another's error. The high-level functions are protected in the same way, from before the call until its error or warning has been read. Without that, a call from a scheduled task or a `Dynamic` can start in the middle of another, which then returns the wrong number with no message. Freeing a state happens at times Wolfram chooses, so it uses its own buffers.
 - Lists go to the library as whole `Real64` arrays. They are checked for infinity and other bad values all at once, not one number at a time.
 
 ## Finding the library
@@ -131,7 +131,7 @@ The state functions shorten `AbstractState_` to `AS`, and the next letter is alw
 - A state follows its most recent `ASupdate`. `ASprops` follows its own inputs.
 - Units come from the library's own parameter information. `HAPropsSI` has its own table.
 - **Unit names:** Short names, such as `kPa`, `psi`, and `BTU`, are always loaded with the paclet, so a value can be written as `300 K` or `101.325 kPa`. Both `K` and `R` work, and so do `°K` and `°R`. The names are in their own context, ``CoolProp`CoolPropUnitNames` ``, and are not protected, so a user can give one another meaning.
-- `K` is Wolfram's own symbol, with rules for when it is multiplied, divided, or raised to a power. A value would appear in the results of `DSolve`, which uses `K[1]`, and a second `K` in the paclet's context would be shown in red in a notebook. The other names are in no other context.
+- `K` is Wolfram's own symbol, with rules for when it is multiplied, divided, or raised to a negative power. A positive power, such as `K^2`, is left alone, because it is more likely a variable. A value would appear in the results of `DSolve`, which uses `K[1]`, and a second `K` in the paclet's context would be shown in red in a notebook. The other names are in no other context.
 - `°C` and `°F` are not defined, because Wolfram takes 25 times 1 °C as 6853.75 K. The help pages show `Quantity[25, "DegreesCelsius"]`.
 - `μP` is the micropoise.
 - **`cpUnits`** lets users convert values themselves, for example around `FindRoot` or `Plot`. It works on numbers, lists, and tables.
@@ -234,13 +234,13 @@ Every argument is checked before the library is called. Section 5 of the handoff
 - Every public function has a case, including bad input.
 - Units are compared with what the library reports.
 - The comparison tool is itself tested by changing one value at a time.
-- Tests run with release 8.1.0 only, on Windows and RHEL 9.
+- Tests run with release 8.1.0 on Windows, and 8.2.0 on RHEL 9.
 
 ## Building and beta testing
 
 - CI doesn't build or test the paclet for now, and there is no nightly paclet. The free Wolfram Engine license can't be used on GitHub's own runners, because it is tied to a machine.
 - Beta testers download the repository, or the branch of a pull request, and build and install the paclet themselves with `Installation.nb`. So that notebook is in PR 1. This needs the Mathematica or Wolfram desktop program, not only the engine.
-- `Installation.nb` removes any earlier CoolProp paclet, checks for the CoolProp library, builds, installs, and runs one example. It stops with a message if RefpropLink is loaded.
+- `Installation.nb` checks the computer, builds the paclet, removes any earlier one, installs the new one, and runs one example. The earlier paclet is removed only after a build that worked. The check is in `CheckComputer.wls`, which stops with a message if there is no usable library, or if RefpropLink is loaded.
 - The version is `0.9.1`, `0.9.2`, and `0.9.3` in the first three PRs, and `1.0.0` in the last, so a tester's report shows what was tested.
 - Paclets are always built by the user. No built paclet is published, for testers or with a release.
 - Wolfram 13.3 isn't tested here, unless an outside tester has it. Wolfram's container for it needs a license, so it isn't used.
@@ -262,7 +262,7 @@ It follows the unreleased RefpropLink 2.0.0 (branch `wolfram/FFI-Refactor` of RE
 | `Guides/RefpropLink` | `Guides/CoolProp` | Every function, in the groups under Public functions |
 | `ReferencePages/Symbols/*` | The same | One page for each public function, 18 in all |
 | `FrontEnd/Palettes/RefpropLink.nb` | `FrontEnd/Palettes/CoolProp.nb` | Buttons that paste each function, and open the help |
-| `Installation.nb` | `Installation.nb` | Uninstall, build, install, and check |
+| `Installation.nb` | `Installation.nb`, `CheckComputer.wls` | Check, build, uninstall, and install |
 | `ForDevelopers.nb` | `ForDevelopers.nb` | Working from a local copy, and testing changes |
 | `README.md`, `Tests/README.md` | The same | |
 
