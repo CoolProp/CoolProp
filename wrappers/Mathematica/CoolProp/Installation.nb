@@ -5,17 +5,6 @@
 
 (* CreatedBy='Wolfram 13.3' *)
 
-(*CacheID: 234*)
-(* Internal cache information:
-NotebookFileLineBreakTest
-NotebookFileLineBreakTest
-NotebookDataPosition[       154,          7]
-NotebookDataLength[     12360,        314]
-NotebookOptionsPosition[      9109,        258]
-NotebookOutlinePosition[      9525,        275]
-CellTagsIndexPosition[      9482,        272]
-WindowFrame->Normal*)
-
 (* Beginning of Notebook Content *)
 Notebook[{
 
@@ -24,59 +13,99 @@ Cell["CoolProp Installation", "Title",ExpressionUUID->"0f99f93c-6872-3846-b69f-f
 
 Cell[TextData[{
  "This notebook builds the CoolProp paclet from this folder, installs it for \
-the current user, and checks that it works. It needs Wolfram 13.3 or later, \
-and the CoolProp shared library, version 8.1.0 or later. The paclet doesn't \
-contain the library. The file ",
+the current user, and checks that it works.  It needs Wolfram 13.3 or later, \
+and the CoolProp shared library, version 8.1.0 or later.  The paclet itself \
+doesn't contain the CoolProp library; rather, the installed CoolProp shared \
+library is located on the local machine and used there.  The file ",
  StyleBox["README.md",
   FontWeight->"Bold"],
- ", in the folder above this one, tells where to get it and where to put it."
-}], "Text",ExpressionUUID->"e8caa59d-d1b0-6a4b-b208-bf23bb3d9be1"],
+ ", in the parent folder of this one, explains where to get it and where \
+to install it."
+}], "Text",
+ CellChangeTimes->{{4.007532598690241*^9, 4.007532662597393*^9}, {
+  4.0075328609302883`*^9, 4.0075328635897636`*^9}, {4.0075351617749367`*^9, 
+  4.0075352471971016`*^9}},ExpressionUUID->"e8caa59d-d1b0-6a4b-b208-\
+bf23bb3d9be1"],
 
-Cell["\<\
-Evaluate the cells with a blue background one at a time, from top to bottom. \
-Wait for each one to finish. If one shows a message, solve that first, and \
-start again from the top.\
-\>", "Text",ExpressionUUID->"4a282b67-7f6f-1349-890c-3a572e26d74a"],
+Cell[TextData[{
+ "Evaluate the ",
+ StyleBox["blue shaded",
+  FontSlant->"Italic",
+  Background->RGBColor[0.9411764705882353, 0.9725490196078431, 1.]],
+ " cells below with <Shift><Enter>, one at a time, from top to bottom.  Wait \
+for each evaluation to finish before moving to the next cell.  If any one \
+evaluation shows a failure message, solve that first, then start again from \
+the top."
+}], "Text",
+ CellChangeTimes->{{4.0075326968579636`*^9, 4.007532869190428*^9}, {
+   4.0075336516998405`*^9, 4.0075336841651154`*^9}, {4.007534627255184*^9, 
+   4.007534689219555*^9}, 
+   4.007535136013399*^9},ExpressionUUID->"4a282b67-7f6f-1349-890c-\
+3a572e26d74a"],
 
 Cell[CellGroupData[{
 
 Cell["1. Check the Computer", "Chapter",ExpressionUUID->"09a56241-3206-f44f-bbeb-c08299eaa457"],
 
 Cell["\<\
-Start with a new kernel. This also clears the values of any other open \
+Start with a new kernel.  This also clears the values of any other open \
 notebook that uses the kernel.\
-\>", "Text",ExpressionUUID->"8434b644-1278-3040-b814-f60a957d2a48"],
+\>", "Text",
+ CellChangeTimes->{
+  4.007532874020399*^9},ExpressionUUID->"8434b644-1278-3040-b814-\
+f60a957d2a48"],
 
 Cell[BoxData[
  RowBox[{"Quit", "[", "]"}]], "Input",
- Background->RGBColor[
-  0.94, 0.97, 1],ExpressionUUID->"cf7ef756-f2c5-5d49-9300-81246f04a33f"],
+ Background->RGBColor[0.94, 0.97, 1],
+ ExpressionUUID->"cf7ef756-f2c5-5d49-9300-81246f04a33f"],
 
 Cell[TextData[{
- "Choose the CoolProp library. ",
+ "Choose the CoolProp library.  ",
  Cell[BoxData[
- "Automatic"], "InlineFormula",ExpressionUUID->
+  StyleBox["Automatic",
+   FontSize->16]], "InlineFormula",ExpressionUUID->
   "60cc58e8-9b88-7e4b-9e26-2590c263c09d"],
- " looks in the usual places. If the library is somewhere else, give its path \
-instead, such as ",
- Cell[BoxData["\<\"/home/me/lib/libCoolProp.so\"\>"], "InlineFormula",
-  ExpressionUUID->"bbd29c9d-e249-0744-be6c-c40115671c42"],
- ". The choice is remembered."
-}], "Text",ExpressionUUID->"13715c74-6675-4042-bbd5-9144b36dd36e"],
+ " looks in the usual places (see the ",
+ StyleBox["README",
+  FontWeight->"Bold"],
+ " file).  If the library is somewhere else, give its path instead, such as ",
+ Cell[BoxData[
+  StyleBox["\"\</home/me/lib/libCoolProp.so\>\"",
+   FontSize->16]], "InlineFormula",ExpressionUUID->
+  "bbd29c9d-e249-0744-be6c-c40115671c42"],
+ " or ",
+ Cell[BoxData[
+  StyleBox["\"\<C:\\\\CoolProp\\\\CoolProp.dll\>\"",
+   FontSize->16]], "InlineFormula",ExpressionUUID->
+  "9a0f226a-b766-f640-b26b-9f8ffe3a6196"],
+ ".\[LineSeparator]The choice is remembered."
+}], "Text",
+ CellChangeTimes->{
+  4.0075324242664413`*^9, 4.0075328826099224`*^9, {4.007532926287716*^9, 
+   4.0075329374139957`*^9}, {4.0075329696401405`*^9, 
+   4.0075329882467976`*^9}, {4.0075330623853207`*^9, 4.0075330665373*^9}, {
+   4.0075332269876137`*^9, 
+   4.0075332752866096`*^9}},ExpressionUUID->"13715c74-6675-4042-bbd5-\
+9144b36dd36e"],
 
 Cell[BoxData[
  RowBox[{"library", " ", "=", " ", "Automatic"}]], "Input",
- Background->RGBColor[
-  0.94, 0.97, 1],ExpressionUUID->"e3852272-1ab6-044c-96b0-b2853da1ab47"],
+ Background->RGBColor[0.94, 0.97, 1],
+ ExpressionUUID->"e3852272-1ab6-044c-96b0-b2853da1ab47"],
 
 Cell[TextData[{
- "Check that everything is there. Nothing is installed or removed yet. The \
+ "Check that everything is there.  Nothing is installed or removed yet.  The \
 result is ",
  Cell[BoxData[
- "True"], "InlineFormula",ExpressionUUID->
+  StyleBox["True",
+   FontSize->16]], "InlineFormula",ExpressionUUID->
   "86f5526c-d527-c945-a492-fe58570c2c81"],
- " when the computer is ready. Otherwise, a message tells what to do."
-}], "Text",ExpressionUUID->"82f27de5-764f-3f40-be20-b61b01abb458"],
+ " when the computer is ready.  Otherwise, a message tells what to do."
+}], "Text",
+ CellChangeTimes->{{4.0075336199879513`*^9, 
+  4.0075336247887325`*^9}},ExpressionUUID->"82f27de5-764f-3f40-be20-\
+b61b01abb458"],
 
 Cell[BoxData[
  RowBox[{"ready", " ", "=", " ", 
@@ -86,8 +115,8 @@ Cell[BoxData[
      RowBox[{
       RowBox[{"NotebookDirectory", "[", "]"}], ",", 
       " ", "\"\<CheckComputer.wls\>\""}], "}"}], "]"}], "]"}]}]], "Input",
- Background->RGBColor[
-  0.94, 0.97, 1],ExpressionUUID->"55d8c3cf-9d5a-d14c-8efd-267f3c2058bd"]
+ Background->RGBColor[0.94, 0.97, 1],
+ ExpressionUUID->"55d8c3cf-9d5a-d14c-8efd-267f3c2058bd"]
 }, Open  ]],
 
 Cell[CellGroupData[{
@@ -95,16 +124,22 @@ Cell[CellGroupData[{
 Cell["2. Remove an Earlier Version", "Chapter",ExpressionUUID->"8a6660a7-b360-2247-b1da-216324154289"],
 
 Cell[TextData[{
- "Uninstall any CoolProp paclet that is already there. The result ",
+ "Uninstall any \[OpenCurlyDoubleQuote]CoolProp\[CloseCurlyDoubleQuote] \
+paclet that is already installed.  The result ",
  Cell[BoxData[
   RowBox[{"{", "Null", "}"}]], "InlineFormula",ExpressionUUID->
   "6afabadf-9c94-6244-883c-4d1a45658d38"],
- " means that one was removed, and ",
+ " means that at least one existing \[OpenCurlyDoubleQuote]CoolProp\
+\[CloseCurlyDoubleQuote] paclet was removed, and an empty ",
  Cell[BoxData[
   RowBox[{"{", "}"}]], "InlineFormula",ExpressionUUID->
   "50109d9a-9fb5-654e-ae3a-8703ff4d11ff"],
- " that there was none."
-}], "Text",ExpressionUUID->"895dbf1d-c949-644d-af0c-1caacaccc05c"],
+ " means that no paclets of that name were found."
+}], "Text",
+ CellChangeTimes->{
+  4.0075336124668713`*^9, {4.0075337286424866`*^9, 
+   4.0075338436490707`*^9}},ExpressionUUID->"895dbf1d-c949-644d-af0c-\
+1caacaccc05c"],
 
 Cell[BoxData[
  RowBox[{"If", "[", 
@@ -112,10 +147,10 @@ Cell[BoxData[
    RowBox[{"TrueQ", "[", "ready", "]"}], ",", " ", 
    RowBox[{"PacletUninstall", " ", "/@", " ", 
     RowBox[{"PacletFind", "[", "\"\<CoolProp\>\"", "]"}]}], ",", 
-   " ", "\"\<Nothing was removed. Evaluate the check in chapter 1 \
+   " ", "\"\<Nothing was removed.  Evaluate the check in chapter 1 \
 first.\>\""}], "]"}]], "Input",
- Background->RGBColor[
-  0.94, 0.97, 1],ExpressionUUID->"bf0668a2-21f3-024b-bac0-11c6cfd6f439"]
+ Background->RGBColor[0.94, 0.97, 1],
+ ExpressionUUID->"bf0668a2-21f3-024b-bac0-11c6cfd6f439"]
 }, Open  ]],
 
 Cell[CellGroupData[{
@@ -126,9 +161,12 @@ Cell[TextData[{
  "This makes the paclet file and its help pages in a folder named ",
  StyleBox["build",
   FontWeight->"Bold"],
- ", beside this notebook. It takes about a minute. The first time, Wolfram \
-may also download some files of its own. The result is the path of the file."
-}], "Text",ExpressionUUID->"d11f1db8-c885-c041-ad21-f1a367cbd19f"],
+ ", beside this notebook.  It takes about a minute.  The first time, Wolfram \
+may also download some files of its own.  The result is the path of the file."
+}], "Text",
+ CellChangeTimes->{{4.007533602928402*^9, 
+  4.00753360713299*^9}},ExpressionUUID->"d11f1db8-c885-c041-ad21-\
+f1a367cbd19f"],
 
 Cell[BoxData[
  RowBox[{"paclet", " ", "=", " ", 
@@ -141,25 +179,30 @@ Cell[BoxData[
        RowBox[{
         RowBox[{"NotebookDirectory", "[", "]"}], ",", 
         " ", "\"\<BuildPaclet.wls\>\""}], "}"}], "]"}], "]"}], ",", 
-    " ", "\"\<Nothing was built. Evaluate the check in chapter 1 \
+    " ", "\"\<Nothing was built.  Evaluate the check in chapter 1 \
 first.\>\""}], "]"}]}]], "Input",
- Background->RGBColor[
-  0.94, 0.97, 1],ExpressionUUID->"7f02f71f-923b-0d49-b8a0-ec5fe4e9e87e"],
+ Background->RGBColor[0.94, 0.97, 1],
+ ExpressionUUID->"7f02f71f-923b-0d49-b8a0-ec5fe4e9e87e"],
 
 Cell[TextData[{
  StyleBox["NOTE:",
   FontWeight->"Bold"],
- " ",
- "If a message about ",
+ " If a message about ",
  Cell[BoxData[
- "LinkObject"], "InlineFormula",ExpressionUUID->
-  "81599a46-8be6-154c-bc9b-15f39da95369"],
- " appears, other kernels are probably using up the Wolfram license. Quit any \
-other Wolfram sessions, and build again."
+  FormBox[
+   StyleBox["LinkObject",
+    FontWeight->"Bold"], TraditionalForm]],
+  FormatType->TraditionalForm,ExpressionUUID->
+  "95031620-fac7-0e46-9347-98541345028c"],
+ " appears, other active kernels are most likely consuming the Wolfram \
+license.  Quit any other Wolfram sessions, and try the build again."
 }], "Text",
+ CellChangeTimes->{{4.007534762470579*^9, 4.007534762470579*^9}, {
+  4.00753498828718*^9, 4.007535035518923*^9}},
  FontSlant->"Italic",
  Background->RGBColor[
-  0.87, 0.94, 1],ExpressionUUID->"b76a09ce-37cb-ee47-b0da-2be13fccebbf"]
+  0.8980392156862745, 0.8980392156862745, 
+   0.8980392156862745],ExpressionUUID->"b76a09ce-37cb-ee47-b0da-2be13fccebbf"]
 }, Open  ]],
 
 Cell[CellGroupData[{
@@ -177,10 +220,10 @@ Cell[BoxData[
    RowBox[{"PacletInstall", "[", 
     RowBox[{"paclet", ",", " ", 
      RowBox[{"ForceVersionInstall", " ", "->", " ", "True"}]}], "]"}], ",", 
-   " ", "\"\<Nothing was installed. Build the paclet in chapter 3 \
+   " ", "\"\<Nothing was installed.  Build the paclet in chapter 3 \
 first.\>\""}], "]"}]], "Input",
- Background->RGBColor[
-  0.94, 0.97, 1],ExpressionUUID->"5329bc3d-f137-ac44-ad3d-b917c2813915"]
+ Background->RGBColor[0.94, 0.97, 1],
+ ExpressionUUID->"5329bc3d-f137-ac44-ad3d-b917c2813915"]
 }, Open  ]],
 
 Cell[CellGroupData[{
@@ -188,26 +231,35 @@ Cell[CellGroupData[{
 Cell["5. Check the Installation", "Chapter",ExpressionUUID->"33d943cc-5028-2a46-ac61-13b55bc95726"],
 
 Cell["\<\
-Start a new kernel, so that the installed paclet is loaded, and not the files \
-of this folder.\
-\>", "Text",ExpressionUUID->"e6119a70-744e-4a4f-8aac-4a48095742d8"],
+Start a new kernel so that the installed paclet is loaded, and not the files of \
+this folder.\
+\>", "Text",
+ CellChangeTimes->{{4.007533961655548*^9, 
+  4.007533975135357*^9}},ExpressionUUID->"e6119a70-744e-4a4f-8aac-\
+4a48095742d8"],
 
 Cell[BoxData[
  RowBox[{"Quit", "[", "]"}]], "Input",
- Background->RGBColor[
-  0.94, 0.97, 1],ExpressionUUID->"da84e6ef-b530-d04a-941d-21c731071f8a"],
+ Background->RGBColor[0.94, 0.97, 1],
+ ExpressionUUID->"da84e6ef-b530-d04a-941d-21c731071f8a"],
 
 Cell["\<\
-Load it. The version of the CoolProp library and its file are shown.\
-\>", "Text",ExpressionUUID->"6d246603-185a-2e4f-9f71-ebfdc0c34842"],
+Load it.  The version of the CoolProp library found and its file location are \
+output for verification.\
+\>", "Text",
+ CellChangeTimes->{
+  4.0075335924205933`*^9, {4.007534005135439*^9, 4.0075340210700264`*^9}, {
+   4.0075340644397945`*^9, 4.0075340843696136`*^9}, {4.007534121413769*^9, 
+   4.0075341220880165`*^9}},ExpressionUUID->"6d246603-185a-2e4f-9f71-\
+ebfdc0c34842"],
 
 Cell[BoxData[
  RowBox[{"Needs", "[", "\"\<CoolProp`\>\"", "]"}]], "Input",
- Background->RGBColor[
-  0.94, 0.97, 1],ExpressionUUID->"02b3554e-1e1a-0042-a381-1a66949e6c88"],
+ Background->RGBColor[0.94, 0.97, 1],
+ ExpressionUUID->"02b3554e-1e1a-0042-a381-1a66949e6c88"],
 
 Cell["\<\
-Calculate the density of water at 300 K and 101325 Pa. The result should be \
+Calculate the density of water at 300 K and 101325 Pa.  The result should be \
 about 996.557 kg/m\.b3.\
 \>", "Text",ExpressionUUID->"94acfe17-64ea-184a-96fa-dd60a48ed8f0"],
 
@@ -216,18 +268,33 @@ Cell[BoxData[
   RowBox[{"\"\<D\>\"", ",", " ", "\"\<T\>\"", ",", " ", "300", ",", 
    " ", "\"\<P\>\"", ",", " ", "101325", ",", " ", "\"\<Water\>\""}], 
   "]"}]], "Input",
- Background->RGBColor[
-  0.94, 0.97, 1],ExpressionUUID->"a49e84eb-46e4-8d49-bd06-a485d5f0c57c"],
+ Background->RGBColor[0.94, 0.97, 1],
+ ExpressionUUID->"a49e84eb-46e4-8d49-bd06-a485d5f0c57c"],
 
 Cell["\<\
-Show the versions, and where the paclet is installed. Include this in a \
+To see the help on this function, and others, hover over it with the mouse \
+and select the left button for usage and the right button for the full help \
+page.  For all CoolProp help pages, search for \"CoolProp\" in Help > Wolfram \
+Documentation.\
+\>", "Text",
+ CellChangeTimes->{{4.00753683866424*^9, 4.0075369151525135`*^9}, {
+  4.007537051889412*^9, 4.007537056909725*^9}},
+ FontSize->14,
+ FontSlant->"Italic",
+ Background->RGBColor[
+  0.8980392156862745, 0.8980392156862745, 
+   0.8980392156862745],ExpressionUUID->"01bbb639-5d7c-4340-ac09-c7dfeb2dbedb"],
+
+Cell["\<\
+Show the versions, and where the paclet is installed.  Include this in a \
 report of a problem, but remove your user name from the paths.\
 \>", "Text",ExpressionUUID->"8f07548a-7baf-ff42-9ef1-6806af3a6e16"],
 
 Cell[BoxData[
  RowBox[{"Column", "[", 
   RowBox[{"{", 
-   RowBox[{"$System", ",", " ", "$Version", ",", " ", 
+   RowBox[{"$System", ",", " ", 
+    RowBox[{"\"\<Wolfram \>\"", " ", "<>", " ", "$Version"}], ",", " ", 
     RowBox[{"\"\<CoolProp paclet \>\"", " ", "<>", " ", 
      RowBox[{
       RowBox[{"PacletObject", "[", "\"\<CoolProp\>\"", "]"}], 
@@ -235,89 +302,34 @@ Cell[BoxData[
     RowBox[{"\"\<CoolProp library \>\"", " ", "<>", " ", 
      RowBox[{"GetGlobalParamString", "[", "\"\<version\>\"", "]"}]}], ",", 
     " ", 
-    RowBox[{"FindFile", "[", "\"\<CoolProp`\>\"", "]"}]}], "}"}], 
+    RowBox[{"\"\<Paclet Installation: \>\"", " ", "<>", " ", 
+     RowBox[{"FindFile", "[", "\"\<CoolProp`\>\"", "]"}]}]}], "}"}], 
   "]"}]], "Input",
- Background->RGBColor[
-  0.94, 0.97, 1],ExpressionUUID->"09739a83-b6e3-3546-9ce3-3da44552eca5"],
+ CellChangeTimes->{{4.0075342629461155`*^9, 4.007534283806059*^9}, {
+  4.0075344667515526`*^9, 4.0075345026198864`*^9}},
+ Background->RGBColor[0.94, 0.97, 1],
+ ExpressionUUID->"09739a83-b6e3-3546-9ce3-3da44552eca5"],
 
 Cell[TextData[{
- "The paclet is now installed, and stays installed. In other notebooks, only \
-the line that loads it is needed. To see the help pages, search for \
-\"CoolProp\" in ",
- StyleBox["Help > Wolfram Documentation",
-  FontWeight->"Bold"],
- ". Report problems in the ",
- ButtonBox["CoolProp issues",
+ "The paclet is now installed, and stays installed.  In other notebooks, only \
+the line that loads it is needed.  Report any problems on GitHub as a ",
+ ButtonBox["CoolProp Issue",
   BaseStyle->"Hyperlink",
   ButtonData->{
     URL["https://github.com/CoolProp/CoolProp/issues"], None}],
- "."
-}], "Text",ExpressionUUID->"704d618f-a8a8-3f4b-89e5-714d2244960b"]
+ " after searching to see if a similar issue has already been reported and/or \
+resolved."
+}], "Text",
+ CellChangeTimes->{
+  4.007533584195236*^9, {4.007534340550604*^9, 4.0075343662320824`*^9}, {
+   4.0075348190381126`*^9, 4.007534928222231*^9}, 
+   4.0075368295314198`*^9},ExpressionUUID->"704d618f-a8a8-3f4b-89e5-\
+714d2244960b"]
 }, Open  ]]
 }, Open  ]]
 },
-WindowSize->{900, 780.75},
-WindowMargins->{{264, Automatic}, {Automatic, 0}},
-Visible->False,
+WindowSize->{900, 765.75},
 StyleDefinitions->"Default.nb",
 ExpressionUUID->"d902121a-536c-3142-9dc8-f03b450caf7f"
 ]
 (* End of Notebook Content *)
-
-(* Internal cache information *)
-(*CellTagsOutline
-CellTagsIndex->{}
-*)
-(*CellTagsIndex
-CellTagsIndex->{}
-*)
-(*NotebookFileOutline
-Notebook[{
-Cell[CellGroupData[{
-Cell[576, 22, 93, 0, 70, "Title",ExpressionUUID->"0f99f93c-6872-3846-b69f-f551c78bdb3d"],
-Cell[672, 24, 474, 8, 70, "Text",ExpressionUUID->"e8caa59d-d1b0-6a4b-b208-bf23bb3d9be1"],
-Cell[1149, 34, 260, 4, 70, "Text",ExpressionUUID->"4a282b67-7f6f-1349-890c-3a572e26d74a"],
-Cell[CellGroupData[{
-Cell[1434, 42, 95, 0, 70, "Chapter",ExpressionUUID->"09a56241-3206-f44f-bbeb-c08299eaa457"],
-Cell[1532, 44, 182, 3, 70, "Text",ExpressionUUID->"8434b644-1278-3040-b814-f60a957d2a48"],
-Cell[1717, 49, 148, 3, 70, "Input",ExpressionUUID->"cf7ef756-f2c5-5d49-9300-81246f04a33f"],
-Cell[1868, 54, 483, 10, 70, "Text",ExpressionUUID->"13715c74-6675-4042-bbd5-9144b36dd36e"],
-Cell[2354, 66, 169, 3, 70, "Input",ExpressionUUID->"e3852272-1ab6-044c-96b0-b2853da1ab47"],
-Cell[2526, 71, 344, 7, 70, "Text",ExpressionUUID->"82f27de5-764f-3f40-be20-b61b01abb458"],
-Cell[2873, 80, 359, 9, 70, "Input",ExpressionUUID->"55d8c3cf-9d5a-d14c-8efd-267f3c2058bd"]
-}, Open  ]],
-Cell[CellGroupData[{
-Cell[3269, 94, 102, 0, 70, "Chapter",ExpressionUUID->"8a6660a7-b360-2247-b1da-216324154289"],
-Cell[3374, 96, 450, 10, 70, "Text",ExpressionUUID->"895dbf1d-c949-644d-af0c-1caacaccc05c"],
-Cell[3827, 108, 406, 9, 70, "Input",ExpressionUUID->"bf0668a2-21f3-024b-bac0-11c6cfd6f439"]
-}, Open  ]],
-Cell[CellGroupData[{
-Cell[4270, 122, 93, 0, 70, "Chapter",ExpressionUUID->"3eda9a70-5205-8845-bd3c-8e1d1a381c8a"],
-Cell[4366, 124, 348, 6, 70, "Text",ExpressionUUID->"d11f1db8-c885-c041-ad21-f1a367cbd19f"],
-Cell[4717, 132, 552, 14, 70, "Input",ExpressionUUID->"7f02f71f-923b-0d49-b8a0-ec5fe4e9e87e"],
-Cell[5272, 148, 446, 13, 70, "Text",ExpressionUUID->"b76a09ce-37cb-ee47-b0da-2be13fccebbf"]
-}, Open  ]],
-Cell[CellGroupData[{
-Cell[5755, 166, 95, 0, 70, "Chapter",ExpressionUUID->"4030c93c-0074-3647-a7db-7f18330ce275"],
-Cell[5853, 168, 108, 0, 70, "Text",ExpressionUUID->"efb020a7-2b18-914c-8f92-3e0f2885659f"],
-Cell[5964, 170, 521, 12, 70, "Input",ExpressionUUID->"5329bc3d-f137-ac44-ad3d-b917c2813915"]
-}, Open  ]],
-Cell[CellGroupData[{
-Cell[6522, 187, 99, 0, 70, "Chapter",ExpressionUUID->"33d943cc-5028-2a46-ac61-13b55bc95726"],
-Cell[6624, 189, 174, 3, 70, "Text",ExpressionUUID->"e6119a70-744e-4a4f-8aac-4a48095742d8"],
-Cell[6801, 194, 148, 3, 70, "Input",ExpressionUUID->"da84e6ef-b530-d04a-941d-21c731071f8a"],
-Cell[6952, 199, 147, 2, 70, "Text",ExpressionUUID->"6d246603-185a-2e4f-9f71-ebfdc0c34842"],
-Cell[7102, 203, 170, 3, 70, "Input",ExpressionUUID->"02b3554e-1e1a-0042-a381-1a66949e6c88"],
-Cell[7275, 208, 180, 3, 70, "Text",ExpressionUUID->"94acfe17-64ea-184a-96fa-dd60a48ed8f0"],
-Cell[7458, 213, 294, 6, 70, "Input",ExpressionUUID->"a49e84eb-46e4-8d49-bd06-a485d5f0c57c"],
-Cell[7755, 221, 215, 3, 70, "Text",ExpressionUUID->"8f07548a-7baf-ff42-9ef1-6806af3a6e16"],
-Cell[7973, 226, 619, 14, 70, "Input",ExpressionUUID->"09739a83-b6e3-3546-9ce3-3da44552eca5"],
-Cell[8595, 242, 486, 12, 70, "Text",ExpressionUUID->"704d618f-a8a8-3f4b-89e5-714d2244960b"]
-}, Open  ]]
-}, Open  ]]
-}
-]
-*)
-
-(* End of internal cache information *)
-
