@@ -563,6 +563,35 @@ recorded history of finished or abandoned work were dropped (they remain in
   pressures, and heavy traces underflow to NaN.  Use these cases when
   judging a replacement tracer.
 
+## Wrappers and the C library (CoolPropLib.h)
+
+- **C `long` is 4 bytes on Windows and 8 on Linux and macOS.** Sizes, handles
+  and error codes use it, so a binding must use its language's C `long` type.
+  A fixed 32- or 64-bit type works on one system and corrupts memory on the
+  other.
+- **A failed high-level call returns infinity, not an error code.** `PropsSI`,
+  `Props1SI` and `HAPropsSI` return `_HUGE`, and the reason is in `errstring`.
+  Test for infinity and NaN directly: some languages count both as ordinary
+  numbers.  The `AbstractState_*` functions use an error code instead.
+- **`PhaseSI` returns 1 (success) even when the calculation fails.** The
+  phase is then a text that starts with `unknown`, usually with the error
+  after it.  It has already cleared `errstring`.  A return value of 0 means
+  something else, such as a buffer that is too small.
+- **`PropsSImulti` gives no reason for a point that fails.** Its results are
+  infinite and `errstring` may be empty.  Repeat that point with `PropsSI`
+  to get the text.
+- **`PropsSImulti` splits outputs and fluids at `LIST_STRING_DELIMITER`,** a
+  comma by default, not `|`.  Derivatives such as `d(Hmass)/d(T)|P` therefore
+  work in a list.  `resdim1` and `resdim2` are in/out: set them to the room
+  available before the call.  Both are 0 afterward only if the whole call
+  failed, and then `result` was not written.
+- **Reading `errstring` or `warnstring` clears it.** If the text doesn't fit
+  in the buffer, it is lost: a second call with a larger buffer can't get it.
+- **On Linux, two copies of `libCoolProp.so` in one process share some C++
+  data** (`STB_GNU_UNIQUE` symbols), even when each is loaded privately.
+  Changing to another copy or version needs a new process.  Windows keeps the
+  copies apart.
+
 ## Property plots (CoolProp::Plot)
 
 - **`src/CoolPropPlot.cpp` is a port of CoolPlot's numerics** (the Python
