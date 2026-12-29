@@ -71,6 +71,11 @@ Module[{oldest, number, dir, out, result, built, archive = None, newer, marks, m
   archive = result["PacletArchive"];
   If[! StringQ[built] || ! DirectoryQ[built] || ! StringQ[archive] || ! FileExistsQ[archive], fail["PacletBuild gave no paclet: ", result]];
 
+  (* The builder can leave out a page and still report success *)
+  With[{lost = Complement @@ (Function[d, StringDrop[#, StringLength[d]] & /@ FileNames["*.nb", d, Infinity]] /@
+      {FileNameJoin[{dir, "Documentation"}], FileNameJoin[{built, "Documentation"}]})},
+    If[lost =!= {}, fail[Length[lost], " help pages were not built, such as ", FileNameTake[First[lost]]]]];
+
   (* Lowers a version mark that is newer than the oldest supported version.  The
      file is read and written as bytes, so nothing else in it changes. *)
   newer[v_String] := Order[number[oldest], number[v]] === 1;

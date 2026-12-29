@@ -31,7 +31,7 @@ On older Linux systems, a library that was built on a newer one doesn't load. Th
 
 1. Download or clone this repository. To test a pull request, use its branch: choose the branch on GitHub, and then **Code > Download ZIP**. Unpack the file.
 2. Install the CoolProp library, as described above.
-3. Open `wrappers/Mathematica/CoolProp/Installation.nb` in Mathematica, and evaluate its cells one at a time, from top to bottom. It checks for the library, removes any earlier version of the paclet, builds the new one, installs it, and calculates an example.
+3. Open `wrappers/Mathematica/CoolProp/Installation.nb` in Mathematica, and evaluate its cells one at a time, from top to bottom. It checks for the library, builds the paclet, removes any earlier version, installs the new one, and calculates an example.
 
 This needs the Mathematica or Wolfram desktop program, because the help pages can't be built without it.
 
@@ -71,7 +71,7 @@ PropsSI["D", "T", 300, "P", 101325, "Water"]
 (* 996.557 *)
 ```
 
-Values with units give results with units. Short names, such as `K`, `kPa`, and `psi`, load with the paclet:
+Values with units give results with units. Short names, such as `K`, `kPa`, and `psi`, load with the paclet. So `3 K` is a temperature, and a variable needs another name than `K`:
 
 ```wolfram
 PropsSI["D", "T", Quantity[25, "DegreesCelsius"], "P", 14.7 psi, "Water"]
@@ -148,6 +148,7 @@ wolframscript -file TestFFI.wls <library> ref.json
 wolframscript -file TestPaths.wls <library>
 wolframscript -file TestCalls.wls <library> ref.json
 wolframscript -file TestUnits.wls <library>
+wolframscript -file TestInstall.wls <library>
 ```
 
 Each script ends with `PASSED: n of n`. Anything else is a failure.

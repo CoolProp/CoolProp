@@ -186,6 +186,14 @@ def main(library, out):
     for output, value in zip(outputs, state_values(lib, *state, outputs)):
         add(output, "AbstractState", (*state, output), {"value": value})
 
+    # A good case that fails here would be saved as an expected error, and an empty text would match any message
+    for case in cases:
+        name = case["id"].partition(":")[2]
+        if ("error" in case) != name.startswith(("bad-", "NotA")):
+            sys.exit(f"FAILED: {case['id']} gave {case.get('error', case.get('value'))!r}")
+        if "error" in case and not case["error"].strip():
+            sys.exit(f"FAILED: {case['id']} has no error text")
+
     with open(out, "w", encoding="utf-8") as f:
         json.dump({"version": global_string(lib, "version")[1], "cases": cases}, f, indent=1, allow_nan=False)
     errors = sum("error" in c for c in cases)

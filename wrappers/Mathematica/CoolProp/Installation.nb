@@ -121,41 +121,7 @@ Cell[BoxData[
 
 Cell[CellGroupData[{
 
-Cell["2. Remove an Earlier Version", "Chapter",ExpressionUUID->"8a6660a7-b360-2247-b1da-216324154289"],
-
-Cell[TextData[{
- "Uninstall any \[OpenCurlyDoubleQuote]CoolProp\[CloseCurlyDoubleQuote] \
-paclet that is already installed.  The result ",
- Cell[BoxData[
-  RowBox[{"{", "Null", "}"}]], "InlineFormula",ExpressionUUID->
-  "6afabadf-9c94-6244-883c-4d1a45658d38"],
- " means that at least one existing \[OpenCurlyDoubleQuote]CoolProp\
-\[CloseCurlyDoubleQuote] paclet was removed, and an empty ",
- Cell[BoxData[
-  RowBox[{"{", "}"}]], "InlineFormula",ExpressionUUID->
-  "50109d9a-9fb5-654e-ae3a-8703ff4d11ff"],
- " means that no paclets of that name were found."
-}], "Text",
- CellChangeTimes->{
-  4.0075336124668713`*^9, {4.0075337286424866`*^9, 
-   4.0075338436490707`*^9}},ExpressionUUID->"895dbf1d-c949-644d-af0c-\
-1caacaccc05c"],
-
-Cell[BoxData[
- RowBox[{"If", "[", 
-  RowBox[{
-   RowBox[{"TrueQ", "[", "ready", "]"}], ",", " ", 
-   RowBox[{"PacletUninstall", " ", "/@", " ", 
-    RowBox[{"PacletFind", "[", "\"\<CoolProp\>\"", "]"}]}], ",", 
-   " ", "\"\<Nothing was removed.  Evaluate the check in chapter 1 \
-first.\>\""}], "]"}]], "Input",
- Background->RGBColor[0.94, 0.97, 1],
- ExpressionUUID->"bf0668a2-21f3-024b-bac0-11c6cfd6f439"]
-}, Open  ]],
-
-Cell[CellGroupData[{
-
-Cell["3. Build the Paclet", "Chapter",ExpressionUUID->"3eda9a70-5205-8845-bd3c-8e1d1a381c8a"],
+Cell["2. Build the Paclet", "Chapter",ExpressionUUID->"3eda9a70-5205-8845-bd3c-8e1d1a381c8a"],
 
 Cell[TextData[{
  "This makes the paclet file and its help pages in a folder named ",
@@ -165,7 +131,7 @@ Cell[TextData[{
 take a minute or more.  Wolfram may also download some files of its own.  \
 Later builds are faster, because only the pages that changed are made again.  \
 Wait until the path of the paclet file appears in the output cell before \
-going on to chapter 4."
+going on to chapter 3."
 }], "Text",
  CellChangeTimes->{{4.007533602928402*^9, 
   4.00753360713299*^9}},ExpressionUUID->"d11f1db8-c885-c041-ad21-\
@@ -210,6 +176,42 @@ license.  Quit any other Wolfram sessions, and try the build again."
 
 Cell[CellGroupData[{
 
+Cell["3. Remove an Earlier Version", "Chapter",ExpressionUUID->"8a6660a7-b360-2247-b1da-216324154289"],
+
+Cell[TextData[{
+ "Uninstall any \[OpenCurlyDoubleQuote]CoolProp\[CloseCurlyDoubleQuote] \
+paclet that is already installed.  The result ",
+ Cell[BoxData[
+  RowBox[{"{", "Null", "}"}]], "InlineFormula",ExpressionUUID->
+  "6afabadf-9c94-6244-883c-4d1a45658d38"],
+ " means that at least one existing \[OpenCurlyDoubleQuote]CoolProp\
+\[CloseCurlyDoubleQuote] paclet was removed, and an empty ",
+ Cell[BoxData[
+  RowBox[{"{", "}"}]], "InlineFormula",ExpressionUUID->
+  "50109d9a-9fb5-654e-ae3a-8703ff4d11ff"],
+ " means that no paclets of that name were found."
+}], "Text",
+ CellChangeTimes->{
+  4.0075336124668713`*^9, {4.0075337286424866`*^9, 
+   4.0075338436490707`*^9}},ExpressionUUID->"895dbf1d-c949-644d-af0c-\
+1caacaccc05c"],
+
+Cell[BoxData[
+ RowBox[{"If", "[", 
+  RowBox[{
+   RowBox[{
+    RowBox[{"StringQ", "[", "paclet", "]"}], " ", "&&", " ", 
+    RowBox[{"FileExistsQ", "[", "paclet", "]"}]}], ",", " ", 
+   RowBox[{"PacletUninstall", " ", "/@", " ", 
+    RowBox[{"PacletFind", "[", "\"\<CoolProp\>\"", "]"}]}], ",", 
+   " ", "\"\<Nothing was removed.  Build the paclet in chapter 2 \
+first.\>\""}], "]"}]], "Input",
+ Background->RGBColor[0.94, 0.97, 1],
+ ExpressionUUID->"bf0668a2-21f3-024b-bac0-11c6cfd6f439"]
+}, Open  ]],
+
+Cell[CellGroupData[{
+
 Cell["4. Install the Paclet", "Chapter",ExpressionUUID->"4030c93c-0074-3647-a7db-7f18330ce275"],
 
 Cell["Install the file that was just built.", "Text",ExpressionUUID->"efb020a7-2b18-914c-8f92-3e0f2885659f"],
@@ -223,7 +225,7 @@ Cell[BoxData[
    RowBox[{"PacletInstall", "[", 
     RowBox[{"paclet", ",", " ", 
      RowBox[{"ForceVersionInstall", " ", "->", " ", "True"}]}], "]"}], ",", 
-   " ", "\"\<Nothing was installed.  Build the paclet in chapter 3 \
+   " ", "\"\<Nothing was installed.  Build the paclet in chapter 2 \
 first.\>\""}], "]"}]], "Input",
  Background->RGBColor[0.94, 0.97, 1],
  ExpressionUUID->"5329bc3d-f137-ac44-ad3d-b917c2813915"]

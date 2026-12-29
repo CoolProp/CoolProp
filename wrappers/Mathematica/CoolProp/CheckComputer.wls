@@ -12,7 +12,7 @@
 
 Installation::stop = "`1`";
 
-Module[{stop, folder = DirectoryName[$InputFileName], library = Global`library, path, found},
+Module[{stop, folder = DirectoryName[$InputFileName], library = Global`library, path, result, found},
   (* Without Identity, a long text is shortened in the message *)
   stop[reason_] := Block[{$MessagePrePrint = Identity}, Message[Installation::stop, reason]; False];
 
@@ -23,16 +23,31 @@ Module[{stop, folder = DirectoryName[$InputFileName], library = Global`library, 
     MemberQ[$Packages, "RefpropLink`"],
     stop["RefpropLink is loaded in this kernel, and can't be used together with CoolProp. Evaluate Quit[], and don't load RefpropLink again."],
 
+    library =!= Automatic && ! StringQ[library],
+    stop["The CoolProp library must be Automatic, or a path in quotation marks. Correct the cell above, and evaluate it first."],
+
     True,
     (* The paclet's own search for the library, without loading the paclet *)
     Scan[Get[FileNameJoin[{folder, "Kernel", #}]] &, {"CoolPropFFI.wl", "CoolPropPaths.wl"}];
     path = If[StringQ[library], CoolProp`CoolPropPaths`cpResolve[library]];
-    If[StringQ[library] && ! AssociationQ[CoolProp`CoolPropPaths`cpCheckLibrary[path]],
-      stop[library <> " was not found, or is not a CoolProp library, version 8.1.0 or later, that this computer can use."],
+    Which[
+      StringQ[library] && ! AssociationQ[CoolProp`CoolPropPaths`cpCheckLibrary[path]],
+      stop[library <> " was not found, or is not a CoolProp library, version 8.1.0 or later, that this computer can use. If another CoolProp library was already used in this kernel, evaluate Quit[] and try again."],
 
-      If[StringQ[library], CoolProp`CoolPropPaths`cpSave[path]];
-      found = CoolProp`CoolPropPaths`cpLocate[]["Library"];
-      If[StringQ[found],
+      StringQ[library] && ! CoolProp`CoolPropPaths`cpSave[path],
+      stop["The choice of the library could not be saved in " <> CoolProp`CoolPropPaths`$cpSettings <> ", so the paclet would not use it."],
+
+      True,
+      result = CoolProp`CoolPropPaths`cpLocate[]; found = result["Library"];
+      Which[
+        StringQ[library] && found =!= path,
+        stop["The paclet would use " <> ToString[found] <> " and not " <> path <> "."],
+
+        StringQ[found],
         Print["Ready to install, with CoolProp ", CoolProp`CoolPropPaths`cpCheckLibrary[found]["Text"], " in ", found]; True,
+
+        True,
         stop["No CoolProp library, version 8.1.0 or later, was found. Put it in one of these folders, or give its path in the cell above: " <>
-          StringRiffle[CoolProp`CoolPropPaths`$cpFolders, ", "]]]]]]
+          StringRiffle[CoolProp`CoolPropPaths`$cpFolders, ", "] <>
+          If[result["Problems"] === {}, "", ". This can't be used: " <> StringRiffle[StringRiffle[Rest[#], ", version "] & /@ result["Problems"], "; "] <>
+            If[MemberQ[result["Problems"], {"cprestart", _}], ". Evaluate Quit[], and try again", ""]]]]]]]
