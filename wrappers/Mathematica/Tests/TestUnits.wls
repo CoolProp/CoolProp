@@ -6,7 +6,7 @@ args = Rest[$ScriptCommandLine];
 If[Length[args] =!= 1, Print["Usage: TestUnits.wls <library>"]; Exit[2]];
 lib = ExpandFileName[First[args]];
 paclet = ExpandFileName[FileNameJoin[{DirectoryName[$InputFileName], "..", "CoolProp"}]];
-expected = 64;
+expected = 68;
 
 passed = 0; run = 0;
 SetAttributes[test, HoldRest];
@@ -77,6 +77,12 @@ test["a second derivative with two different units", cpUnit[lib, "d(d(P)/d(Dmola
 
 (* Lists *)
 points = PropsSI["D", "T", {300, 310}, "P", 101325, "Water"];
+test["each of several outputs has its own unit", With[{r = PropsSI["D,H,Z,d(Hmass)/d(T)|P", "T", room, "P", oneAtm, "Water"], p = PropsSI["D,H,Z,d(Hmass)/d(T)|P", "T", 300, "P", 101325, "Water"]},
+  And[same[r[[1]], p[[1]], density], same[r[[2]], p[[2]], energy], NumberQ[r[[3]]], same[r[[4]], p[[4]], heat]]]];
+test["also in each row for a list of points, and for a list of names", With[{r = PropsSI[{"D", "Z", "H"}, "T", {300, 310} K, "P", oneAtm, "Water"], p = PropsSI["D,Z,H", "T", {300, 310}, "P", 101325, "Water"]},
+  Dimensions[r, 2] === {2, 3} && AllTrue[{1, 2}, same[r[[#, 1]], p[[#, 1]], density] && NumberQ[r[[#, 2]]] && same[r[[#, 3]], p[[#, 3]], energy] &]]];
+test["an output that fails has no unit", With[{w = watch[PropsSI["D,I", "T", room, "P", oneAtm, "Water"]]}, same[w[[1, 1]], plain, density] && w[[1, 2]] === Missing["Failed"] && w[[2]] === {"PropsSI::cpresults"}]];
+test["plain values give plain results, and no points give an empty list", watch[PropsSI["D,H", "T", {}, "P", oneAtm, "Water"]] === {{}, {}} && VectorQ[PropsSI["T,P", "D", 50, "Q", 0.1, "Water"], NumberQ]];
 test["a list of quantities works", QuantityMagnitude[PropsSI["D", "T", {Quantity[300, "Kelvins"], Quantity[36.85, "DegreesCelsius"]}, "P", oneAtm, "Water"]] - points // Abs // Max[#] < 1.*^-9 &];
 test["a QuantityArray works", PropsSI["D", "T", QuantityArray[{300., 310.}, "Kelvins"], "P", oneAtm, "Water"] === (Quantity[#, density] & /@ points)];
 test["a bad point stays Missing", watch[PropsSI["D", "T", Quantity[{300., -5.}, "Kelvins"], "P", oneAtm, "Water"]] === {{Quantity[First[points], density], Missing["Failed"]}, {"PropsSI::cppoints"}}];

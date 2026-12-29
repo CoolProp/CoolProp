@@ -160,6 +160,9 @@ cpWarning[library_] := Module[{f = cpFunction[library, "get_global_param_string"
 
 (* Infinity and NaN from C are Real and MachineNumberQ, and Inf + 1 gives 1.5.  Look at the exponent bits instead. *)
 finite[x_Real] := With[{b = BinarySerialize[x]}, If[BitAnd[256 b[[-1]] + b[[-2]], 32752] === 32752, Indeterminate, x]];
+(* The check of a whole list has a fixed cost, about that of 1000 single checks.  Wolfram may take an
+   infinite number out of a list as the symbol Infinity, so only a Real passes. *)
+allFinite[list_] /; Length[list] < 1000 := AllTrue[list, MatchQ[finite[#], _Real] &];
 allFinite[list_] := Max[BitAnd[Normal[ImportByteArray[ExportByteArray[list, "Real64"], "UnsignedInteger16"]][[4 ;; ;; 4]], 32752]] =!= 32752;
 
 bad[{n_, name_}, x_] := (Message[cpCall::badarg, n, name, x]; stop[]);

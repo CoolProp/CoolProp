@@ -6,7 +6,7 @@ args = Rest[$ScriptCommandLine];
 If[Length[args] =!= 2, Print["Usage: TestCalls.wls <library> <reference.json>"]; Exit[2]];
 lib = ExpandFileName[First[args]]; ref = Import[Last[args], "RawJSON"];
 paclet = ExpandFileName[FileNameJoin[{DirectoryName[$InputFileName], "..", "CoolProp"}]];
-expected = 87;
+expected = 107;
 
 passed = 0; run = 0;
 SetAttributes[test, HoldRest];
@@ -183,6 +183,36 @@ test["a bad humid air point is Missing", w[[1 ;; 2]] === {{HAPropsSI["W", "T", 2
 many = N[Subdivide[280, 360, 9999]];
 batch = First[AbsoluteTiming[PropsSI["D", "T", many, "P", 101325, "Water"]]]; singles = 10 First[AbsoluteTiming[PropsSI["D", "T", #, "P", 101325, "Water"] & /@ many[[;; ;; 10]]]];
 test["a list of 10,000 points takes less than a tenth of the time of single calls", If[batch < singles/10, True, {batch, singles}]];
+
+(* Several outputs *)
+at[t_, p_ : 101325] := PropsSI[#, "T", t, "P", p, "Water"] & /@ {"D", "H", "S"};
+closeAll[a_, b_] := Dimensions[a] === Dimensions[b] && AllTrue[Transpose[{Flatten[a], Flatten[b]}], close @@ # &];
+test["outputs in a text with commas give a list", watch[PropsSI["D,H,S", "T", 300, "P", 101325, "Water"]][[2 ;;]] === {{}, "", ""} && closeAll[PropsSI["D,H,S", "T", 300, "P", 101325, "Water"], at[300]]];
+three = PropsSI["D,H,S", "T", 300, "P", 101325, "Water"];
+test["spaces around the names are allowed", PropsSI[" D, H ,S ", "T", 300, "P", 101325, "Water"] === three && VectorQ[three, NumberQ]];
+test["a list of names gives the same", PropsSI[{"D", "H", "S"}, "T", 300, "P", 101325, "Water"] === three];
+test["a list of one name gives a list of one", closeAll[PropsSI[{"D"}, "T", 300, "P", 101325, "Water"], {one}]];
+test["lists of points give one row for each point", closeAll[PropsSI["D,H,S", "T", {300, 310}, "P", 101325, "Water"], at /@ {300, 310}] && closeAll[PropsSI[{"D", "H", "S"}, "T", {300}, "P", {101325}, "Water"], {at[300]}]];
+many12 = {"T", "P", "D", "H", "S", "U", "C", "O", "V", "L", "A", "Prandtl"};
+test["more than five outputs work", closeAll[PropsSI[many12, "T", 300, "P", 101325, "Water"], PropsSI[#, "T", 300, "P", 101325, "Water"] & /@ many12]];
+test["derivatives work among others", closeAll[PropsSI["D,d(Hmass)/d(T)|P", "T", {300, 310}, "P", 101325, "Water"], Table[PropsSI[o, "T", t, "P", 101325, "Water"], {t, {300, 310}}, {o, {"D", "d(Hmass)/d(T)|P"}}]]];
+test["mixtures and other backends work", AllTrue[{"HEOS::R32[0.7]&R125[0.3]", "R410A.mix", "IF97::Water", "INCOMP::MEG-20%"}, closeAll[PropsSI["D,H", "T", 300, "P", 101325, #], Function[f, PropsSI[#, "T", 300, "P", 101325, f] & /@ {"D", "H"}][#]] &]];
+w = watch[PropsSI["D,I,H", "T", 300, "P", 101325, "Water"]];
+test["an output that fails is Missing, with one message that names it", closeAll[w[[1, {1, 3}]], at[300][[;; 2]]] && w[[1, 2]] === Missing["Failed"] && w[[2]] === {"PropsSI::cpresults"} && shows[w, "1 of 3 results failed. The first is \"I\": CoolProp: "]];
+test["its text can be read afterward", StringLength[First[last[]]] > 10 && last[] === {"", ""}];
+w = watch[PropsSI["D,H", "T", {300, -5, 310}, "P", 101325, "Water"]];
+test["a bad point is a row of Missing", closeAll[w[[1, {1, 3}]], {at[300], at[310]}[[All, ;; 2]]] && w[[1, 2]] === {Missing["Failed"], Missing["Failed"]} && w[[2]] === {"PropsSI::cpresults"} && shows[w, "2 of 6 results failed. The first is \"D\" at point 2: CoolProp: " <> failure]];
+w = watch[PropsSI["D,H", "T", {-5, -6}, "P", 101325, "Water"]];
+test["if every point fails, each row is Missing", w[[1 ;; 2]] === {ConstantArray[Missing["Failed"], {2, 2}], {"PropsSI::cpresults"}} && shows[w, "4 of 4"]];
+w = watch[PropsSI["D,H", "T", -5, "P", 101325, "Water"]];
+test["a single point that fails completely gives $Failed", w[[1 ;; 2]] === {$Failed, {"PropsSI::cplib"}} && shows[w, failure]];
+test["an unknown name or fluid gives $Failed", {watch[PropsSI["D,NotAnOutput", "T", 300, "P", 101325, "Water"]], watch[PropsSI["D,NotAnOutput", "T", {300, 310}, "P", 101325, "Water"]], watch[PropsSI["D,H", "T", 300, "P", 101325, "NotAFluid"]]}[[All, ;; 2]] === Table[{$Failed, {"PropsSI::cplib"}}, 3]];
+test["the message names the unknown output", shows[watch[PropsSI["D,NotAnOutput", "T", 300, "P", 101325, "Water"]], "[NotAnOutput]"]];
+test["empty names, no names, and commas inside a list give cparg", With[{b = Select[{"D,,H", "D,", ",", {}, {"D", ""}, {"D,H"}, {"D", 5}, {{"D"}}}, watch[PropsSI[#, "T", 300, "P", 101325, "Water"]][[1 ;; 2]] =!= {$Failed, {"PropsSI::cparg"}} &]}, If[b === {}, True, b]]];
+test["an empty list of points gives an empty list", watch[PropsSI["D,H", "T", {}, "P", 101325, "Water"]][[1 ;; 2]] === {{}, {}}];
+test["a warning with several outputs appears once", watch[PropsSI["D,V", "T", 300, "P", 101325, "HEOS::R32[0.697615]&R125[0.302385]"]][[2]] === {"PropsSI::cpwarn"}];
+test["one point with five outputs takes no longer than ten single calls", With[{t = First[AbsoluteTiming[Do[PropsSI["D,H,S,U,C", "T", 300, "P", 101325, "Water"], 50]]], s = First[AbsoluteTiming[Do[PropsSI["D", "T", 300, "P", 101325, "Water"], 500]]]}, If[t < s, True, {t, s}]]];
+test["a list of derivatives goes in one call", With[{t = First[AbsoluteTiming[PropsSI["d(Hmass)/d(T)|P", "T", many, "P", 101325, "Water"]]]}, If[t < singles/3, True, {t, singles}]]];
 
 (* Information *)
 lists = {"fluids_list", "FluidsList", "fluidslist", "incompressible_list_pure", "incompressible_list_solution", "mixture_binary_pairs_list", "parameter_list", "predefined_mixtures", "cubic_fluids_list"};

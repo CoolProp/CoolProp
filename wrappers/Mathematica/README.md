@@ -85,6 +85,13 @@ PropsSI["D", "T", {300, 310, 320}, "P", 101325, "Water"]
 (* {996.557, 993.384, 989.427} *)
 ```
 
+Several properties are given as a text with commas, or as a list of names such as `{"D", "H", "S"}`.  With units, each result has its own unit:
+
+```wolfram
+PropsSI["D,H,S", "T", 300, "P", 101325, "Water"]
+(* {996.557, 112655., 393.062} *)
+```
+
 Constants of a fluid come with their unit, unless you add `SuppressUnits -> True`:
 
 ```wolfram

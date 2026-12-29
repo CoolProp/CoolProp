@@ -99,6 +99,7 @@ cpAttach[x_List, unit_] := If[AnyTrue[x, ListQ], cpAttach[#, unit] & /@ x, cpOut
 cpAttach[x_, unit_] := If[MissingQ[x], x, cpOut[x, unit, True]];
 
 cpOut[r_, None, _] := r;
+cpOut[r_Missing, _, _] := r;
 cpOut[r_, _, False] := r;
 cpOut[r_List, unit_, True] := If[FreeQ[r, _Missing], If[r === {}, r, Quantity[r, unit]], If[MissingQ[#], #, Quantity[#, unit]] & /@ r];
 cpOut[r_, unit_, True] := Quantity[r, unit];

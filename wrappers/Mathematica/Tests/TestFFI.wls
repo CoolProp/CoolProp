@@ -7,7 +7,7 @@ If[Length[args] =!= 2, Print["Usage: TestFFI.wls <library> <reference.json>"]; E
 {lib, refFile} = args;
 here = DirectoryName[$InputFileName];
 source = FileNameJoin[{here, "..", "CoolProp", "Kernel", "CoolPropFFI.wl"}];
-expected = 40;  (* the exact number of tests, so that a run that stops early can't pass *)
+expected = 41;  (* the exact number of tests, so that a run that stops early can't pass *)
 
 passed = 0; run = 0;
 SetAttributes[test, HoldRest];
@@ -80,6 +80,7 @@ test["infinity from C becomes Indeterminate at each position", Flatten[Position[
 asDoubles[bytes_] := With[{p = RawMemoryExport[ByteArray[Flatten[bytes]]]}, {p, RawPointer[p, "CDouble"]}];
 nan = {0, 0, 0, 0, 0, 0, 248, 127}; inf = {0, 0, 0, 0, 0, 0, 240, 127}; one = {0, 0, 0, 0, 0, 0, 240, 63}; ninf = {0, 0, 0, 0, 0, 0, 240, 255};
 test["NaN and infinity bytes become Indeterminate at each position", With[{r = Table[With[{q = asDoubles[ReplacePart[{one, one, one}, i -> b]]}, get["d*", {0., 0., 0.}, Last[q]] === ReplacePart[{1., 1., 1.}, i -> Indeterminate]], {b, {nan, inf, ninf}}, {i, 3}]}, If[AllTrue[Flatten[r], TrueQ], True, r]]];
+test["the same in lists of 999, 1000, and 3000 values", With[{r = Table[With[{q = asDoubles[ReplacePart[ConstantArray[one, n], i -> b]]}, get["d*", ConstantArray[0., n], Last[q]] === ReplacePart[ConstantArray[1., n], i -> Indeterminate]], {b, {nan, inf, ninf}}, {n, {999, 1000, 3000}}, {i, {1, n}}]}, If[AllTrue[Flatten[r], TrueQ], True, r]]];
 big = N[Subdivide[280., 360., 99999]];
 slow = First[AbsoluteTiming[p = RawMemoryExport[NumericArray[number[#, {1, "x"}] & /@ big, "Real64"], "CDouble"]; finite /@ Normal[RawMemoryImport[p, {"NumericArray", Length[big]}]]]];
 {fast, back} = AbsoluteTiming[get["d*", big, put["d*", big, {1, "x"}]]];

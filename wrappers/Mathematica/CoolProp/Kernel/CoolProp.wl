@@ -10,7 +10,7 @@ If[MemberQ[$Packages, "RefpropLink`"],
 
 BeginPackage["CoolProp`"];
 
-PropsSI::usage = "PropsSI[output, name1, value1, name2, value2, fluid] gives a property of a fluid from two known properties. Lists of values give a list of results.\nPlain numbers are in SI units. Values with units give results with units.";
+PropsSI::usage = "PropsSI[output, name1, value1, name2, value2, fluid] gives a property of a fluid from two known properties. Lists of values give a list of results.\nPropsSI[\"output1,output2,...\", ...] or PropsSI[{output1, output2, ...}, ...] gives a list of several properties.\nPlain numbers are in SI units. Values with units give results with units.";
 Props1SI::usage = "Props1SI[fluid, output] gives a constant of a fluid, such as its critical temperature, with its unit. With SuppressUnits -> True, it is a plain number in SI units.";
 HAPropsSI::usage = "HAPropsSI[output, name1, value1, name2, value2, name3, value3] gives a property of humid air from three known properties.\nPlain numbers are in SI units. Values with units give results with units.";
 PhaseSI::usage = "PhaseSI[name1, value1, name2, value2, fluid] gives the name of the phase of a fluid.";
@@ -25,6 +25,7 @@ SuppressUnits::usage = "SuppressUnits is an option. With SuppressUnits -> True, 
 General::cplib = "CoolProp: `1`";
 General::cpwarn = "CoolProp Warning: `1`";
 General::cppoints = "`1` of `2` points failed. Point `3`: CoolProp: `4`";
+General::cpresults = "`1` of `2` results failed. The first is \"`3`\"`4`: CoolProp: `5`";
 General::cparg = "`1` is not `2`.";
 General::cpcall = "The call to the CoolProp library could not be made.";
 General::cpnolib = "No CoolProp library was found. Install the CoolProp shared library, version 8.1.0 or later. If it is not in the usual folder, use SetLibrary to choose the file.";
@@ -148,7 +149,11 @@ withUnits[f_, given_, names_, unitOf_, output_] := With[{values = kelvin /@ give
     in = cpIn[values, unitOf /@ names, names];
     If[StringQ[First[in]], fail @@ in];
     r = f[First[in]];
-    If[output === None || ! Last[in], r, cpOut[r, unitOf[output], True]]]]];
+    Which[
+      output === None || ! Last[in] || r === {}, r,
+      StringQ[output], cpOut[r, unitOf[output], True],
+      MatrixQ[r], Transpose[MapThread[cpOut[#1, unitOf[#2], True] &, {Transpose[r], output}]],  (* one row for each point *)
+      True, MapThread[cpOut[#1, unitOf[#2], True] &, {r, output}]]]]];
 (* Wolfram shortens 1 K to K *)
 kelvin[x_] := Which[x === K, Quantity[1., "Kelvins"], ListQ[x] && ! Developer`PackedArrayQ[x] && MemberQ[x, K], Replace[x, K -> Quantity[1., "Kelvins"], {1}], True, x];
 (* A name that the library doesn't know gives the library's own text *)
@@ -171,28 +176,48 @@ value[r_] := If[r === Indeterminate, fail["cplib", errorText[]], r];
 
 (* Properties *)
 
-PropsSI[output_, name1_, value1_, name2_, value2_, fluid_] := run[PropsSI,
-  Scan[text, {output, name1, name2, fluid}];
-  withUnits[propsSI[output, name1, name2, fluid, aligned @@ #] &, {value1, value2}, {name1, name2}, unitOf, output]];
+PropsSI[output_, name1_, value1_, name2_, value2_, fluid_] := run[PropsSI, With[{wanted = outputs[output]},
+  Scan[text, {name1, name2, fluid}];
+  withUnits[propsSI[wanted, name1, name2, fluid, aligned @@ #] &, {value1, value2}, {name1, name2}, unitOf, wanted]]];
+(* One name stays a text, and gives one result for each point.  "D,H" and {"D", "H"} become a list, and give a list. *)
+outputs[x_String] /; StringContainsQ[x, ","] := With[{names = StringTrim[StringSplit[x, ",", All]]},
+  If[MemberQ[names, ""], fail["cparg", shown[x], "a list of names with one comma between them"], text /@ names]];
+outputs[{}] := fail["cparg", "{}", "a name or a list of names"];
+outputs[x_List] := If[StringQ[#] && StringContainsQ[#, ","], fail["cparg", shown[#], "a single name"], text[#]] & /@ x;
+outputs[x_] := text[x];
+
 propsPoint[output_, name1_, name2_, fluid_][v1_, v2_] := value[First[cpCall[lib[], "PropsSI", output, name1, v1, name2, v2, fluid]]];
-propsSI[output_, name1_, name2_, fluid_, {{}, {}}] := {};
-(* The library splits a list of outputs or fluids at "|", which is also part of a derivative's name *)
-propsSI[output_, name1_, name2_, fluid_, v : {_List, _List}] /; StringFreeQ[output <> fluid, "|"] := Module[
-  {n = Length[First[v]], parts = StringSplit[fluid, "::", 2], r, bad, reason, point = propsPoint[output, name1, name2, fluid]},
+(* CoolProp's text for a result that failed in propsTable, which gives none *)
+propsReason[args__][v1_, v2_] := Replace[Catch[propsPoint[args][v1, v2], failTag], {failure[_, t_] :> t, _ -> errorOr[""]}];
+
+(* All of the results in one call: every output at the first point, then at the second, and so on.
+   The library splits the outputs at commas.  A result that failed is Missing["Failed"]. *)
+propsTable[names_, name1_, name2_, fluid_, {v1_, v2_}] := Module[
+  {n = Length[v1], m = Length[names], parts = StringSplit[fluid, "::", 2], r, reason},
   (* The marker shows which results the library didn't write.  Fractions stay in the fluid's name. *)
-  r = cpCall[lib[], "PropsSImulti", output, name1, v[[1]], n, name2, v[[2]], n,
-    If[Length[parts] === 2, First[parts], "?"], Last[parts], {1.}, 1, ConstantArray[-1.*^99, n], {n}, {1}][[2]];
-  If[r[[-2 ;;]] === {{n}, {1}},
+  r = cpCall[lib[], "PropsSImulti", StringRiffle[names, ","], name1, v1, n, name2, v2, n,
+    If[Length[parts] === 2, First[parts], "?"], Last[parts], {1.}, 1, ConstantArray[-1.*^99, n m], {n}, {m}][[2]];
+  If[r[[-2 ;;]] === {{n}, {m}},
     r = r[[-3]],
     reason = errorText[];
     If[! StringContainsQ[reason, "No outputs were able to be calculated"], fail["cplib", reason]];
-    r = ConstantArray[Indeterminate, n]];
-  If[FreeQ[r, Indeterminate | -1.*^99], Return[r, Module]];
-  r = Replace[r, Indeterminate | -1.*^99 -> Missing["Failed"], {1}];
-  bad = First[FirstPosition[r, Missing["Failed"], {1}, {1}, Heads -> False]];
-  reason = Replace[Catch[point @@ v[[All, bad]], failTag], {failure[_, t_] :> t, _ -> errorOr[""]}];  (* a list call gives no text *)
-  report[r, reason]];
-propsSI[output_, name1_, name2_, fluid_, v_] := pointwise[propsPoint[output, name1, name2, fluid], v];
+    r = ConstantArray[Indeterminate, n m]];
+  If[FreeQ[r, Indeterminate | -1.*^99], r, Replace[r, Indeterminate | -1.*^99 -> Missing["Failed"], {1}]]];
+
+propsSI[_, _, _, _, {{}, {}}] := {};
+propsSI[output_String, name1_, name2_, fluid_, v : {_List, _List}] := With[{r = propsTable[{output}, name1, name2, fluid, v]},
+  If[FreeQ[r, _Missing], r, report[r, propsReason[output, name1, name2, fluid] @@ v[[All, firstMissing[r]]]]]];
+propsSI[output_String, name1_, name2_, fluid_, v_] := propsPoint[output, name1, name2, fluid] @@ v;
+propsSI[names_List, name1_, name2_, fluid_, v_] := Module[{lists = ListQ[First[v]], points, r, m = Length[names], first, reason},
+  points = If[lists, v, List /@ v];
+  r = propsTable[names, name1, name2, fluid, points];
+  If[! FreeQ[r, _Missing],
+    first = QuotientRemainder[firstMissing[r] - 1, m] + 1;  (* the point and the output *)
+    reason = propsReason[names[[Last[first]]], name1, name2, fluid] @@ points[[All, First[first]]];
+    If[! lists && FreeQ[r, _Real], fail["cplib", reason]];
+    note["cpresults", Count[r, _Missing], Length[r], names[[Last[first]]], If[lists, " at point " <> ToString[First[first]], ""], save["errstring", reason]]];
+  If[lists, Partition[r, m], r]];
+firstMissing[r_] := First[FirstPosition[r, _Missing, {1}, {1}, Heads -> False]];
 expects[PropsSI, 6];
 
 Options[Props1SI] = {SuppressUnits -> False};

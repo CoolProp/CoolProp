@@ -51,6 +51,12 @@ case["props-unit-names", True, PropsSI["Smass", "T", 300 K, "P", 101.325 kPa, "W
 case["props-units-derivative", True, PropsSI["d(Hmass)/d(T)|P", "T", 300 K, "P", 1 atm, "Water"]];
 case["props-units-list", True, PropsSI["D", "T", {300, 310} K, "P", 1 atm, "Water"]];
 case["props-units-quality", True, PropsSI["H", "T", 300 K, "Q", 0.5, "Water"]];
+case["props-outputs", True, PropsSI["D,H,S", "T", 300, "P", 101325, "Water"]];
+case["props-outputs-list", True, PropsSI[{"D", "H", "S"}, "T", {300, 310}, "P", 101325, "Water"]];
+case["props-outputs-units", True, PropsSI["D,Z,d(Hmass)/d(T)|P", "T", 300 K, "P", 1 atm, "Water"]];
+case["props-outputs-one-fails", True, PropsSI["D,I", "T", 300, "P", 101325, "Water"]];
+case["props-outputs-bad-point", True, PropsSI["D,H", "T", {300, -5}, "P", 101325, "Water"]];
+case["props-outputs-bad-name", True, PropsSI["D,NotAnOutput", "T", 300, "P", 101325, "Water"]];
 case["props-bad-temperature", True, PropsSI["D", "T", -5, "P", 101325, "Water"]];
 case["props-bad-fluid", True, PropsSI["D", "T", 300, "P", 101325, "NotAFluid"]];
 case["props-bad-output", True, PropsSI["NotAnOutput", "T", 300, "P", 101325, "Water"]];
