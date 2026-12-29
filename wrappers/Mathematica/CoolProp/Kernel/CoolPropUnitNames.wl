@@ -46,11 +46,12 @@ KeyValueMap[Function[{name, unit}, With[{q = If[ListQ[unit], Quantity @@ unit, Q
 
 (* K is Wolfram's own symbol.  DSolve and others use K[1] in their results, so K can't have a value, and a second K
    in this context would be shown in red in a notebook.  So it has rules for when it is used as a unit.
-   Wolfram shortens 1 K to K before any rule is tried, so CoolProp.wl takes K alone as 1 kelvin. *)
+   Wolfram shortens 1 K to K before any rule is tried, so CoolProp.wl takes K alone as 1 kelvin.
+   Units need only negative powers, as in W/(m^2 K^4).  A positive one, as in K^2, is more likely a variable. *)
 With[{kelvin = Quantity[1., "Kelvins"]},
   K /: Times[K, x_?NumericQ] := x kelvin;
   K /: Times[K, x_Quantity] := x kelvin;
-  K /: Power[K, n_?NumericQ] := kelvin^n;
+  K /: Power[K, n_?Negative] := kelvin^n;
   K /: UnitConvert[K, to___] := UnitConvert[kelvin, to];
   K /: UnitConvert[from_, K] := UnitConvert[from, "Kelvins"]];
 

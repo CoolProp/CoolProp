@@ -7,7 +7,7 @@ If[Length[args] =!= 2, Print["Usage: TestFFI.wls <library> <reference.json>"]; E
 {lib, refFile} = args;
 here = DirectoryName[$InputFileName];
 source = FileNameJoin[{here, "..", "CoolProp", "Kernel", "CoolPropFFI.wl"}];
-expected = 41;  (* the exact number of tests, so that a run that stops early can't pass *)
+expected = 42;  (* the exact number of tests, so that a run that stops early can't pass *)
 
 passed = 0; run = 0;
 SetAttributes[test, HoldRest];
@@ -115,6 +115,12 @@ ran = 0; during = 0; wrong = 0; right = read[];
 task = SessionSubmit[ScheduledTask[ran++; cpSafe[cpState[lib, "AbstractState_keyed_output", 99999, dmass]], Quantity[0.01, "Seconds"]]];
 before = ran; Do[If[cpSafe[read[]] =!= right, wrong++], 20000]; during = ran - before; TaskRemove[task];
 test["a task with failing calls doesn't disturb good ones", If[wrong === 0 && during > 0, True, {"wrong" -> wrong, "task runs" -> during}]];
+water[t_] := First[cpCall[lib, "PropsSI", "D", "T", t, "P", 101325., "Water"]];
+ran = 0; wrong = 0; right = water[300.];
+task = SessionSubmit[ScheduledTask[ran++; water[310.], Quantity[0.01, "Seconds"]]];
+end = AbsoluteTime[] + 4; before = ran; While[AbsoluteTime[] < end, If[cpSafe[water[300.]] =!= right, wrong++]]; during = ran - before; TaskRemove[task];
+test["nor does one with other calls through cpCall", If[wrong === 0 && during > 20, True, {"wrong" -> wrong, "task runs" -> during}]];
+right = read[];
 
 (* An abort during calls *)
 test["calls work after an abort", CheckAbort[TimeConstrained[While[True, read[]], 0.3, Abort[]], Null]; cpSafe[read[]] === right];

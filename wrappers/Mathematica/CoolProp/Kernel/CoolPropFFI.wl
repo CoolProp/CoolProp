@@ -17,6 +17,7 @@ BeginPackage["CoolProp`CoolPropFFI`"];
 cpCall::usage = "cpCall[library, name, args...] returns {return value, list of all arguments after the call}.";
 cpState::usage = "cpState[library, name, args...] calls a function whose last three arguments report an error, without giving those three. It returns {return value, list of arguments after the call}, or throws cpError[code, text] with the tag cpTag.";
 cpWarning::usage = "cpWarning[library] returns CoolProp's latest warning text and clears it, or returns \"\".";
+cpForget::usage = "cpForget[library] drops the texts of an earlier warning and error.";
 cpSafe::usage = "cpSafe[expr] evaluates expr. It returns $Failed if a call in it could not be made, or cpError[code, text] if cpState reported an error.";
 cpError::usage = "cpError[code, text] is an error reported by CoolProp.";
 cpTag::usage = "cpTag is the tag that calls throw with when they fail.";
@@ -112,9 +113,12 @@ utf16[text_] := RawMemoryExport[NumericArray[Append[Flatten[
   If[# > 65535, {55296 + Quotient[# - 65536, 1024], 56320 + Mod[#, 1024]}, #] & /@ ToCharacterCode[text]], 0], "UnsignedInteger16"], "UnsignedInteger16"];
 
 cpCall[library_, name_, args___] := Module[{f = cpFunction[library, name], types = Rest[$cpSignatures[name]], values = {args}, given, r},
-  given = prepare[name, types, values];
-  r = f @@ given;
-  {checked[name, r], MapThread[get, {types, values, given}]}];
+  (* Without PreemptProtect, a call from a scheduled task or a Dynamic can start in the middle of this one, and this one
+     then returns the other's result, with no message. *)
+  PreemptProtect[
+    given = prepare[name, types, values];
+    r = f @@ given;
+    {checked[name, r], MapThread[get, {types, values, given}]}]];
 
 prepare[name_, types_, values_] := (
   If[Length[values] =!= Length[types], Message[cpCall::nargs, name, Length[types], Length[values]]; stop[]];
@@ -147,6 +151,15 @@ cpState[library_, name_, args___] := Module[{f = cpFunction[library, name], type
     If[RawMemoryRead[code] =!= 0, error = cpError[RawMemoryRead[code], get["c", {"", $textSize}, text]]]];
   If[error =!= 0, Throw[error, cpTag]];
   {checked[name, r], MapThread[get, {types, values, given}]}];
+
+(* Both texts stay in the library until they are read.  Asking for one with little room drops it, but if it was longer,
+   CoolProp saves an error about that, so the errors come last and may need a second try. *)
+cpForget[library_] := Module[{f = cpFunction[library, "get_global_param_string"]},
+  undisturbed[
+    f[First[warningBuffers[]], Last[forgetBuffers[]], $forgetSize];
+    If[f[First[forgetBuffers[]], Last[forgetBuffers[]], $forgetSize] =!= 1, f[First[forgetBuffers[]], Last[forgetBuffers[]], $forgetSize]]];];
+$forgetSize = 2000;
+forgetBuffers[] := forgetBuffers[] = {put["s", "errstring", {1, "get_global_param_string"}], RawMemoryAllocate["UnsignedInteger8", $forgetSize]};
 
 cpWarning[library_] := Module[{f = cpFunction[library, "get_global_param_string"], name, text, ok, result = ""},
   undisturbed[

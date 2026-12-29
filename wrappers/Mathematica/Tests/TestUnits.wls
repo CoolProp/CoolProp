@@ -6,7 +6,7 @@ args = Rest[$ScriptCommandLine];
 If[Length[args] =!= 1, Print["Usage: TestUnits.wls <library>"]; Exit[2]];
 lib = ExpandFileName[First[args]];
 paclet = ExpandFileName[FileNameJoin[{DirectoryName[$InputFileName], "..", "CoolProp"}]];
-expected = 68;
+expected = 70;
 
 passed = 0; run = 0;
 SetAttributes[test, HoldRest];
@@ -75,6 +75,10 @@ test["a derivative divides the units", same[PropsSI["d(Hmass)/d(T)|P", "T", room
 test["a second derivative divides by both", same[PropsSI["d(d(Hmass)/d(T)|P)/d(T)|P", "T", room, "P", oneAtm, "Water"], curve, "Joules"/("Kilograms" "Kelvins"^2)]];
 test["a second derivative with two different units", cpUnit[lib, "d(d(P)/d(Dmolar)|T)/d(T)|Dmolar"] === "Pascals" "Meters"^3/("Moles" "Kelvins")];
 
+(* A phase after the name of a value doesn't change its unit *)
+test["an imposed phase works with units", same[PropsSI["D", "T|liquid", room, "P", oneAtm, "Water"], PropsSI["D", "T|liquid", 300, "P", 101325, "Water"], density] &&
+  same[PropsSI["D", "T", room, "P|liquid", oneAtm, "Water"], PropsSI["D", "T", 300, "P|liquid", 101325, "Water"], density] && refuses[PropsSI["D", "Tx|liquid", room, "P", oneAtm, "Water"], "PropsSI::cplib"]];
+
 (* Lists *)
 points = PropsSI["D", "T", {300, 310}, "P", 101325, "Water"];
 test["each of several outputs has its own unit", With[{r = PropsSI["D,H,Z,d(Hmass)/d(T)|P", "T", room, "P", oneAtm, "Water"], p = PropsSI["D,H,Z,d(Hmass)/d(T)|P", "T", 300, "P", 101325, "Water"]},
@@ -133,8 +137,9 @@ test["unit names can be combined", same[PropsSI["T", "P", 1 atm, "S", 0.4184 kJ/
 test["results can be converted to a unit name's unit", Abs[QuantityMagnitude[UnitConvert[PropsSI["P", "T", 300 K, "Q", 0, "Water"], kPa]] - PropsSI["P", "T", 300, "Q", 0, "Water"]/1000] < 1.*^-9];
 test["\[Degree]C and \[Degree]F are not units, and are refused", {refuses[PropsSI["D", "T", 25 \[Degree]C, "P", 1 atm, "Water"], "PropsSI::cparg"], refuses[PropsSI["D", "T", 77 \[Degree]F, "P", 1 atm, "Water"], "PropsSI::cparg"]} === {True, True}];
 test["DSolve still works, since it uses K[1]", FreeQ[{DSolveValue[y'[x] == 3 x g[x], y[x], x], DSolveValue[y'[x] + g[x] y[x] == 0, y[x], x]}, Quantity]];
-test["K works in products, quotients, powers, and lists", {K/2, 5 K + 3 K, K^2, 6 W/m/K, {300, 310} K, UnitConvert[Quantity[300., "Kelvins"], K]} ===
-  {Quantity[0.5, "Kelvins"], Quantity[8., "Kelvins"], Quantity[1., "Kelvins"^2], Quantity[6., "Watts"/("Meters" "Kelvins")], {Quantity[300., "Kelvins"], Quantity[310., "Kelvins"]}, Quantity[300., "Kelvins"]}];
+test["K works in products, quotients, and lists", {K/2, 5 K + 3 K, 1/K, 6 W/(m^2 K^4), 6 W/m/K, {300, 310} K, UnitConvert[Quantity[300., "Kelvins"], K]} ===
+  {Quantity[0.5, "Kelvins"], Quantity[8., "Kelvins"], Quantity[1., 1/"Kelvins"], Quantity[6., "Watts"/("Meters"^2 "Kelvins"^4)], Quantity[6., "Watts"/("Meters" "Kelvins")], {Quantity[300., "Kelvins"], Quantity[310., "Kelvins"]}, Quantity[300., "Kelvins"]}];
+test["K as a variable: its positive powers are left alone", {K^2, Integrate[K^2, {K, 0, 1}], Sort[K /. Solve[K^2 == 4, K]]} === {HoldForm[K^2] // ReleaseHold, 1/3, {-2, 2}} && FreeQ[K^2, Quantity]];
 test["1 K, which Wolfram shortens to K, is a temperature", refuses[PropsSI["D", "T", 1 K, "P", 1 atm, "Water"], "PropsSI::cplib"] &&
   watch[PropsSI["D", "T", {1, 300} K, "P", 1 atm, "Water"]] === {{Missing["Failed"], PropsSI["D", "T", 300 K, "P", 1 atm, "Water"]}, {"PropsSI::cppoints"}}];
 test["a unit name can be used for something else", watch[Block[{m = 5, s = 2, R = 3}, {m + s + R, PropsSI["D", "T", 300 K, "P", 1 atm, "Water"]}]] === {{10, PropsSI["D", "T", 300 K, "P", 1 atm, "Water"]}, {}}];

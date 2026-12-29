@@ -6,7 +6,7 @@ args = Rest[$ScriptCommandLine];
 If[Length[args] =!= 2, Print["Usage: TestCalls.wls <library> <reference.json>"]; Exit[2]];
 lib = ExpandFileName[First[args]]; ref = Import[Last[args], "RawJSON"];
 paclet = ExpandFileName[FileNameJoin[{DirectoryName[$InputFileName], "..", "CoolProp"}]];
-expected = 107;
+expected = 115;
 
 passed = 0; run = 0;
 SetAttributes[test, HoldRest];
@@ -184,6 +184,14 @@ many = N[Subdivide[280, 360, 9999]];
 batch = First[AbsoluteTiming[PropsSI["D", "T", many, "P", 101325, "Water"]]]; singles = 10 First[AbsoluteTiming[PropsSI["D", "T", #, "P", 101325, "Water"] & /@ many[[;; ;; 10]]]];
 test["a list of 10,000 points takes less than a tenth of the time of single calls", If[batch < singles/10, True, {batch, singles}]];
 
+w = watch[{PropsSI["D", "T", {-5}, "P", 101325, "Water"], PropsSI["d(Hmass)/d(T)|P", "T", {-5}, "P", 101325, "Water"], PropsSI[{"D"}, "T", {-5}, "P", 101325, "Water"], PropsSI["D,H", "T", {-5}, "P", 101325, "Water"]}];
+test["a list of one failed point is a list too", w[[1 ;; 2]] === {{{Missing["Failed"]}, {Missing["Failed"]}, {{Missing["Failed"]}}, {{Missing["Failed"], Missing["Failed"]}}}, {"PropsSI::cppoints", "PropsSI::cppoints", "PropsSI::cpresults", "PropsSI::cpresults"}} && shows[w, failure]];
+test["an unknown fluid or output gives $Failed for a list of one as well", {watch[PropsSI["D", "T", {300}, "P", 101325, "NotAFluid"]][[1 ;; 2]], watch[PropsSI["NotAnOutput", "T", {300}, "P", 101325, "Water"]][[1 ;; 2]]} === Table[{$Failed, {"PropsSI::cplib"}}, 2]];
+(* The library knows two old ways to write REFPROP:: at one point only.  Without REFPROP, every form fails. *)
+old[fluid_, new_] := With[{r = Quiet[PropsSI["D", "T", 300, "P", 101325, #] & /@ {fluid, new}], l = Quiet[{PropsSI["D", "T", {300, 310}, "P", 101325, #], PropsSI["D,H", "T", 300, "P", 101325, #]} & /@ {fluid, new}]},
+  If[SameQ @@ r && SameQ @@ l && (NumberQ[First[r]] === VectorQ[l[[1, 1]], NumberQ] === VectorQ[l[[1, 2]], NumberQ]), True, {r, l}]];
+test["the old names for REFPROP work in lists too", {old["REFPROP-Water", "REFPROP::Water"], old["REFPROP-MIX:R32[0.7]&R125[0.3]", "REFPROP::R32[0.7]&R125[0.3]"]} === {True, True}];
+
 (* Several outputs *)
 at[t_, p_ : 101325] := PropsSI[#, "T", t, "P", p, "Water"] & /@ {"D", "H", "S"};
 closeAll[a_, b_] := Dimensions[a] === Dimensions[b] && AllTrue[Transpose[{Flatten[a], Flatten[b]}], close @@ # &];
@@ -213,6 +221,25 @@ test["an empty list of points gives an empty list", watch[PropsSI["D,H", "T", {}
 test["a warning with several outputs appears once", watch[PropsSI["D,V", "T", 300, "P", 101325, "HEOS::R32[0.697615]&R125[0.302385]"]][[2]] === {"PropsSI::cpwarn"}];
 test["one point with five outputs takes no longer than ten single calls", With[{t = First[AbsoluteTiming[Do[PropsSI["D,H,S,U,C", "T", 300, "P", 101325, "Water"], 50]]], s = First[AbsoluteTiming[Do[PropsSI["D", "T", 300, "P", 101325, "Water"], 500]]]}, If[t < s, True, {t, s}]]];
 test["a list of derivatives goes in one call", With[{t = First[AbsoluteTiming[PropsSI["d(Hmass)/d(T)|P", "T", many, "P", 101325, "Water"]]]}, If[t < singles/3, True, {t, singles}]]];
+
+(* A call that starts while another one is running, as from a scheduled task or a Dynamic, must not change its result or its error *)
+SetAttributes[during, HoldAll];
+during[taskCall_, call_, seconds_ : 4] := Module[{ran = 0, results = <||>, end, task, r},
+  task = SessionSubmit[ScheduledTask[ran++; Quiet[taskCall], Quantity[0.01, "Seconds"]]];
+  end = AbsoluteTime[] + seconds;
+  While[AbsoluteTime[] < end, r = call; results[r] = Lookup[results, Key[r], 0] + 1];
+  TaskRemove[task]; {ran, results}];
+steady[{ran_, results_}, right_] := If[ran > 20 && Keys[results] === {right} && First[results] > 100, True, {ran, results}];
+test["another call can't change a result", steady[during[PropsSI["D", "T", 310, "P", 101325, "Water"], PropsSI["D", "T", 300, "P", 101325, "Water"]], one]];
+test["or a list", With[{r = PropsSI["D,H", "T", {300, 305}, "P", 101325, "Water"]}, steady[during[PropsSI["D,H", "T", {310, 315}, "P", 101325, "Water"], PropsSI["D,H", "T", {300, 305}, "P", 101325, "Water"]], r]]];
+test["or a humid air result", With[{r = HAPropsSI["W", "T", 298.15, "P", 101325, "R", 0.5]}, steady[during[HAPropsSI["W", "T", 310, "P", 101325, "R", 0.9], HAPropsSI["W", "T", 298.15, "P", 101325, "R", 0.5]], r]]];
+(* The text in the message for PropsSI.  The task calls another function, whose messages are not looked at. *)
+given = None;
+test["or the text of an error", Block[{CoolProp`Private`issue = If[#1 === PropsSI, given = Last[{##}]] &},
+  steady[during[Props1SI["NotAFluid", "Tcrit"], given = None; PropsSI["D", "T", -5, "P", 101325, "Water"]; given], cold]]];
+(* A failed look at a name leaves its text in the library *)
+libraryText[] := CoolProp`CoolPropFFI`cpCall[lib, "get_global_param_string", "errstring", {"", 10000}, 10000][[2, 2]];
+test["an error from an earlier call is dropped", CoolProp`CoolPropFFI`cpCall[lib, "Props1SI", "NotAFluid", "Tcrit"]; PropsSI["D", "T", 300, "P", 101325, "Water"]; libraryText[] === ""];
 
 (* Information *)
 lists = {"fluids_list", "FluidsList", "fluidslist", "incompressible_list_pure", "incompressible_list_solution", "mixture_binary_pairs_list", "parameter_list", "predefined_mixtures", "cubic_fluids_list"};

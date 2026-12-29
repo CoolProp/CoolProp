@@ -72,11 +72,13 @@ $texts = <|"errstring" -> "", "warnstring" -> ""|>;
 save[name_, t_] := ($texts[name] = t; If[StringLength[t] <= 2000, t,
   StringTake[t, 1000] <> " ... " <> StringTake[t, -500] <> "\nThis is part of a text of " <> ToString[StringLength[t]] <> " characters. GetGlobalParamString[\"" <> name <> "\"] gives all of it."]);
 
-(* run[symbol, expr] gives the value of expr, or one message on symbol and $Failed.  CoolProp keeps warnings
-   apart from errors, so an old warning is dropped first, and a new one is shown with the result. *)
+(* run[symbol, expr] gives the value of expr, or one message on symbol and $Failed.  The library keeps the text of an
+   error or a warning until it is read, so old ones are dropped first, and a new warning is shown with the result.
+   All of it is one step for a scheduled task or a Dynamic, which could otherwise take the text, or leave its own.
+   So nothing in expr may wait for the user. *)
 SetAttributes[run, HoldAll];
-run[symbol_, expr_] := Block[{caller = Hold[symbol]}, Module[{r, warning},
-  If[StringQ[$library], Quiet[cpSafe[cpWarning[$library]]]];
+run[symbol_, expr_] := PreemptProtect[Block[{caller = Hold[symbol]}, Module[{r, warning},
+  If[StringQ[$library], Quiet[cpSafe[cpForget[$library]]]];
   r = Catch[Quiet[cpSafe[expr], {cpCall::nolib, cpCall::nofun, cpCall::nargs, cpCall::badarg, cpCall::failed}], failTag];
   If[Head[r] === cpError, r = failure["cplib", errorOr[Last[r]]]];
   Switch[r, failure["cplib", _], r = failure["cplib", save["errstring", Last[r]]], _failure | $Failed, save["errstring", ""]];
@@ -84,7 +86,7 @@ run[symbol_, expr_] := Block[{caller = Hold[symbol]}, Module[{r, warning},
     _failure, issue[symbol, Sequence @@ r]; $Failed,
     $Failed, issue[symbol, "cpcall"]; $Failed,
     _, warning = If[StringQ[$library], cpWarning[$library], ""];
-      If[warning =!= "", issue[symbol, "cpwarn", save["warnstring", StringTrim[warning]]]]; r]]];
+      If[warning =!= "", issue[symbol, "cpwarn", save["warnstring", StringTrim[warning]]]]; r]]]];
 errorOr[text_] := With[{t = StringTrim[text]}, If[t === "", "the calculation failed, and no reason was given.", t]];
 $room = 1000000;  (* CoolProp drops a text that doesn't fit *)
 errorText[] := With[{r = cpCall[lib[], "get_global_param_string", "errstring", {"", $room}, $room]},
@@ -107,8 +109,8 @@ find[] := Module[{found = cpLocate[]},
   $library = found["Library"]];
 
 SetLibrary[path_String] := run[SetLibrary, use[path]];
-SetLibrary[] := run[SetLibrary, If[$FrontEnd === Null, fail["cpnofe"],
-  With[{file = SystemDialogInput["FileOpen", First[$cpFolders, $HomeDirectory]]}, If[StringQ[file], use[file], $Canceled]]]];
+SetLibrary[] := If[$FrontEnd === Null, run[SetLibrary, fail["cpnofe"]],  (* the dialog is not in run, because it waits for the user *)
+  With[{file = SystemDialogInput["FileOpen", First[$cpFolders, $HomeDirectory]]}, If[StringQ[file], SetLibrary[file], $Canceled]]];
 SetLibrary[Automatic] := run[SetLibrary, If[! cpSave[None], fail["cpsettings", $cpSettings]]; automatic[]];
 SetLibrary[other_] := run[SetLibrary, fail["cparg", shown[other], "the path of a file, or Automatic"]];
 SetLibrary[a___] := Null /; (Message[SetLibrary::argt, SetLibrary, Length[{a}], 0, 1]; False);
@@ -146,7 +148,7 @@ numbers[x_] := With[{v = Developer`ToPackedArray[N[x]]}, If[Developer`PackedArra
 withUnits[f_, given_, names_, unitOf_, output_] := With[{values = kelvin /@ given}, If[! cpHasUnits[values], f[values],
   Module[{in, r},
     Scan[If[! cpHasUnits[{#}], aligned[#]] &, values];  (* so that 25 x is reported as not a number, and not as one without a unit *)
-    in = cpIn[values, unitOf /@ names, names];
+    in = cpIn[values, unitOf[withoutPhase[#]] & /@ names, names];
     If[StringQ[First[in]], fail @@ in];
     r = f[First[in]];
     Which[
@@ -156,6 +158,8 @@ withUnits[f_, given_, names_, unitOf_, output_] := With[{values = kelvin /@ give
       True, MapThread[cpOut[#1, unitOf[#2], True] &, {r, output}]]]]];
 (* Wolfram shortens 1 K to K *)
 kelvin[x_] := Which[x === K, Quantity[1., "Kelvins"], ListQ[x] && ! Developer`PackedArrayQ[x] && MemberQ[x, K], Replace[x, K -> Quantity[1., "Kelvins"], {1}], True, x];
+(* "T|liquid" is a temperature, with a phase that the user imposes.  The library has units for "T" only. *)
+withoutPhase[name_] := If[StringQ[name] && ! StringStartsQ[name, "d("], First[StringSplit[name, "|", 2]], name];
 (* A name that the library doesn't know gives the library's own text *)
 unitOf[name_] := Replace[cpUnit[lib[], name], {$Failed :> fail["cplib", errorText[]], p_List :> fail @@ p}];
 humidUnitOf[name_] := Replace[cpHAUnit[name], $Failed :> fail["cparg", shown[name], "a humid air parameter"]];
@@ -193,14 +197,19 @@ propsReason[args__][v1_, v2_] := Replace[Catch[propsPoint[args][v1, v2], failTag
 (* All of the results in one call: every output at the first point, then at the second, and so on.
    The library splits the outputs at commas.  A result that failed is Missing["Failed"]. *)
 propsTable[names_, name1_, name2_, fluid_, {v1_, v2_}] := Module[
-  {n = Length[v1], m = Length[names], parts = StringSplit[fluid, "::", 2], r, reason},
+  (* The library knows the old names, such as REFPROP-Water, only in its other functions *)
+  {n = Length[v1], m = Length[names], parts = StringSplit[StringReplace[fluid, StartOfString ~~ "REFPROP-MIX:" | "REFPROP-" -> "REFPROP::"], "::", 2], r, reason},
   (* The marker shows which results the library didn't write.  Fractions stay in the fluid's name. *)
   r = cpCall[lib[], "PropsSImulti", StringRiffle[names, ","], name1, v1, n, name2, v2, n,
     If[Length[parts] === 2, First[parts], "?"], Last[parts], {1.}, 1, ConstantArray[-1.*^99, n m], {n}, {m}][[2]];
   If[r[[-2 ;;]] === {{n}, {m}},
     r = r[[-3]],
     reason = errorText[];
-    If[! StringContainsQ[reason, "No outputs were able to be calculated"], fail["cplib", reason]];
+    If[! StringContainsQ[reason, "No outputs were able to be calculated"],
+      (* For a single result, the library gives this text for a bad name and for a bad value.  With the point given twice,
+         only a bad name still ends the call. *)
+      If[n m === 1, Return[Take[propsTable[names, name1, name2, fluid, {Join[v1, v1], Join[v2, v2]}], 1], Module]];
+      fail["cplib", reason]];
     r = ConstantArray[Indeterminate, n m]];
   If[FreeQ[r, Indeterminate | -1.*^99], r, Replace[r, Indeterminate | -1.*^99 -> Missing["Failed"], {1}]]];
 
