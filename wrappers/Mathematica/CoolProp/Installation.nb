@@ -161,8 +161,11 @@ Cell[TextData[{
  "This makes the paclet file and its help pages in a folder named ",
  StyleBox["build",
   FontWeight->"Bold"],
- ", beside this notebook.  It takes about a minute.  The first time, Wolfram \
-may also download some files of its own.  The result is the path of the file."
+ ", beside this notebook.  The first build makes all of the help pages, and can \
+take a minute or more.  Wolfram may also download some files of its own.  \
+Later builds are faster, because only the pages that changed are made again.  \
+Wait until the path of the paclet file appears in the output cell before \
+going on to chapter 4."
 }], "Text",
  CellChangeTimes->{{4.007533602928402*^9, 
   4.00753360713299*^9}},ExpressionUUID->"d11f1db8-c885-c041-ad21-\

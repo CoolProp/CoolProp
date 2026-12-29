@@ -350,7 +350,8 @@ Cell[TextData[{
  CellID->454181338,ExpressionUUID->"e94ab202-dcd4-cb43-87f4-f1b86f6a0372"],
 
 Cell[TextData[{
- "Several outputs can be given in one text with commas, as in ",
+ "Several outputs can be requested in one comma delimited text string, as in \
+",
  Cell[BoxData["\<\"D,H,S\"\>"], "InlineFormula",ExpressionUUID->
   "de03b7bd-7087-624d-a4d5-13f5a0e20769"],
  ", or as a list of names, as in ",
@@ -953,7 +954,7 @@ Cell[BoxData[
  CellID->370752970,ExpressionUUID->"988ec309-7159-0247-a5f0-e46a02b8828b"],
 
 Cell["\<\
-The density, enthalpy, and entropy of water, with the names in one text:\
+The density, enthalpy, and entropy of water, with the names in one text string:\
 \>", "ExampleText",
  CellID->729538661,ExpressionUUID->"ee48bd46-a9cf-e64d-90c9-a30927c47415"],
 
