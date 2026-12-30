@@ -23,7 +23,8 @@
 Needs["PacletTools`"];
 
 Module[{oldest, number, dir, out, result, built, archive = None, newer, marks, mark, changed = 0,
-    nbs, manifestFile, manifest, hash, unpacked, tmp = None, failed = False, started = False, removePaclets, fail},
+    nbs, manifestFile, manifest, hash, unpacked, tmp = None, failed = False, started = False, removePaclets, fail,
+    pages, outdated, remove},
   (* No .paclet may be left for the install step after a build that failed or was stopped *)
   removePaclets[] := (
     If[StringQ[out] && DirectoryQ[out], Quiet[DeleteFile /@ FileNames["*.paclet", out]]];
@@ -56,10 +57,22 @@ Module[{oldest, number, dir, out, result, built, archive = None, newer, marks, m
   oldest = First[oldest];
   number[v_String] := ToExpression /@ StringSplit[v, "."];   (* so that 14.10 is newer than 14.2 *)
 
+  (* The help pages in a paclet folder, as <|path inside Documentation -> date|> *)
+  pages[folder_] := With[{d = FileNameJoin[{folder, "Documentation"}]},
+    Association[(StringDrop[#, StringLength[d]] -> AbsoluteTime[FileDate[#]]) & /@ FileNames["*.nb", d, Infinity]]];
+
   (* Aborting the evaluation in a notebook comes here, and so does the abort
      that fail itself makes in a notebook; failed shows it has already cleaned up. *)
   CheckAbort[
   Print["Building ", dir, " for Wolfram ", oldest, " and later"];
+  (* PacletBuild leaves the pages of an earlier build where they are.  A page that was removed from the source would be
+     packed again, so everything is then built again.  A changed page that isn't built would go unnoticed, so its
+     earlier build is deleted. *)
+  With[{old = FileNameJoin[{out, Get[FileNameJoin[{dir, "PacletInfo.wl"}]]["Name"]}], source = pages[dir]},
+    outdated = Keys[Select[Normal[pages[old]], Lookup[source, First[#], Infinity] > Last[#] &]];
+    remove = If[SubsetQ[Keys[source], outdated], FileNameJoin[{old, "Documentation"}] <> # & /@ outdated, {old}];
+    Quiet[If[DirectoryQ[#], DeleteDirectory[#, DeleteContents -> True], DeleteFile[#]] & /@ remove];
+    If[AnyTrue[remove, FileExistsQ], fail["delete the earlier build by hand, and build again: ", old]]];
   (* The docs build starts one parallel kernel per processor core unless some
      are running, which can be more than the license allows.  It uses one at a
      time, so start one here and close it afterward. *)
@@ -72,8 +85,8 @@ Module[{oldest, number, dir, out, result, built, archive = None, newer, marks, m
   If[! StringQ[built] || ! DirectoryQ[built] || ! StringQ[archive] || ! FileExistsQ[archive], fail["PacletBuild gave no paclet: ", result]];
 
   (* The builder can leave out a page and still report success *)
-  With[{lost = Complement @@ (Function[d, StringDrop[#, StringLength[d]] & /@ FileNames["*.nb", d, Infinity]] /@
-      {FileNameJoin[{dir, "Documentation"}], FileNameJoin[{built, "Documentation"}]})},
+  With[{lost = Complement[Keys[pages[dir]], Keys[pages[built]]], extra = Complement[Keys[pages[built]], Keys[pages[dir]]]},
+    If[extra =!= {}, fail["the build has help pages that the source doesn't, such as ", FileNameTake[First[extra]]]];
     If[lost =!= {}, fail[Length[lost], " help pages were not built, such as ", FileNameTake[First[lost]]]]];
 
   (* Lowers a version mark that is newer than the oldest supported version.  The

@@ -138,18 +138,20 @@ going on to chapter 3."
 f1a367cbd19f"],
 
 Cell[BoxData[
- RowBox[{"paclet", " ", "=", " ", 
-  RowBox[{"If", "[", 
-   RowBox[{
-    RowBox[{"TrueQ", "[", "ready", "]"}], ",", " ", 
-    RowBox[{"Get", "[", 
-     RowBox[{"FileNameJoin", "[", 
-      RowBox[{"{", 
-       RowBox[{
-        RowBox[{"NotebookDirectory", "[", "]"}], ",", 
-        " ", "\"\<BuildPaclet.wls\>\""}], "}"}], "]"}], "]"}], ",", 
-    " ", "\"\<Nothing was built.  Evaluate the check in chapter 1 \
-first.\>\""}], "]"}]}]], "Input",
+ RowBox[{
+  RowBox[{"paclet", " ", "=", " ", "None"}], ";", " ", 
+  RowBox[{"paclet", " ", "=", " ", 
+   RowBox[{"If", "[", 
+    RowBox[{
+     RowBox[{"TrueQ", "[", "ready", "]"}], ",", " ", 
+     RowBox[{"Get", "[", 
+      RowBox[{"FileNameJoin", "[", 
+       RowBox[{"{", 
+        RowBox[{
+         RowBox[{"NotebookDirectory", "[", "]"}], ",", 
+         " ", "\"\<BuildPaclet.wls\>\""}], "}"}], "]"}], "]"}], ",", 
+     " ", "\"\<Nothing was built.  Evaluate the check in chapter 1 \
+first.\>\""}], "]"}]}]}]], "Input",
  Background->RGBColor[0.94, 0.97, 1],
  ExpressionUUID->"7f02f71f-923b-0d49-b8a0-ec5fe4e9e87e"],
 

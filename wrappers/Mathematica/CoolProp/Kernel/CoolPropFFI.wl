@@ -79,8 +79,9 @@ cpFunction[library_, name_] := Module[{sig, f},
 
 (* Only one CoolProp library in a kernel, except on Windows.  Linux merges some C++ data of all the open copies,
    whatever way they are opened, so the copy opened last does the calculations for all of them (seen on RHEL 9 with
-   CoolProp 8.2.0).  macOS is not tested, and is treated the same way.  Links to one file count as one library. *)
-$opened = None;
+   CoolProp 8.2.0).  macOS is not tested, and is treated the same way.  Links to one file count as one library.
+   CheckComputer.wls reads this file again, and a library that is open then stays the only one. *)
+If[! StringQ[$opened], $opened = None];
 cpBlocked[library_] := $OperatingSystem =!= "Windows" && StringQ[$opened] && library =!= $opened && ! sameFile[library, $opened];
 sameFile[a_, b_] := With[{ids = fileId /@ {a, b}}, FreeQ[ids, $Failed] && SameQ @@ ids];
 fileId[path_] := If[$OperatingSystem === "Unix",

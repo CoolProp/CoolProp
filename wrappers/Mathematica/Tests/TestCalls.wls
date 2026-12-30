@@ -6,7 +6,7 @@ args = Rest[$ScriptCommandLine];
 If[Length[args] =!= 2, Print["Usage: TestCalls.wls <library> <reference.json>"]; Exit[2]];
 lib = ExpandFileName[First[args]]; ref = Import[Last[args], "RawJSON"];
 paclet = ExpandFileName[FileNameJoin[{DirectoryName[$InputFileName], "..", "CoolProp"}]];
-expected = 115;
+expected = 116;
 
 passed = 0; run = 0;
 SetAttributes[test, HoldRest];
@@ -187,9 +187,13 @@ test["a list of 10,000 points takes less than a tenth of the time of single call
 w = watch[{PropsSI["D", "T", {-5}, "P", 101325, "Water"], PropsSI["d(Hmass)/d(T)|P", "T", {-5}, "P", 101325, "Water"], PropsSI[{"D"}, "T", {-5}, "P", 101325, "Water"], PropsSI["D,H", "T", {-5}, "P", 101325, "Water"]}];
 test["a list of one failed point is a list too", w[[1 ;; 2]] === {{{Missing["Failed"]}, {Missing["Failed"]}, {{Missing["Failed"]}}, {{Missing["Failed"], Missing["Failed"]}}}, {"PropsSI::cppoints", "PropsSI::cppoints", "PropsSI::cpresults", "PropsSI::cpresults"}} && shows[w, failure]];
 test["an unknown fluid or output gives $Failed for a list of one as well", {watch[PropsSI["D", "T", {300}, "P", 101325, "NotAFluid"]][[1 ;; 2]], watch[PropsSI["NotAnOutput", "T", {300}, "P", 101325, "Water"]][[1 ;; 2]]} === Table[{$Failed, {"PropsSI::cplib"}}, 2]];
-(* The library knows two old ways to write REFPROP:: at one point only.  Without REFPROP, every form fails. *)
+(* The library knows two old ways to write REFPROP:: at one point only.  Without REFPROP, every form fails, so the values
+   show nothing then.  The error for a fluid that doesn't exist names the backend, with or without REFPROP. *)
 old[fluid_, new_] := With[{r = Quiet[PropsSI["D", "T", 300, "P", 101325, #] & /@ {fluid, new}], l = Quiet[{PropsSI["D", "T", {300, 310}, "P", 101325, #], PropsSI["D,H", "T", 300, "P", 101325, #]} & /@ {fluid, new}]},
   If[SameQ @@ r && SameQ @@ l && (NumberQ[First[r]] === VectorQ[l[[1, 1]], NumberQ] === VectorQ[l[[1, 2]], NumberQ]), True, {r, l}]];
+asked[fluid_] := With[{w = watch[{PropsSI["D", "T", {300, 310}, "P", 101325, fluid], PropsSI["D,H", "T", 300, "P", 101325, fluid]}]},
+  If[w[[1 ;; 2]] === {{$Failed, $Failed}, {"PropsSI::cplib", "PropsSI::cplib"}} && StringCount[squash[w[[3]]], "backend: \"REFPROP\", fluid: \"NotAFluid"] === 2, True, w]];
+test["the old names for REFPROP reach its backend in lists too", {asked["REFPROP-NotAFluid"], asked["REFPROP-MIX:NotAFluid[0.7]&Water[0.3]"]} === {True, True}];
 test["the old names for REFPROP work in lists too", {old["REFPROP-Water", "REFPROP::Water"], old["REFPROP-MIX:R32[0.7]&R125[0.3]", "REFPROP::R32[0.7]&R125[0.3]"]} === {True, True}];
 
 (* Several outputs *)

@@ -76,7 +76,7 @@ Wolfram still marks FFI as experimental. Keeping every FFI call in one private f
 
 **Speed and memory**
 - State calls reuse one error-code buffer and one text buffer for the whole session, and warning checks reuse another. Making new buffers for each call takes about seven times as long.
-- The buffers are cleared before each call. The call and the reading of its buffers can't be interrupted by an abort or by a `Dynamic` update, so one call never sees another's error. The high-level functions are protected in the same way, from before the call until its error or warning has been read. Without that, a call from a scheduled task or a `Dynamic` can start in the middle of another, which then returns the wrong number with no message. Freeing a state happens at times Wolfram chooses, so it uses its own buffers.
+- The buffers are cleared before each call. The call and the reading of its buffers can't be interrupted by an abort or by a `Dynamic` update, so one call never sees another's error. The high-level functions are protected in the same way, from before the call until its error or warning has been read. Without that, a call from a scheduled task or a `Dynamic` can start in the middle of another, which then returns the wrong number with no message. The price is that a `Dynamic` or a scheduled task waits for a whole list. That matters for `HAPropsSI` and `PhaseSI`, which need one call for each point: 1,000 points took 0.1 to 0.3 seconds, and 20,000 wet bulb points took 4 seconds. The help pages of both say so. Freeing a state happens at times Wolfram chooses, so it uses its own buffers.
 - Lists go to the library as whole `Real64` arrays. They are checked for infinity and other bad values all at once, not one number at a time.
 
 ## Finding the library

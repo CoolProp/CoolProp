@@ -45,9 +45,11 @@ Evaluate this in any notebook, with the path of your copy, such as `C:/Users/me/
 
 ```wolfram
 folder = "/path/to/CoolProp/wrappers/Mathematica/CoolProp";
+paclet = None;
 paclet = Get[FileNameJoin[{folder, "BuildPaclet.wls"}]]
-PacletUninstall /@ PacletFind["CoolProp"];   (* any earlier version *)
-PacletInstall[paclet]
+If[StringQ[paclet] && FileExistsQ[paclet],   (* only after a good build *)
+ PacletUninstall /@ PacletFind["CoolProp"];   (* any earlier version *)
+ PacletInstall[paclet]]
 ```
 
 The paclet can also be built from a terminal, with `wolframscript -file BuildPaclet.wls` in the paclet's folder. The file is then in its `build` folder.

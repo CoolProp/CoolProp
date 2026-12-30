@@ -7,7 +7,7 @@ If[Length[args] =!= 2, Print["Usage: TestFFI.wls <library> <reference.json>"]; E
 {lib, refFile} = args;
 here = DirectoryName[$InputFileName];
 source = FileNameJoin[{here, "..", "CoolProp", "Kernel", "CoolPropFFI.wl"}];
-expected = 42;  (* the exact number of tests, so that a run that stops early can't pass *)
+expected = 43;  (* the exact number of tests, so that a run that stops early can't pass *)
 
 passed = 0; run = 0;
 SetAttributes[test, HoldRest];
@@ -124,6 +124,10 @@ right = read[];
 
 (* An abort during calls *)
 test["calls work after an abort", CheckAbort[TimeConstrained[While[True, read[]], 0.3, Abort[]], Null]; cpSafe[read[]] === right];
+
+(* CheckComputer.wls reads the file again.  Forgetting the open library would let a second one be opened, except on Windows. *)
+opened[] := Symbol[private <> "$opened"];
+test["the open library is still known after the file is read again", With[{was = opened[]}, Get[source]; StringQ[was] && opened[] === was]];
 
 (* Memory *)
 fill[n_] := Do[cpCall[lib, "get_global_param_string", "version", {"", 50000}, 50000], n];

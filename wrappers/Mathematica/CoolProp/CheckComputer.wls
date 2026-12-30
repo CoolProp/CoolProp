@@ -12,7 +12,7 @@
 
 Installation::stop = "`1`";
 
-Module[{stop, folder = DirectoryName[$InputFileName], library = Global`library, path, result, found},
+Module[{stop, folder = DirectoryName[$InputFileName], library = Global`library, path, result, found, missing, unusable},
   (* Without Identity, a long text is shortened in the message *)
   stop[reason_] := Block[{$MessagePrePrint = Identity}, Message[Installation::stop, reason]; False];
 
@@ -25,6 +25,10 @@ Module[{stop, folder = DirectoryName[$InputFileName], library = Global`library, 
 
     library =!= Automatic && ! StringQ[library],
     stop["The CoolProp library must be Automatic, or a path in quotation marks. Correct the cell above, and evaluate it first."],
+
+    missing = Select[{"CoolPropFFI.wl", "CoolPropPaths.wl"}, ! FileExistsQ[FileNameJoin[{folder, "Kernel", #}]] &];
+    missing =!= {},
+    stop["These files of the paclet are missing in " <> FileNameJoin[{folder, "Kernel"}] <> ": " <> StringRiffle[missing, ", "] <> ". Copy the whole CoolProp folder again."],
 
     True,
     (* The paclet's own search for the library, without loading the paclet *)
@@ -39,15 +43,18 @@ Module[{stop, folder = DirectoryName[$InputFileName], library = Global`library, 
 
       True,
       result = CoolProp`CoolPropPaths`cpLocate[]; found = result["Library"];
+      unusable = If[result["Problems"] === {}, "", "This can't be used: " <> StringRiffle[StringRiffle[Rest[#], ", version "] & /@ result["Problems"], "; "]];
       Which[
         StringQ[library] && found =!= path,
         stop["The paclet would use " <> ToString[found] <> " and not " <> path <> "."],
 
         StringQ[found],
-        Print["Ready to install, with CoolProp ", CoolProp`CoolPropPaths`cpCheckLibrary[found]["Text"], " in ", found]; True,
+        Print["Ready to install, with CoolProp ", CoolProp`CoolPropPaths`cpCheckLibrary[found]["Text"], " in ", found];
+        (* Such as a saved library that is gone, so that the use of another one is no surprise *)
+        If[unusable =!= "", Print[unusable]]; True,
 
         True,
         stop["No CoolProp library, version 8.1.0 or later, was found. Put it in one of these folders, or give its path in the cell above: " <>
           StringRiffle[CoolProp`CoolPropPaths`$cpFolders, ", "] <>
-          If[result["Problems"] === {}, "", ". This can't be used: " <> StringRiffle[StringRiffle[Rest[#], ", version "] & /@ result["Problems"], "; "] <>
+          If[unusable === "", "", ". " <> unusable <>
             If[MemberQ[result["Problems"], {"cprestart", _}], ". Evaluate Quit[], and try again", ""]]]]]]]
