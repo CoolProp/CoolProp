@@ -6,6 +6,13 @@ Changelog for CoolProp
    space, so a number linked twice with the named form (one underscore) triggers
    a duplicate target name warning in the docs build.
 
+8.3.0
+-----
+
+Bug fixes:
+
+* PT flash of mixtures with helium, or with another component of very low critical temperature: most two-phase states that were reported as single phase are now found, and some false splits of gas states are gone (COO-256).
+
 8.2.0
 -----
 
