@@ -5532,10 +5532,12 @@ TEST_CASE("Chebyshev extrema are isolated with certified Bernstein root finding 
     using Expansion = superancillary::ChebyshevExpansion<std::vector<double>>;
     using Approximation = superancillary::ChebyshevApproximation1D<std::vector<double>>;
     auto make = [](std::vector<Expansion> expansions) { return Approximation(std::move(expansions)); };
+    // Absolute: Catch::Approx keeps its default relative tolerance (1.2e-5) even when a margin is given
+    auto near_abs = [](double x, double expected, double tol) { return std::abs(x - expected) <= tol; };
     SECTION("T2 has its extremum at the middle of the interval") {
         const auto approx = make({Expansion(2.0, 6.0, {0, 0, 1})});
         REQUIRE(approx.get_x_at_extrema().size() == 1);
-        CHECK(approx.get_x_at_extrema()[0] == Catch::Approx(4.0).margin(1e-14));
+        CHECK(near_abs(approx.get_x_at_extrema()[0], 4.0, 1e-14));
     }
     SECTION("An extremum exactly where two expansions meet is found once") {
         // (x-1)^2 on [0, 1] and [1, 2]: each derivative vanishes at its end of the shared point
@@ -5546,16 +5548,17 @@ TEST_CASE("Chebyshev extrema are isolated with certified Bernstein root finding 
         REQUIRE(solns.size() == 2);
         std::vector<double> x{solns[0].first, solns[1].first};
         std::sort(x.begin(), x.end());
-        CHECK(x[0] == Catch::Approx(0.5).margin(1e-12));
-        CHECK(x[1] == Catch::Approx(1.5).margin(1e-12));
+        CHECK(near_abs(x[0], 0.5, 1e-12));
+        CHECK(near_abs(x[1], 1.5, 1e-12));
     }
-    SECTION("Two extrema 1e-6 apart are both found to round-off") {
-        // f'(u) = (u - a)(u - b); companion-matrix eigenvalues of a near-double root are only good to ~eps/(b - a)
+    SECTION("Two extrema 1e-6 apart are both found") {
+        // f'(u) = (u - a)(u - b); companion-matrix eigenvalues of a near-double root are only good to ~eps/(b - a).
+        // So are the stored coefficients: rounding them moves the roots by ~eps/(b - a) = 2e-10
         const double a = 0.3, b = 0.3 + 1e-6;
         const auto approx = make({Expansion(-1.0, 1.0, {-(a + b) / 4, 0.25 + a * b, -(a + b) / 4, 1.0 / 12})});
         REQUIRE(approx.get_x_at_extrema().size() == 2);
-        CHECK(approx.get_x_at_extrema()[0] == Catch::Approx(a).margin(1e-13));
-        CHECK(approx.get_x_at_extrema()[1] == Catch::Approx(b).margin(1e-13));
+        CHECK(near_abs(approx.get_x_at_extrema()[0], a, 1e-9));
+        CHECK(near_abs(approx.get_x_at_extrema()[1], b, 1e-9));
     }
     SECTION("Two extrema near the resolution of the derivative do not throw") {
         // 1e-9 apart, the derivative between them is ~1e-19, near its rounding: one or two splits, at the pair
@@ -5565,7 +5568,7 @@ TEST_CASE("Chebyshev extrema are isolated with certified Bernstein root finding 
         REQUIRE(!x.empty());
         REQUIRE(x.size() <= 2);
         for (double xi : x) {
-            CHECK(xi == Catch::Approx(a).margin(1e-8));
+            CHECK(near_abs(xi, a, 1e-7));
         }
     }
     SECTION("A stationary inflection leaves a single solution of the inverse") {
@@ -5573,7 +5576,7 @@ TEST_CASE("Chebyshev extrema are isolated with certified Bernstein root finding 
         const auto approx = make({Expansion(-1.0, 1.0, {0, 0.75, 0, 0.25})});
         auto solns = approx.get_x_for_y(0.5, 64, 100U, 1e-12);
         REQUIRE(solns.size() == 1);
-        CHECK(solns[0].first == Catch::Approx(std::cbrt(0.5)).margin(1e-12));
+        CHECK(near_abs(solns[0].first, std::cbrt(0.5), 1e-12));
     }
     SECTION("Expansions above the tabulated Bernstein degree fall back to eigenvalues") {
         std::vector<double> c(21, 0.0);
@@ -5581,11 +5584,55 @@ TEST_CASE("Chebyshev extrema are isolated with certified Bernstein root finding 
         c[20] = 1e-14;
         const auto approx = make({Expansion(2.0, 6.0, c)});
         REQUIRE(approx.get_x_at_extrema().size() == 1);
-        CHECK(approx.get_x_at_extrema()[0] == Catch::Approx(4.0).margin(1e-12));
+        CHECK(near_abs(approx.get_x_at_extrema()[0], 4.0, 1e-12));
+    }
+    SECTION("Derivative coefficients near the overflow threshold") {
+        // f' = A (T0 + T1 + T2 + T3) = 2 A u (2u - 1)(u + 1): each coefficient is finite, but the sums of the
+        // Bernstein conversion overflow unless they are scaled first
+        const double A = 8e307;
+        const auto approx = make({Expansion(-1.0, 1.0, {0, A / 2, 0, A / 6, A / 8})});
+        const auto& x = approx.get_x_at_extrema();
+        REQUIRE(x.size() == 3);
+        CHECK(near_abs(x[0], -1.0, 1e-8));
+        CHECK(near_abs(x[1], 0.0, 1e-14));
+        CHECK(near_abs(x[2], 0.5, 1e-14));
+    }
+    SECTION("An extremum at an end of the whole range leaves it monotonic") {
+        // f' = 1 + 2^-52 + u vanishes one ulp below -1, which is within rounding of -1
+        const double d = std::ldexp(1.0, -52);
+        const auto left = make({Expansion(-1.0, 1.0, {0, 1 + d, 0.25})});
+        CHECK(left.is_monotonic());
+        CHECK(left.get_x_for_y(left.eval(-1.0), 64, 100U, 1e-12).size() == 1);
+        const auto right = make({Expansion(-1.0, 1.0, {0, 1 + d, -0.25})});
+        CHECK(right.is_monotonic());
+        CHECK(right.get_x_for_y(right.eval(1.0), 64, 100U, 1e-12).size() == 1);
+    }
+    SECTION("An extremum where two expansions meet is kept when both derivatives vanish one ulp outside") {
+        // (x-1)^2 again, with rounded slopes.  Rejecting both roots would merge the two branches into one
+        // interval with equal values at its ends, and the inverse would lose both solutions
+        const double c1 = 0.5 * (1 + std::ldexp(1.0, -52));
+        const auto approx = make({Expansion(0.0, 1.0, {0.375, -c1, 0.125}), Expansion(1.0, 2.0, {0.375, c1, 0.125})});
+        REQUIRE(approx.get_x_at_extrema().size() == 1);
+        CHECK(approx.get_x_at_extrema()[0] == 1.0);
+        CHECK(approx.get_x_for_y(0.25, 64, 100U, 1e-12).size() == 2);
+    }
+    SECTION("A solution shared by two monotonic intervals is returned once") {
+        // u^3 + 2^-50 u is strictly increasing, but its slope at 0 is within rounding of zero, so it is split there
+        const auto approx = make({Expansion(-1.0, 1.0, {0, 0.75 + std::ldexp(1.0, -50), 0, 0.25})});
+        REQUIRE(approx.get_x_at_extrema().size() == 1);
+        const double xs = approx.get_x_at_extrema()[0];
+        CHECK(near_abs(xs, 0.0, 1e-7));
+        const auto solns = approx.get_x_for_y(approx.eval(xs), 64, 100U, 1e-30);
+        REQUIRE(solns.size() == 1);
+        CHECK(solns[0].first == xs);
+        // Distinct solutions on either side of a true extremum are not merged, however close
+        const auto parabola = make({Expansion(-1.0, 1.0, {0.5, 0, 0.5})});
+        CHECK(parabola.get_x_for_y(1e-14, 64, 100U, 1e-30).size() == 2);
+        CHECK(parabola.get_x_for_y(0.0, 64, 100U, 1e-30).size() == 1);
     }
 }
 
-TEST_CASE_METHOD(SuperAncillaryOnFixture, "Every superancillary extremum is a zero of the derivative, and none is missed (COO-229)", "[superanc]") {
+TEST_CASE_METHOD(SuperAncillaryOnFixture, "Every superancillary extremum is a zero of the derivative and none is missed (COO-229)", "[superanc]") {
     // The companion-matrix eigenvalues left |y'(x)| at up to 2e-5 of the derivative's coefficient scale at the
     // caloric extrema (e.g. Isohexane s'', Oxygen h''); the refined Bernstein roots are at round-off.  A dense
     // scan of the sign of y' guards the other direction: every sign change lies next to a reported extremum.
@@ -5594,13 +5641,9 @@ TEST_CASE_METHOD(SuperAncillaryOnFixture, "Every superancillary extremum is a ze
     for (const auto& f : strsplit(CoolProp::get_global_param_string("FluidsList"), ',')) {
         shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory("HEOS", f));
         auto& rHEOS = *dynamic_cast<HelmholtzEOSMixtureBackend*>(AS.get());
-        std::shared_ptr<EquationOfState::SuperAncillary_t> sa;
-        try {
-            sa = rHEOS.get_superanc();
-        } catch (const std::exception&) {
-            continue;  // pseudo-pure fluids
-        }
-        if (!sa) continue;
+        if (!rHEOS.is_pure()) continue;  // get_superanc() throws for pseudo-pure fluids
+        const auto sa = rHEOS.get_superanc();
+        if (!sa) continue;  // no fit for this fluid
         ++nfluids;
         rHEOS.ensure_caloric_superancillaries();
         auto check = [&](const std::string& key, const auto& approx) {

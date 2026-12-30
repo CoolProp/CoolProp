@@ -151,7 +151,17 @@ inline void companion_matrix_transposed(const std::vector<double>& coeffs, Eigen
 template <int N>
 inline ChebyshevBernstein::Stats real_roots_n(const double* c, std::vector<ChebyshevBernstein::Root>& out) {
     ChebyshevBernstein::Coeffs<N> a;
-    std::copy(c, c + N + 1, a.begin());
+    // Scale by a power of two so that the largest coefficient is in [0.5, 1): the roots do not move, and the
+    // sums of the conversion and the subdivision cannot overflow.  (Non-finite input is passed through.)
+    double cmax = 0;
+    for (int i = 0; i <= N; ++i) {
+        cmax = std::max(cmax, std::abs(c[i]));
+    }
+    int exponent = 0;
+    if (std::isfinite(cmax)) {
+        std::frexp(cmax, &exponent);
+    }
+    std::transform(c, c + N + 1, a.begin(), [exponent](double v) { return std::ldexp(v, -exponent); });
     // An unknown sign (a Bernstein coefficient within rounding of zero) stops the subdivision at depth 16 by
     // default, an interval of 2^-15.  Go to depth 30 (2^-29): a simple root on an end of [-1, 1], where
     // neighbouring expansions meet, is then pinned to ~2e-9 of the interval.  Deeper does not help a cluster
@@ -568,9 +578,11 @@ struct ChebyshevApproximation1D
      \param thresh_im The threshold on the imaginary part of an eigenvalue rootfinding solution to deem it to be "real enough";
      only used for expansions of degree above ChebyshevBernstein::MAX_DEGREE + 1
 
-     The roots of each derivative are isolated by ChebyshevBernstein::real_roots, which certifies that every
-     root in the expansion's interval is reported.  Throws std::invalid_argument if a derivative coefficient
-     is not finite, or the subdivision budget runs out before every root is isolated.
+     The roots of each derivative of degree up to ChebyshevBernstein::MAX_DEGREE are isolated by
+     ChebyshevBernstein::real_roots, which certifies that every root in the expansion's interval is reported.
+     Above that degree they come from companion-matrix eigenvalues, without that guarantee.  Throws
+     std::invalid_argument if a derivative coefficient is not finite, the subdivision budget runs out before
+     every root is isolated, or the eigenvalue solver fails.
     */
     std::vector<double> determine_extrema(const std::decay_t<decltype(m_expansions)>& expansions, double thresh_im) const {
         std::vector<double> x_at_extrema;
@@ -625,7 +637,9 @@ struct ChebyshevApproximation1D
             }
             for (const auto& r : roots) {
                 // Without a sign change, an uncertified interval on an end most likely holds a root at that end,
-                // where the neighbouring expansion reports it too: take the end, so that the two coincide
+                // where the neighbouring expansion reports it too: take the end, so that the two coincide.
+                // The root may also be within rounding outside the end.  Do not reject it: where two expansions
+                // meet, both could, and the inverse would lose solutions on either side of the extremum
                 double u = r.u;
                 if (!r.certified && !r.sign_change) {
                     if (r.ua == -1) {
@@ -687,6 +701,9 @@ struct ChebyshevApproximation1D
 
             for (auto j = 0; j < static_cast<int>(newx.size() - 1); ++j) {
                 double xmin = newx[j], xmax = newx[j + 1];
+                if (xmin == xmax) {
+                    continue;  // an extremum at an end of the whole range splits nothing
+                }
                 IntervalMatch im;
                 // Loop over the expansions that contain one of the values of x
                 // that intersect the interval defined by [xmin, xmax]
@@ -843,6 +860,9 @@ struct ChebyshevApproximation1D
     }
 
     /** Solve for (possibly multiple) values of the independent variable x given a value of the dependent variable y
+
+     The solutions are in increasing order of x.  One at a point shared by neighbouring intervals or expansions is
+     returned once.
      */
     const auto get_x_for_y(double y, unsigned int bits, std::size_t max_iter, double boundsftol) const {
         std::vector<std::pair<double, int>> solns;
@@ -858,7 +878,11 @@ struct ChebyshevApproximation1D
                     if (ei.contains_y(y)) {
                         const ChebyshevExpansion<ArrayType>& e = m_expansions[ei.idx];
                         auto [xvalue, num_steps] = e.solve_for_x_count(y, ei.xmin, ei.xmax, bits, max_iter, boundsftol);
-                        solns.emplace_back(xvalue, static_cast<int>(num_steps));
+                        // At a shared end both sides return that very value, so compare exactly: distinct
+                        // solutions, however close, are never merged
+                        if (solns.empty() || solns.back().first != xvalue) {
+                            solns.emplace_back(xvalue, static_cast<int>(num_steps));
+                        }
                     }
                 }
             }

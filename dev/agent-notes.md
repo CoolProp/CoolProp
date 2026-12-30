@@ -399,9 +399,11 @@ recorded history of finished or abandoned work were dropped (they remain in
   piece boundary.  An uncertified Bernstein interval is 2^-29 wide in u
   (ambiguous depth 30), or a touching chain of them below ~4e-6 in u (node
   budget 2000): a cluster where y′ is within rounding of zero, or a root on an
-  end, so splitting there is exact to round-off; only budget exhaustion
-  throws.  Expansions above degree 18 still use the (now balanced) eigenvalue
-  path.  To
+  end, so splitting there is exact to round-off.  Construction throws for a
+  non-finite derivative coefficient (look at the fit) or an exhausted node
+  budget (look at the subdivision).  Never reject an ambiguous root at a piece
+  end: at a joint both pieces could, and the inverse loses solutions.
+  Expansions above degree 18 still use the (now balanced) eigenvalue path.  To
   compare extrema across a change, dump `get_x_at_extrema()` for all 11
   approximations of every fluid (D, P, H, S, U × Q, plus `get_invlnp()`) and
   judge disagreements by |y′(x)|, which needs a term for the spacing of
