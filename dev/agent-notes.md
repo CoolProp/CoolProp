@@ -371,6 +371,14 @@ recorded history of finished or abandoned work were dropped (they remain in
   these as gains.  Judge new splits on the density of any phase that is over 99 %
   pure (`plausible_near_pure_density`), and include low-pressure gas in the sweep.
   The band is for real fluids: SRK/PR liquids fall inside it, so cubics skip it.
+- **A mixture test that fails on one platform only is usually a knife edge
+  that rounding tips, not a wrong value** (COO-242: near-duplicate envelope
+  points, tipped by a ~1e-13 change in alpha^r).  Reproduce in
+  `docker run --platform linux/amd64 ubuntu:26.04` with `-march=x86-64-v3`
+  (see above), dump the Helmholtz values bit for bit on both platforms, then
+  perturb the input by k·1e-13 and count failures (COO-242: 79/909 on the
+  branch, 0/909 on master, scattered in k).  Trace the solver from the seed
+  backward.
 
 ## Fluid data, superancillaries and transport
 

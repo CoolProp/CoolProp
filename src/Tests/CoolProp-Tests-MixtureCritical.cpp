@@ -66,6 +66,29 @@ TEST_CASE("R452A has a single stable critical point (COO-154, COO-193)", "[mixtu
     CHECK(AS->p_critical() == Catch::Approx(3.98378e6).epsilon(1e-5));
 }
 
+TEST_CASE("R452C keeps its critical point and reports it once (COO-156)", "[mixture_critical]") {
+    // The tracer's re-bracket after a U-turn found no sign change and threw, discarding the
+    // critical point it had already found, so R452C had none.  Depending on rounding it instead
+    // stepped off the contour and back and solved the same critical point twice, which the
+    // getters read as two stable points.  Now the trace stops at a failed re-bracket and keeps
+    // what it found, and a point already found is not recorded again.
+    std::shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory("HEOS", "R452C.mix"));
+    std::vector<CoolProp::CriticalState> pts;
+    REQUIRE_NOTHROW(pts = AS->all_critical_points());
+    REQUIRE(count_stable(pts) == 1);
+    for (std::size_t i = 0; i < pts.size(); ++i) {
+        for (std::size_t j = i + 1; j < pts.size(); ++j) {
+            const CoolProp::CriticalState &a = pts.at(i), &b = pts.at(j);
+            CAPTURE(i, j, a.T, b.T);
+            CHECK_FALSE((std::abs(a.T - b.T) < 1e-6 * a.T && std::abs(a.rhomolar - b.rhomolar) < 1e-6 * a.rhomolar));
+        }
+    }
+    // Regression value from the tracer itself; REFPROP 10 (R452C.MIX, its own mixing model)
+    // gives 347.20 K, 4.055 MPa.
+    CHECK(AS->T_critical() == Catch::Approx(347.224).epsilon(1e-5));
+    CHECK(AS->p_critical() == Catch::Approx(4.0235e6).epsilon(1e-4));
+}
+
 TEST_CASE("Every predefined refrigerant blend has exactly one stable critical point", "[mixture_critical][slow]") {
     // Blends whose constructor throws: a binary pair has no interaction parameters (COO-157)
     const std::set<std::string> unbuildable = {"R401A.mix", "R401B.mix", "R401C.mix", "R402A.mix", "R402B.mix", "R403A.mix", "R403B.mix", "R405A.mix",
@@ -83,8 +106,8 @@ TEST_CASE("Every predefined refrigerant blend has exactly one stable critical po
     // Listed whether the point is stable on master (first five) or not (the rest).
     const std::set<std::string> marginal_stability = {"R407H.mix", "R448B.mix", "R449C.mix", "R460A.mix", "R470A.mix", "R407E.mix",
                                                       "R407F.mix", "R407G.mix", "R407I.mix", "R460B.mix", "R501.mix",  "R503.mix"};
-    // Blends whose critical-point search throws (COO-156)
-    const std::set<std::string> search_throws = {"R452C.mix"};
+    // Blends whose critical-point search throws.  None since COO-156 (R452C, which has its own test above).
+    const std::set<std::string> search_throws = {};
 
     // How many blends exercised the getters' throw on several stable points; checked after the sweep so
     // the contract cannot silently lose all coverage if the marginal verdicts drift (COO-155)

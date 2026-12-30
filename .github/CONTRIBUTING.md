@@ -122,6 +122,8 @@ CoolProp can be developed locally on your machine.  Once code changes are comple
 
 **AI assistance is permitted. Attribution is required.**
 
+If you identify an issue in CoolProp, and you are not a core developer or a developer with multiple accepted contributions under their belt, your PR MUST be preceded by an issue report at [https://github.com/CoolProp/CoolProp/issues/new](https://github.com/CoolProp/CoolProp/issues#).  Only after agreement on scope with the core developers in the github issue report will your PR be considered.
+
 If an AI coding assistant **generated or materially shaped** any part of your
 contribution — source code, comments, documentation, test cases, fluid data,
 build/CI configuration, or the commit and PR text itself — you must disclose it
@@ -141,6 +143,8 @@ and are responsible for the correctness, testing, and licensing of everything
 you submit. The full policy, including where the line falls between "materially
 shaped" and ordinary editor autocomplete, is in
 [`AGENTS.md`](../AGENTS.md#ai-assistance-and-attribution).
+
+
 
 ## Styleguides
 

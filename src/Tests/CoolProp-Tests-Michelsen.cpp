@@ -944,6 +944,38 @@ TEST_CASE("PQ flash with built envelope, ternary two-phase (GH #3192, N>=3)", "[
     CHECK(AS->rhomolar() == Catch::Approx(ref->rhomolar()).epsilon(1e-5));
 }
 
+// COO-242: a pair of envelope points a few ULPs apart turns the 4-point interpolation that seeds the
+// envelope-guided flashes into amplified rounding noise.  No two consecutive points may be that close.
+TEST_CASE("Phase envelope holds no near-duplicate points (COO-242)", "[michelsen][phase_envelope][PhaseEnvelope]") {
+    struct Case
+    {
+        std::string fluids;
+        std::vector<double> z;
+    };
+    const std::vector<Case> cases = {
+      {"Methane&Ethane", {0.5, 0.5}},
+      {"Methane&Ethane&Propane", {0.6, 0.3, 0.1}},
+    };
+    for (const auto& c : cases) {
+        CAPTURE(c.fluids);
+        auto AS = std::shared_ptr<AbstractState>(AbstractState::factory("HEOS", c.fluids));
+        AS->set_mole_fractions(c.z);
+        AS->build_phase_envelope("");
+        const PhaseEnvelopeData& env = AS->get_phase_envelope_data();
+        REQUIRE(env.built);
+        REQUIRE(env.rhomolar_vap.size() > 10);
+        std::size_t n_near = 0;
+        for (std::size_t i = 0; i + 1 < env.rhomolar_vap.size(); ++i) {
+            // Genuine steps are orders of magnitude larger; a copy differs by rounding only.
+            if (std::abs(env.rhomolar_vap.at(i + 1) / env.rhomolar_vap.at(i) - 1) < 1e-9) {
+                ++n_near;
+                UNSCOPED_INFO("points " << i << ", " << i + 1 << ": rhomolar_vap " << env.rhomolar_vap.at(i) << ", T " << env.T.at(i));
+            }
+        }
+        CHECK(n_near == 0);
+    }
+}
+
 // ============================================================================
 // Phase-envelope-guided PT flash tests
 //

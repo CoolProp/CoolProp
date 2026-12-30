@@ -406,10 +406,10 @@ void PhaseEnvelopeRoutines::refine(HelmholtzEOSMixtureBackend& HEOS, const std::
         }
 
         int failure_count = 0;
-        // Geometric density sweep (factor = (end/start)^(1/N)); ~N
-        // iterations, no FP accumulation issue worth converting.
-        for (double rhomolar_vap = rhomolar_vap_start * factor; rhomolar_vap < rhomolar_vap_end; rhomolar_vap *= factor) {  // NOLINT(cert-flp30-c)
-            IO.rhomolar_vap = rhomolar_vap;
+        // The N-1 interior densities start*factor^k, counted: comparing a running product against
+        // the end can land a few ULPs short of it and insert a near-copy of the end point (COO-242).
+        for (int k = 1; k < N; ++k) {
+            IO.rhomolar_vap = rhomolar_vap_start * pow(factor, k);
             IO.x.resize(IO.y.size());
             if (i < env.T.size() - 3) {
                 IO.T = CubicInterp(env.rhomolar_vap, env.T, i, i + 1, i + 2, i + 3, IO.rhomolar_vap);

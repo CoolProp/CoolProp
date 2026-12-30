@@ -1361,6 +1361,8 @@ class JSONFluidLibrary
                         ac->set_Tr(Tc);
                         ac->set_rhor(rhomolarc);
                         fluid.EOSVector[0].alphar.cubic = ResidualHelmholtzGeneralizedCubic(ac);
+                        // Not the fluid's own EOS any more: no superancillary, no shared caches
+                        fluid.EOSVector.at(0).mark_residual_replaced();
                         return fluid;
                     } else {
                         // Let's look in the library of cubic EOS
@@ -1413,6 +1415,7 @@ class JSONFluidLibrary
                         E.reduce.T = vals.Tc;
                         E.reduce.p = vals.pc;
                         E.reduce.rhomolar = ac->get_rhor();
+                        E.mark_residual_replaced();  // a cubic, not a multiparameter EOS; nothing shared to reach
                         fluid.EOSVector.push_back(E);
                         fluid.EOS().alphar.cubic = ResidualHelmholtzGeneralizedCubic(ac);
                         fluid.EOS().alpha0 = vals.alpha0;
