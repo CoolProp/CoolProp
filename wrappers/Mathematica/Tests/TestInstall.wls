@@ -6,7 +6,7 @@ args = Rest[$ScriptCommandLine];
 If[Length[args] =!= 1, Print["Usage: TestInstall.wls <library>"]; Exit[2]];
 lib = ExpandFileName[First[args]];
 paclet = ExpandFileName[FileNameJoin[{DirectoryName[$InputFileName], "..", "CoolProp"}]];
-expected = 24;
+expected = 26;
 Unprotect[$ScriptCommandLine]; $ScriptCommandLine = Take[$ScriptCommandLine, 1];  (* BuildPaclet.wls would read the argument *)
 
 passed = 0; run = 0;
@@ -28,7 +28,8 @@ watch[expr_] := Module[{r, shown = OpenWrite[FileNameJoin[{temp, "messages.txt"}
    by a changed copy, whose settings are in a temporary folder. *)
 copy = FileNameJoin[{temp, "paclet"}]; CreateDirectory[FileNameJoin[{copy, "Kernel"}], CreateIntermediateDirectories -> True];
 CopyFile[FileNameJoin[{paclet, "CheckComputer.wls"}], FileNameJoin[{copy, "CheckComputer.wls"}]];
-CopyFile[FileNameJoin[{paclet, "Kernel", "CoolPropFFI.wl"}], FileNameJoin[{copy, "Kernel", "CoolPropFFI.wl"}]];
+kernelFiles = FileNameTake /@ FileNames["*.wl", FileNameJoin[{paclet, "Kernel"}]];
+CopyFile[FileNameJoin[{paclet, "Kernel", #}], FileNameJoin[{copy, "Kernel", #}]] & /@ DeleteCases[kernelFiles, "CoolPropPaths.wl"];
 settings = FileNameJoin[{temp, "Settings.json"}]; folders = {DirectoryName[lib]}; oldest = {8, 1, 0};
 pathsFile = FileNameJoin[{copy, "Kernel", "CoolPropPaths.wl"}];
 Export[pathsFile, Import[FileNameJoin[{paclet, "Kernel", "CoolPropPaths.wl"}], "Text", CharacterEncoding -> "UTF-8"] <>
@@ -51,8 +52,9 @@ test["a choice that can't be saved stops", Block[{settings = FileNameJoin[{lib, 
 test["a saved library that is gone is named, and another one is used", Export[settings, <|"Library" -> "/gone/CoolProp.dll"|>, "RawJSON"];
   With[{w = check[Automatic]}, If[First[w] === True && w[[2]] === "" && StringContainsQ[w[[3]], lib] && StringContainsQ[w[[3]], "can't be used: " <> ExpandFileName["/gone/CoolProp.dll"]], True, w]]];
 DeleteFile[settings];
-test["a missing file of the paclet stops", Module[{file = FileNameJoin[{copy, "Kernel", "CoolPropFFI.wl"}], w},
-  RenameFile[file, file <> ".away"]; w = stops[check[Automatic], "CoolPropFFI.wl"]; RenameFile[file <> ".away", file]; w]];
+(* {file, result} for each file of the code, while it is missing *)
+without[folder_, code_] := Function[name, With[{file = FileNameJoin[{folder, "Kernel", name}]}, RenameFile[file, file <> ".away"]; With[{r = code[name]}, RenameFile[file <> ".away", file]; {name, r}]]] /@ kernelFiles;
+test["each missing file of the code stops", With[{r = without[copy, stops[check[Automatic], #] &]}, If[Length[r] === 5 && r[[All, 2]] === Table[True, 5], True, r]]];
 (* A second library is refused on Linux and macOS only, so here it is refused by the changed copy *)
 restart[w_] := If[stops[w, "Another CoolProp library is already open in this kernel, so " <> lib <> " can't be used yet"] === True && StringContainsQ[w[[2]], "Evaluate Quit[], and try again."] && StringFreeQ[w[[2]], "not found" | "was found"] && ! FileExistsQ[settings], True, w];
 test["the path of a second library asks for a restart, and isn't saved", Block[{blocked = {lib}}, restart[check[lib]]]];
@@ -73,39 +75,42 @@ Unprotect[PacletBuild, UsingFrontEnd, Kernels];
 ClearAll[PacletBuild, UsingFrontEnd, Kernels];  (* their own definitions would come first *)
  UsingFrontEnd[x_] := x;
 Kernels[___] := {1};
-(* Like the real builder, it leaves the pages of an earlier build where they are, and makes only new and changed ones *)
-PacletBuild[_] := (
-  made = {}; Quiet[CreateDirectory[built, CreateIntermediateDirectories -> True]];
+(* Like the real builder, it leaves the pages of an earlier build where they are, and goes by a record of what the source was,
+   and not by dates or by what is in the built page *)
+extra = {};
+PacletBuild[_] := Module[{record = FileNameJoin[{source, "build", "incremental", "record.wl"}], known, all = FileNames["*.nb", FileNameJoin[{source, "Documentation"}], Infinity]},
+  Quiet[CreateDirectory[#, CreateIntermediateDirectories -> True]] & /@ {built, DirectoryName[record]};
+  known = If[FileExistsQ[record], Get[record], <||>];
+  made = Select[all, ! MemberQ[lost, #] && known[#] =!= FileHash[#] &];
   Scan[With[{to = StringReplace[#, source -> built]},
-      If[! MemberQ[lost, #] && (! FileExistsQ[to] || AbsoluteTime[FileDate[#]] > AbsoluteTime[FileDate[to]]),
-        Quiet[CreateDirectory[DirectoryName[to], CreateIntermediateDirectories -> True]];
-        CopyFile[#, to, OverwriteTarget -> True]; AppendTo[made, #];
-        (* The real builder adds a comment that names the version *)
-        With[{s = OpenAppend[to]}, WriteString[s, "\n(* CreatedBy='Wolfram 15.0' *)\n"]; Close[s]]; SetFileDate[to]]] &,
-    FileNames["*.nb", FileNameJoin[{source, "Documentation"}], Infinity]];
+      Quiet[CreateDirectory[DirectoryName[to], CreateIntermediateDirectories -> True]]; CopyFile[#, to, OverwriteTarget -> True];
+      (* The real builder adds a comment that names the version *)
+      With[{s = OpenAppend[to]}, WriteString[s, "\n(* CreatedBy='Wolfram 15.0' *)\n"]; Close[s]]] &, made];
+  Put[AssociationMap[FileHash, all], record];
+  Scan[(Quiet[CreateDirectory[FileNameJoin[{built, "Documentation"}]]]; CopyFile[First[pages], FileNameJoin[{built, "Documentation", #}], OverwriteTarget -> True]) &, extra];
   CopyFile[FileNameJoin[{source, "PacletInfo.wl"}], FileNameJoin[{built, "PacletInfo.wl"}], OverwriteTarget -> True];
   Put[<|"Files" -> {<|"File" -> File["PacletInfo.wl"]|>}|>, FileNameJoin[{built, "PacletManifest.wl"}]];
-  Success["PacletBuild", <|"BuildPacletDirectory" -> File[built], "PacletArchive" -> CreatePacletArchive[built]|>]);
+  Success["PacletBuild", <|"BuildPacletDirectory" -> File[built], "PacletArchive" -> CreatePacletArchive[built]|>]];
 build[] := watch[Catch[Get[FileNameJoin[{source, "BuildPaclet.wls"}]], stopped]];
-fresh[] := If[DirectoryQ[built], DeleteDirectory[built, DeleteContents -> True]];
-change[page_] := SetFileDate[page, DatePlus[Now, Quantity[1, "Hours"]]];  (* later than the built page *)
 left[] := FileNames["*.paclet", FileNameJoin[{source, "build"}]];
-test["a build with every page gives a paclet", With[{w = build[]}, If[StringQ[w[[1]]] && FileExistsQ[w[[1]]] && StringContainsQ[w[[3]], "of 11 notebooks"], True, w]]];
-refusesBuild[] := With[{w = build[]}, If[w[[1]] === "stopped" && StringContainsQ[w[[3]], "FAILED"] && StringContainsQ[w[[3]], "pages"] && left[] === {}, True, {w, left[]}]];
+packs[n_] := With[{w = build[]}, If[StringQ[w[[1]]] && FileExistsQ[w[[1]]] && StringContainsQ[w[[3]], "of " <> ToString[n] <> " notebooks"], True, w]];
+refuses[text_] := With[{w = build[]}, If[w[[1]] === "stopped" && StringContainsQ[w[[3]], "FAILED: " ~~ ___ ~~ text] && left[] === {}, True, {w, left[]}]];
 test["the source has pages to lose", Length[pages] === 11];
-test["a second build makes no page again", First[build[]] =!= "stopped" && made === {}];
-test["a changed page is made again, and no other", change[Last[pages]]; First[build[]] =!= "stopped" && made === {Last[pages]}];
-test["a changed page that is lost fails, although its earlier build is there", lost = {Last[pages]}; refusesBuild[]];
-SetFileDate[Last[pages], DatePlus[Now, Quantity[-1, "Hours"]]]; lost = {}; fresh[]; build[];
+test["a build with every page gives a paclet", packs[11]];
+test["the next build makes every page again", packs[11] === True && made === pages];
+(* As left by a build that was stopped before its record was written, after which the source was put back with its old date *)
+wrong = StringReplace[Last[pages], source -> built];
+test["a wrong page of an earlier build isn't packed", Export[wrong, "(* wrong *)\n(* CreatedBy='Wolfram 13.3' *)\n", "Text"];
+  packs[11] === True && StringFreeQ[ReadString[wrong], "(* wrong *)"]];
 aside = FileNameJoin[{temp, "aside.nb"}];
-test["a page that was removed from the source isn't packed", RenameFile[Last[pages], aside];
-  With[{w = build[]}, If[StringQ[First[w]] && FileExistsQ[First[w]] && StringContainsQ[w[[3]], "of 10 notebooks"], True, w]]];
-RenameFile[aside, Last[pages]];
-test["a build that lost one page fails, and leaves no paclet", fresh[]; lost = {Last[pages]}; refusesBuild[]];
-test["a build that lost every page fails too", fresh[]; lost = pages; refusesBuild[]];
-test["the message names the lost page", fresh[]; lost = {Last[pages]}; StringContainsQ[Last[build[]], "1 help pages were not built, such as " <> FileNameTake[Last[pages]]]];
+test["a page that was removed from the source isn't packed", RenameFile[Last[pages], aside]; With[{r = packs[10]}, RenameFile[aside, Last[pages]]; r]];
+test["a build that lost one page fails, names it, and leaves no paclet", lost = {Last[pages]}; refuses["1 help pages were not built, such as " <> FileNameTake[Last[pages]]]];
+test["a build that lost every page fails too", lost = pages; refuses["11 help pages were not built"]];
+test["a build with a page that the source doesn't have fails", lost = {}; extra = {"Extra.nb"}; With[{r = refuses["the source doesn't, such as Extra.nb"]}, extra = {}; r]];
+test["a source without help pages fails", With[{d = FileNameJoin[{source, "Documentation"}]}, RenameDirectory[d, d <> "-away"]; With[{r = refuses["no help pages"]}, RenameDirectory[d <> "-away", d]; r]]];
+test["a source without one of the files of the code fails", With[{r = without[source, refuses]}, If[Length[r] === 5 && r[[All, 2]] === Table[True, 5], True, r]]];
 
-(* The build cell of Installation.nb, and the lines in README.md, with imitations of what they call.  A build that is
+(* The cells of Installation.nb that check and build, and the lines in README.md, with imitations of what they call.  A build that is
    stopped must not leave an earlier paclet for the next step, or remove an installed one. *)
 lines[text_] := With[{s = StringToStream[text]}, With[{r = Reap[Module[{e}, While[(e = Read[s, HoldComplete[Expression]]) =!= EndOfFile, Sow[e]]]][[2]]}, Close[s]; First[r, {}]]];
 cells = Cases[Import[FileNameJoin[{paclet, "Installation.nb"}], "Notebook"], Cell[BoxData[b_], "Input", ___] :> ToExpression[b, StandardForm, HoldComplete], Infinity];
@@ -116,6 +121,9 @@ follow[code_, get_] := Block[{ready = True, Global`paclet = lib, done = {}},
   {Global`paclet, done}];
 aborted = Abort[] &; works = lib &;
 test["a stopped build in the notebook doesn't leave the earlier paclet", With[{r = follow[buildCell, #] & /@ {aborted, works}}, If[Length[buildCell] === 1 && ! StringQ[r[[1, 1]]] && r[[2, 1]] === lib, True, r]]];
+checkCell = Select[cells, ! FreeQ[#, "CheckComputer.wls"] &];
+test["a stopped check in the notebook doesn't leave an earlier True", Module[{r = Table[ready = True; CheckAbort[ReleaseHold[checkCell /. {Get -> get, NotebookDirectory -> (source &)}], Null]; ready, {get, {aborted, True &}}]},
+  If[Length[checkCell] === 1 && r === {False, True}, True, r]]];
 test["a stopped build with the lines in the README removes and installs nothing", With[{r = follow[readme, aborted]}, If[r[[2]] === {}, True, r]]];
 test["a good build with the lines in the README removes, then installs", With[{r = follow[readme, works]}, If[r[[2]] === {"removed", {"installed", lib}}, True, r]]];
 DeleteDirectory[temp, DeleteContents -> True];

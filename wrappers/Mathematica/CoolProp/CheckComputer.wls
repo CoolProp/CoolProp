@@ -27,7 +27,8 @@ Module[{stop, folder = DirectoryName[$InputFileName], library = Global`library, 
     library =!= Automatic && ! StringQ[library],
     stop["The CoolProp library must be Automatic, or a path in quotation marks. Correct the cell above, and evaluate it first."],
 
-    missing = Select[{"CoolPropFFI.wl", "CoolPropPaths.wl"}, ! FileExistsQ[FileNameJoin[{folder, "Kernel", #}]] &];
+    (* BuildPaclet.wls has the same list *)
+    missing = Select[{"CoolProp.wl", "CoolPropFFI.wl", "CoolPropPaths.wl", "CoolPropUnits.wl", "CoolPropUnitNames.wl"}, ! FileExistsQ[FileNameJoin[{folder, "Kernel", #}]] &];
     missing =!= {},
     stop["These files of the paclet are missing in " <> FileNameJoin[{folder, "Kernel"}] <> ": " <> StringRiffle[missing, ", "] <> ". Copy the whole CoolProp folder again."],
 
