@@ -6,7 +6,7 @@ args = Rest[$ScriptCommandLine];
 If[Length[args] =!= 1, Print["Usage: TestInstall.wls <library>"]; Exit[2]];
 lib = ExpandFileName[First[args]];
 paclet = ExpandFileName[FileNameJoin[{DirectoryName[$InputFileName], "..", "CoolProp"}]];
-expected = 22;
+expected = 24;
 Unprotect[$ScriptCommandLine]; $ScriptCommandLine = Take[$ScriptCommandLine, 1];  (* BuildPaclet.wls would read the argument *)
 
 passed = 0; run = 0;
@@ -32,7 +32,7 @@ CopyFile[FileNameJoin[{paclet, "Kernel", "CoolPropFFI.wl"}], FileNameJoin[{copy,
 settings = FileNameJoin[{temp, "Settings.json"}]; folders = {DirectoryName[lib]}; oldest = {8, 1, 0};
 pathsFile = FileNameJoin[{copy, "Kernel", "CoolPropPaths.wl"}];
 Export[pathsFile, Import[FileNameJoin[{paclet, "Kernel", "CoolPropPaths.wl"}], "Text", CharacterEncoding -> "UTF-8"] <>
-  "\nCoolProp`CoolPropPaths`$cpSettings = Global`settings; CoolProp`CoolPropPaths`$cpFolders = Global`folders; CoolProp`CoolPropPaths`Private`$oldest = Global`oldest;\n", "Text", CharacterEncoding -> "UTF-8"];
+  "\nCoolProp`CoolPropPaths`$cpSettings = Global`settings; CoolProp`CoolPropPaths`$cpFolders = Global`folders; CoolProp`CoolPropPaths`Private`$oldest = Global`oldest;\nIf[ListQ[Global`blocked], CoolProp`CoolPropFFI`cpBlocked[path_] := MemberQ[Global`blocked, path]];\n", "Text", CharacterEncoding -> "UTF-8"];
 SetEnvironment["COOLPROP_LIBRARY" -> None];
 SetAttributes[check, HoldFirst];
 check[l_] := (library = l; watch[Get[FileNameJoin[{copy, "CheckComputer.wls"}]]]);
@@ -53,6 +53,10 @@ test["a saved library that is gone is named, and another one is used", Export[se
 DeleteFile[settings];
 test["a missing file of the paclet stops", Module[{file = FileNameJoin[{copy, "Kernel", "CoolPropFFI.wl"}], w},
   RenameFile[file, file <> ".away"]; w = stops[check[Automatic], "CoolPropFFI.wl"]; RenameFile[file <> ".away", file]; w]];
+(* A second library is refused on Linux and macOS only, so here it is refused by the changed copy *)
+restart[w_] := If[stops[w, "Another CoolProp library is already open in this kernel, so " <> lib <> " can't be used yet"] === True && StringContainsQ[w[[2]], "Evaluate Quit[], and try again."] && StringFreeQ[w[[2]], "not found" | "was found"] && ! FileExistsQ[settings], True, w];
+test["the path of a second library asks for a restart, and isn't saved", Block[{blocked = {lib}}, restart[check[lib]]]];
+test["finding only a second library asks for a restart", Block[{blocked = {lib}}, restart[check[Automatic]]]];
 test["a library that is too old is named", Block[{oldest = {99, 0, 0}}, stops[check[Automatic], lib]]];
 
 (* The page check of BuildPaclet.wls.  The builder is replaced by one that copies the files, because a real build needs a

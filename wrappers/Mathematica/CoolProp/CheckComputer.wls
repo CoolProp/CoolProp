@@ -12,9 +12,10 @@
 
 Installation::stop = "`1`";
 
-Module[{stop, folder = DirectoryName[$InputFileName], library = Global`library, path, result, found, missing, unusable},
+Module[{stop, folder = DirectoryName[$InputFileName], library = Global`library, path, result, found, missing, unusable, restart, checked},
   (* Without Identity, a long text is shortened in the message *)
   stop[reason_] := Block[{$MessagePrePrint = Identity}, Message[Installation::stop, reason]; False];
+  restart[file_] := stop["Another CoolProp library is already open in this kernel, so " <> file <> " can't be used yet. Only one can be used at a time on this system. Evaluate Quit[], and try again."];
 
   Which[
     $VersionNumber < 13.3,
@@ -34,9 +35,13 @@ Module[{stop, folder = DirectoryName[$InputFileName], library = Global`library, 
     (* The paclet's own search for the library, without loading the paclet *)
     Scan[Get[FileNameJoin[{folder, "Kernel", #}]] &, {"CoolPropFFI.wl", "CoolPropPaths.wl"}];
     path = If[StringQ[library], CoolProp`CoolPropPaths`cpResolve[library]];
+    checked = If[StringQ[library], CoolProp`CoolPropPaths`cpCheckLibrary[path]];
     Which[
-      StringQ[library] && ! AssociationQ[CoolProp`CoolPropPaths`cpCheckLibrary[path]],
-      stop[library <> " was not found, or is not a CoolProp library, version 8.1.0 or later, that this computer can use. If another CoolProp library was already used in this kernel, evaluate Quit[] and try again."],
+      MatchQ[checked, {"cprestart", _}],
+      restart[path],
+
+      StringQ[library] && ! AssociationQ[checked],
+      stop[library <> " was not found, or is not a CoolProp library, version 8.1.0 or later, that this computer can use."],
 
       StringQ[library] && ! CoolProp`CoolPropPaths`cpSave[path],
       stop["The choice of the library could not be saved in " <> CoolProp`CoolPropPaths`$cpSettings <> ", so the paclet would not use it."],
@@ -53,8 +58,10 @@ Module[{stop, folder = DirectoryName[$InputFileName], library = Global`library, 
         (* Such as a saved library that is gone, so that the use of another one is no surprise *)
         If[unusable =!= "", Print[unusable]]; True,
 
+        MemberQ[result["Problems"], {"cprestart", _}],
+        restart[Last[FirstCase[result["Problems"], {"cprestart", _}]]],
+
         True,
         stop["No CoolProp library, version 8.1.0 or later, was found. Put it in one of these folders, or give its path in the cell above: " <>
           StringRiffle[CoolProp`CoolPropPaths`$cpFolders, ", "] <>
-          If[unusable === "", "", ". " <> unusable <>
-            If[MemberQ[result["Problems"], {"cprestart", _}], ". Evaluate Quit[], and try again", ""]]]]]]]
+          If[unusable === "", "", ". " <> unusable]]]]]]
