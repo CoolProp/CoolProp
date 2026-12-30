@@ -41,6 +41,55 @@ def test_hapropssi_wetbulb():
     assert CP.HAPropsSI("B", "T", 300.0, "P", 101325.0, "W", 0.01) == pytest.approx(291.706, rel=1e-4)
 
 
+class LabelledColumn:
+    """A stand-in for a pandas Series: ``col[i]`` looks up the index LABEL ``i``,
+    while iteration gives the values row by row."""
+
+    ndim = 1
+
+    def __init__(self, values, index):
+        self._values = list(values)
+        self._index = list(index)
+
+    def __len__(self):
+        return len(self._values)
+
+    def __iter__(self):
+        return iter(self._values)
+
+    def __getitem__(self, label):
+        try:
+            return self._values[self._index.index(label)]
+        except ValueError:
+            raise KeyError(label) from None
+
+
+def _pandas_series(values, index):
+    return pytest.importorskip("pandas").Series(values, index=index)
+
+
+# Labels reordered (a sorted frame), and label 0 absent (a filtered frame).
+@v8_only
+@pytest.mark.parametrize("index", [[1, 2, 0], [1, 2, 5]], ids=["sorted", "filtered"])
+@pytest.mark.parametrize("make_column", [LabelledColumn, _pandas_series])
+def test_labelled_column_is_read_row_by_row(make_column, index):
+    # GitHub #3655: the stable-ABI wheels (Python >= 3.12) read a column with
+    # o[0], o[1], ..., which a Series resolves by label, so results landed in
+    # the wrong rows (or raised KeyError when label 0 was missing).
+    T = [290.0, 320.0, 350.0]
+    col = make_column(T, index)
+
+    expected = [CP.PropsSI("D", "T", t, "P", 101325.0, "Water") for t in T]
+    assert list(CP.PropsSI("D", "T", col, "P", 101325.0, "Water")) == pytest.approx(expected, rel=1e-12)
+    assert list(CP.PropsSI("D", "P", 101325.0, "T", col, "Water")) == pytest.approx(expected, rel=1e-12)
+
+    multi = CP.PropsSI(["D", "H"], "T", col, "P", 101325.0, "Water")
+    assert [row[0] for row in multi] == pytest.approx(expected, rel=1e-12)
+
+    expected = [CP.HAPropsSI("H", "T", t, "P", 101325.0, "W", 0.001) for t in T]
+    assert list(CP.HAPropsSI("H", "T", col, "P", 101325.0, "W", 0.001)) == pytest.approx(expected, rel=1e-12)
+
+
 # --------------------------------------------------------------------------- #
 # AbstractState low-level surface
 # --------------------------------------------------------------------------- #
