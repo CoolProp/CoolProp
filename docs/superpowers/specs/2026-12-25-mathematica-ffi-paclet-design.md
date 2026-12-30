@@ -23,6 +23,7 @@ The current Mathematica wrapper must be compiled by each user for their own Wolf
 
 - Phase envelopes, cubic parameters, and binary interaction parameters.
 - Any change to the C API.
+- Functions that read or set CoolProp's configuration variables. The C API can't read them, and can't set whole numbers. The tutorials show how to set them with environment variables instead.
 - The public Wolfram paclet repository, unless the maintainer asks for it.
 
 ## Never
@@ -253,7 +254,7 @@ It follows the unreleased RefpropLink 2.0.0 (branch `wolfram/FFI-Refactor` of RE
 |---|---|---|
 | `Tutorials/RefpropLinkOverview` | `Tutorials/CoolPropOverview` | Main page: a table of contents, with links to each section of the tutorials |
 | `Tutorials/RefpropLinkInstallation` | `Tutorials/CoolPropInstallation` | Installing the library on each system, finding it, REFPROP, and building and installing the paclet from GitHub |
-| `Tutorials/RefpropLinkImplementation` | `Tutorials/CoolPropImplementation` | Names used, getting started, how FFI calls work, lists, errors and warnings, solvers, parallel kernels, and references |
+| `Tutorials/RefpropLinkImplementation` | `Tutorials/CoolPropImplementation` | Names used, getting started, how FFI calls work, lists, errors and warnings, solvers, parallel kernels, configuration variables, and references |
 | `Tutorials/RefpropLinkUnits` | `Tutorials/CoolPropUnits` | Units in and out, `SuppressUnits`, temperatures, and the units of each parameter |
 | `Tutorials/PureFluids` | `Tutorials/PureFluids` | Fluid information, constants, limits, state points, saturation, and phase |
 | `Tutorials/Mixtures` | `Tutorials/Mixtures` | Predefined mixtures, fractions, and what is approximate |
