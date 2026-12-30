@@ -459,6 +459,10 @@ The Documentation section of the spec has the list of pages, and matches each on
 
 - [ ] **Step 1:** Make the tutorials from Wolfram's Tech Note template (see Task 7b), not by copying RefpropLink's notebooks, which still have empty template sections. Read the note colors from RefpropLink's pages (branch `wolfram/FFI-Refactor`), and use the same ones.
 - [ ] **Step 2:** Write all page text in one Markdown file, `Documentation-draft.md`, which isn't committed: 8 tutorials. `CoolPropImplementation` includes a state in `FindRoot` and `NDSolve`, with a comparison to `PropsSI`; a grid of points with `ASprops`; separate states in `ParallelTable`; and why CoolProp and RefpropLink can't share a kernel. The installation tutorial carries the same warning as the guide and the `AbstractState` page. `AbstractStates` includes the table for Mathcad users. **Pause: Jeff approves the text.**
+  The installation tutorial also explains how CoolProp finds REFPROP (Jeff, 2026-12-30):
+  - CoolProp doesn't read `RPprefix`. On Linux and macOS, `COOLPROP_REFPROP_ROOT` is set to the REFPROP folder, which holds `librefprop.so` or `librefprop.dylib`, `FLUIDS`, and `MIXTURES`. Without it, CoolProp looks in `/opt/refprop`, and predefined mixtures (`.MIX`) don't work. On Windows, the REFPROP installer usually takes care of it.
+  - Mathematica started from the desktop may not see a variable that is set in a shell's startup file. On Linux, a file in `~/.config/environment.d` followed by a new login should work, and so should `SetEnvironment` before the first REFPROP call. Neither is tested yet. Test both on RHEL 9 before writing them down.
+  - The way to set it for desktop programs on macOS is different, and needs someone with a Mac to test it. Without that, the text says it isn't tested.
 - [ ] **Step 3:** Make `CoolPropOverview`. Change `"MainPage"` to `"Tutorials/CoolPropOverview"` in `PacletInfo.wl`, and build. **Pause: Jeff approves the look.**
 
 ### Task 16: The remaining pages, palette, and developer notebook
@@ -485,7 +489,7 @@ The Documentation section of the spec has the list of pages, and matches each on
 
 ### Task 19: Web page
 
-- [ ] **Step 1:** Rewrite `Web/coolprop/wrappers/Mathematica/index.rst` in the third person and present tense: requirements, installing the library, building and installing the paclet with `Installation.nb`, examples, errors and warnings, moving from the compiled wrapper, using CoolProp before 8.1.0 (the compiled wrapper from that version's source), the warning about RefpropLink, and limits. Remove "Future Work".
+- [ ] **Step 1:** Rewrite `Web/coolprop/wrappers/Mathematica/index.rst` in the third person and present tense: requirements, installing the library, building and installing the paclet with `Installation.nb`, examples, errors and warnings, moving from the compiled wrapper, using CoolProp before 8.1.0 (the compiled wrapper from that version's source), the warning about RefpropLink, and limits. Remove "Future Work". Include the REFPROP instructions of Task 15 step 2 for Linux and macOS in short form, with a link to `Web/coolprop/REFPROP.rst`.
 - [ ] **Step 2:** Update the Mathematica row in `Web/coolprop/wrappers/index.rst`. In `Web/index.rst`, move Mathematica from "High-level interface only" to "Fully-featured wrappers".
 - [ ] **Step 3:** Build the docs. Expected: no new warnings.
 
