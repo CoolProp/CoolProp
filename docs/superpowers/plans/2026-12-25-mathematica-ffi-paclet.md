@@ -20,8 +20,8 @@
 - Never write an input-pair or parameter number in code. Look it up by name, for each library.
 - All FFI calls and memory stay in `CoolPropFFI.wl`. Other files pass and receive ordinary Wolfram values.
 - Results agree with the Python reference to 1e-12, relative. Don't loosen this.
-- At most two Wolfram kernels at once, or one while Jeff has Mathematica open. Install nothing in Jeff's setup without asking.
-- Jeff approves every push, PR, post, and merge. No other approval is needed. Push to `origin`; PRs go to `CoolProp/CoolProp`.
+- At most two Wolfram kernels at once, or one while the maintainer has Mathematica open. Install nothing in the maintainer's setup without asking.
+- The maintainer approves every push, PR, post, and merge. No other approval is needed. Push to `origin`; PRs go to `CoolProp/CoolProp`.
 - Commits end with `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`.
 - Prose uses American spelling and the Oxford comma, with no em or en dashes.
 
@@ -71,7 +71,7 @@ Results can differ between systems by slightly more than 1e-12, so make the refe
 
 Posted 2026-12-26: GitHub issue [CoolProp/CoolProp#3653](https://github.com/CoolProp/CoolProp/issues/3653), and Linear COO-261 (parent), COO-262 (PR 1), COO-263 (PR 2), COO-264 (PR 3), and COO-265 (PR 4).
 
-- [x] **Step 1:** After Jeff approves the text below, create the Linear parent "Mathematica Overhaul" (team CoolProp, project "Build, CI and packaging", label Improvement, priority 3) and four sub-issues.
+- [x] **Step 1:** After the maintainer approves the text below, create the Linear parent "Mathematica Overhaul" (team CoolProp, project "Build, CI and packaging", label Improvement, priority 3) and four sub-issues.
 
 | Sub-issue | Description |
 |---|---|
@@ -80,7 +80,7 @@ Posted 2026-12-26: GitHub issue [CoolProp/CoolProp#3653](https://github.com/Cool
 | Mathematica paclet 3: help pages and palette | Tasks 15 to 17 |
 | Mathematica paclet 4: remove the compiled wrapper, new web page | Tasks 18 to 20 |
 
-- [x] **Step 2:** After Jeff approves it, open the GitHub issue:
+- [x] **Step 2:** After the maintainer approves it, open the GitHub issue:
 
 > **[DEV] Wolfram/Mathematica: replace the compiled wrapper with a paclet (testers wanted)**
 >
@@ -150,7 +150,7 @@ Posted 2026-12-26: GitHub issue [CoolProp/CoolProp#3653](https://github.com/Cool
 > **CoolProp and RefpropLink**
 > RefpropLink 2.0, which is planned but not yet released, will also run inside the Wolfram kernel. It would share one copy of REFPROP with CoolProp, which can give wrong values, so the two can't be used in the same kernel. By the final pull request, CoolProp's load command (`Needs`) will check for RefpropLink, and stop with a message if it is already loaded. A matching check in RefpropLink itself is outside this plan.
 
-- [x] **Step 3:** Give Jeff the issue link for the notes Jeff is writing to the other maintainers and testers.
+- [x] **Step 3:** Give the maintainer the issue link for their notes to the other maintainers and testers.
 - [ ] **Step 4:** Make a worktree from `upstream/master` with branch `wolfram/ffi-paclet-1`. Commit the spec and this plan as its first commit.
 
 ---
@@ -205,9 +205,9 @@ Posted 2026-12-26: GitHub issue [CoolProp/CoolProp#3653](https://github.com/Cool
   - **Whole arrays.** `put["d*"]` and `get["d*"]` check a list at once: turn it into bytes with `ExportByteArray[..., "Real64"]`, read them as `"UnsignedInteger16"`, and test the exponent bits (32752) of every fourth value. Only if a check fails, look at the numbers one at a time, to name the bad one or replace it with `Indeterminate`.
 - [ ] **Step 4:** Create `PacletInfo.wl`: Name `CoolProp`, Version `0.9.1` (`0.9.2` in PR 2, `0.9.3` in PR 3, and `1.0.0` in PR 4), WolframVersion `13.3+`, SystemID `{"Windows-x86-64", "Linux-x86-64", "Linux-ARM64", "MacOSX-x86-64", "MacOSX-ARM64"}`, Creator `The CoolProp developers`, URL `https://github.com/CoolProp/CoolProp`, and a Kernel extension with context `` CoolProp` ``.
 - [ ] **Step 5:** Run the test. Expected: `PASSED: n of n`. Commit.
-- [ ] **Step 6: Linux.** Ask Jeff before making a new exchange folder on `R:` from the skill's templates. Send a git bundle, and run `Reference.py` and `TestFFI.wls` on RHEL 9 with Wolfram 14.2. Expected: PASSED. This checks the 8-byte `long`, and whether the library's C++ runtime works beside Wolfram's.
+- [ ] **Step 6: Linux.** Ask the maintainer before making a new exchange folder on `R:` from the skill's templates. Send a git bundle, and run `Reference.py` and `TestFFI.wls` on RHEL 9 with Wolfram 14.2. Expected: PASSED. This checks the 8-byte `long`, and whether the library's C++ runtime works beside Wolfram's.
 
-**Pause: show Jeff both results.**
+**Pause: show the maintainer both results.**
 
 ### Task 3: Finding the library
 
@@ -248,7 +248,7 @@ SetLibrary[path]   SetLibrary[]   SetLibrary[Automatic]      (* choose, open a d
 
 **Produces (private):** `run[symbol, expr]`, which holds `expr`, catches failures, and gives one message on `symbol`; `lib[]`, the library in use, found when the paclet loads in a notebook, and otherwise at first call; and `errorText[]`, which reads `errstring` once with a 1,000,000-byte buffer.
 
-Messages with CoolProp's own text are shown without the function's name, and begin with "CoolProp:" or "CoolProp Warning:" (changed by Jeff on 2026-12-28; see Errors in the spec). `GetGlobalParamString` gives a list for the names that are lists.
+Messages with CoolProp's own text are shown without the function's name, and begin with "CoolProp:" or "CoolProp Warning:" (changed by the maintainer on 2026-12-28; see Errors in the spec). `GetGlobalParamString` gives a list for the names that are lists.
 
 Message texts are defined on `General`, and issued with `Message` on the function the user called: `cplib` (CoolProp's error text), `cpwarn` (CoolProp's warning text), `cparg` (bad argument), `cpnolib` (not found: how to install it, and `SetLibrary`), `cpnotlib`, and `cpold` (8.1.0 or later is needed; for older versions, use the compiled wrapper from that version).
 
@@ -289,7 +289,7 @@ Message texts are defined on `General`, and issued with `Message` on the functio
   - Both dimensions come back as 0 if the whole call failed. If the text is `No outputs were able to be calculated`, every point failed. Anything else is `$Failed`.
 - [ ] **Step 4:** Run it. Expected: PASSED. Commit.
 
-**Pause: Jeff reviews the function names and formats.**
+**Pause: the maintainer reviews the function names and formats.**
 
 ### Task 6: Units
 
@@ -312,7 +312,7 @@ Message texts are defined on `General`, and issued with `Message` on the functio
 - [ ] **Step 3:** Implement. Build each unit once. In the library's texts, `-` alone means dimensionless, but in `Pa-s` and `C-m` it means multiplication. Convert temperatures with `UnitConvert[..., "Kelvins"]`, after refusing difference units.
 - [ ] **Step 4:** Run all the tests. Expected: PASSED. Commit.
 
-**Pause: Jeff tries it in a notebook.**
+**Pause: the maintainer tries it in a notebook.**
 
 ### Task 7: Recorded cases, build, and README
 
@@ -326,16 +326,16 @@ Message texts are defined on `General`, and issued with `Message` on the functio
 
 ### Task 7b: Guide and function pages
 
-Jeff added this on 2026-12-28, so that testers have help for the functions in PR 1. The tutorials and palette stay in PR 3. PR 2 adds the pages of its own functions.
+The maintainer added this on 2026-12-28, so that testers have help for the functions in PR 1. The tutorials and palette stay in PR 3. PR 2 adds the pages of its own functions.
 
 **Files:** Create `CoolProp/Documentation/English/Guides/CoolProp.nb`, and `CoolProp/Documentation/English/ReferencePages/Symbols/<name>.nb` for `PropsSI`, `Props1SI`, `HAPropsSI`, `PhaseSI`, `GetGlobalParamString`, `GetParameterInformation`, `GetFluidParamString`, `cpUnits`, `SetReferenceState`, and `SetLibrary`. Modify `CoolProp/PacletInfo.wl`.
 
-**Templates:** Every page starts from the template that Wolfram's Documentation Tools use for a new page, in `AddOns/Applications/DocumentationTools/FrontEnd/TextResources` of the Wolfram installation: `FunctionBaseTemplateExt.nb` for symbols, `GuideBaseTemplateExt.nb` for guides, and `TechNoteBaseTemplateExt.nb` for tutorials. A page keeps the template's stylesheet, cell styles, section order, and metadata, with the paclet's name set, so that Jeff can edit it with the Documentation Tools palette. Don't invent styles or sections.
+**Templates:** Every page starts from the template that Wolfram's Documentation Tools use for a new page, in `AddOns/Applications/DocumentationTools/FrontEnd/TextResources` of the Wolfram installation: `FunctionBaseTemplateExt.nb` for symbols, `GuideBaseTemplateExt.nb` for guides, and `TechNoteBaseTemplateExt.nb` for tutorials. A page keeps the template's stylesheet, cell styles, section order, and metadata, with the paclet's name set, so that the maintainer can edit it with the Documentation Tools palette. Don't invent styles or sections.
 
-- [ ] **Step 1:** Write the text of the guide and the 10 pages in one Markdown file, `Documentation-draft.md`, which isn't committed. Calculate each output with the real function. An example that shows a warning is followed by one that hides it with `Quiet`. A table that doesn't list every name is followed by a link to the full list on the CoolProp website. **Pause: Jeff approves the text.**
-- [ ] **Step 2:** Make the guide and the `PropsSI` page from the templates. Add `{"Documentation", "Language" -> "English", "MainPage" -> "Guides/CoolProp"}` to `PacletInfo.wl`, and build. Open both with the Documentation Tools palette, and check that it accepts them as pages of this paclet. **Pause: Jeff approves the look.**
+- [ ] **Step 1:** Write the text of the guide and the 10 pages in one Markdown file, `Documentation-draft.md`, which isn't committed. Calculate each output with the real function. An example that shows a warning is followed by one that hides it with `Quiet`. A table that doesn't list every name is followed by a link to the full list on the CoolProp website. **Pause: the maintainer approves the text.**
+- [ ] **Step 2:** Make the guide and the `PropsSI` page from the templates. Add `{"Documentation", "Language" -> "English", "MainPage" -> "Guides/CoolProp"}` to `PacletInfo.wl`, and build. Open both with the Documentation Tools palette, and check that it accepts them as pages of this paclet. **Pause: the maintainer approves the look.**
 - [ ] **Step 3:** Make the other pages. Remove empty template sections and `XXXX` placeholders. `SuppressUnits` is described on the `Props1SI` page, and the table of unit names is on the `cpUnits` page until the Units tutorial exists. No page links to a page that doesn't exist yet.
-- [ ] **Step 4:** Compare the pages with ``Names["CoolProp`*"]``. Expected: one page for each name, except `SuppressUnits`. Run the skill's link check. Expected: no broken links. Search for `XXXX` and Jeff's user name. Expected: none. Build and run `check_paclet.py`. Expected: exit 0 for both.
+- [ ] **Step 4:** Compare the pages with ``Names["CoolProp`*"]``. Expected: one page for each name, except `SuppressUnits`. Run the skill's link check. Expected: no broken links. Search for `XXXX` and the maintainer's user name. Expected: none. Build and run `check_paclet.py`. Expected: exit 0 for both.
 - [ ] **Step 5:** Add the help pages to `README.md`, and commit. Make a PDF of each page for reviewers without Mathematica.
 
 ### Task 8: Installation notebook for testers
@@ -343,19 +343,19 @@ Jeff added this on 2026-12-28, so that testers have help for the functions in PR
 **Files:** Create `CoolProp/Installation.nb`.
 
 - [ ] **Step 1:** Make `Installation.nb`, with the chapters of RefpropLink's: initialize, uninstall any earlier CoolProp paclet, build, install, and verify. It uses `BuildPaclet.wls`, finds the paclet folder with `NotebookDirectory[]`, and has no saved outputs. The first step stops with a message if RefpropLink is loaded, or no CoolProp library is found.
-- [ ] **Step 2:** Run its input cells in order from a script, on a copy in a folder with a space in its name. `MATHEMATICA_USERBASE` and `WOLFRAM_USERBASE` point to a temporary folder, and the script stops if `$UserBaseDirectory` isn't that folder, so Jeff's setup isn't touched. Expected: the paclet installs, `FindFile` shows that the installed copy loaded, and `PropsSI` gives the reference density. Run it again. Expected: the same, with one version installed.
+- [ ] **Step 2:** Run its input cells in order from a script, on a copy in a folder with a space in its name. `MATHEMATICA_USERBASE` and `WOLFRAM_USERBASE` point to a temporary folder, and the script stops if `$UserBaseDirectory` isn't that folder, so the maintainer's setup isn't touched. Expected: the paclet installs, `FindFile` shows that the installed copy loaded, and `PropsSI` gives the reference density. Run it again. Expected: the same, with one version installed.
 - [ ] **Step 3:** Repeat step 2 with no library, and with RefpropLink loaded. Expected: one message each, and nothing installed.
 - [ ] **Step 4:** Write the steps for testers in `README.md`: download the branch or the repository, install the library, open `Installation.nb`, and report the system, the Wolfram version, and the paclet version. Commit.
 
-**Pause: Jeff installs with the notebook, as a tester would, on Windows and RHEL 9.**
+**Pause: the maintainer installs with the notebook, as a tester would, on Windows and RHEL 9.**
 
 ### Task 9: Pull request 1
 
 - [ ] **Step 1:** Add lessons to `dev/agent-notes.md`: the size of C `long`, infinity from failed calls, `PhaseSI` reporting success, and missing error text in batch calls.
 - [ ] **Step 2:** Run the pre-PR review from `CLAUDE.md` with `model: "opus"`. Fix or answer each finding.
-- [ ] **Step 3:** Run the local pre-push gate (`cp-gate.sh upstream/master`). Ask Jeff, then push.
-- [ ] **Step 4:** Ask Jeff, then open the PR upstream, using the `pr-description` skill. Include a short explanation of FFI, a table of Python and paclet results side by side, what Jeff checked by hand, what wasn't tested, `Fixes COO-<n>` for the sub-issue, and "Part of" the GitHub issue. Say how to build it with `Installation.nb`, and list a few things to try.
-- [ ] **Step 5:** Answer CodeRabbit and any reviewers, with Jeff's approval. Review any later commits as in step 2. Jeff gets agreement and test results from the other maintainers and wrapper users, and decides when to merge.
+- [ ] **Step 3:** Run the local pre-push gate (`cp-gate.sh upstream/master`). Ask the maintainer, then push.
+- [ ] **Step 4:** Ask the maintainer, then open the PR upstream, using the `pr-description` skill. Include a short explanation of FFI, a table of Python and paclet results side by side, what the maintainer checked by hand, what wasn't tested, `Fixes COO-<n>` for the sub-issue, and "Part of" the GitHub issue. Say how to build it with `Installation.nb`, and list a few things to try.
+- [ ] **Step 5:** Answer CodeRabbit and any reviewers, with the maintainer's approval. Review any later commits as in step 2. The maintainer gets agreement and test results from the other maintainers and wrapper users, and decides when to merge.
 
 ---
 
@@ -397,7 +397,7 @@ The object is shown as a summary box (`` BoxForm`ArrangeSummaryBox ``) with the 
   - `"QSmass_INPUTS"` on a library without it gives `cppair`, suggesting named inputs.
   - For saturated Water vapor at 300 K, `"Q" -> 1, "Hmass" -> h` gives CoolProp's text about two temperatures. On HEOS, the enthalpy in that text is the molar one, with or without COO-260.
   - Viscosity read from an R32 and R125 state gives `cpwarn` on `AbstractState`, and the value.
-  - Reading `s["Dmass"]` 5,000 times, with the `warnstring` checks, takes less than the same reads through `cpCall` without them (0.032 and 0.110 ms were measured for the calls alone). If not, show Jeff the numbers before going on.
+  - Reading `s["Dmass"]` 5,000 times, with the `warnstring` checks, takes less than the same reads through `cpCall` without them (0.032 and 0.110 ms were measured for the calls alone). If not, show the maintainer the numbers before going on.
   - `FindRoot` for the temperature at 990 kg/m^3 and 101325 Pa, with one state updated inside a `_?NumericQ` function, gives 318.6566 K to 1e-3.
   - A new state read for `"T"` gives `cpnew`, not minus infinity. Read for `"Tcrit"`, it gives a value.
   - After a failed update (400 K and 1.*^12 Pa), every read gives `cpfailed` and `$Failed`. The next good update fixes it. The same applies to `"Hmass" -> 1.*^9, "P" -> 101325`, for which the library itself still gives a density. An update that is aborted also leaves the state failed: set the status to `"Failed"` before the call, and to `"Ready"` after it.
@@ -442,11 +442,11 @@ Lists follow the rules in Task 5.
   - 10,000 points with one output take less than half the time of 10,000 `ASupdate` calls and reads.
 - [ ] **Step 2:** Run (expect FAILED). Implement plain inputs as an update and one read. For lists, use `AbstractState_update_and_1_out` for one output, and `AbstractState_update_and_5_out` for two to five, with the first output repeated in the unused places. Fill the output arrays with -1.*^99 first. The error code stays 0 for bad points, so repeat each point with an unwritten or infinite value by a single update and separate reads. Run (expect PASSED), and commit.
 
-**Pause: Jeff tries states and lists in a notebook.**
+**Pause: the maintainer tries states and lists in a notebook.**
 
 ### Task 14: Pull request 2
 
-- [ ] Make a page for each of the eight state functions, and add them to the guide, as in Task 7b. Jeff approves the text first. The `AbstractState` page carries the warning about RefpropLink.
+- [ ] Make a page for each of the eight state functions, and add them to the guide, as in Task 7b. The maintainer approves the text first. The `AbstractState` page carries the warning about RefpropLink.
 - [ ] Check that a failed state call also saves its text for `GetGlobalParamString["errstring"]`, and a warning for `"warnstring"`. Add states to `Cases.wl` and `README.md`. Say that `copy = water` isn't a copy, and that each parallel kernel needs its own states. Repeat Task 7 steps 2, 3, and 5, and all of Task 9, on branch `wolfram/ffi-paclet-2` from the updated `upstream/master`.
 
 ---
@@ -458,20 +458,20 @@ The Documentation section of the spec has the list of pages, and matches each on
 ### Task 15: Text, and one trial page
 
 - [ ] **Step 1:** Make the tutorials from Wolfram's Tech Note template (see Task 7b), not by copying RefpropLink's notebooks, which still have empty template sections. Read the note colors from RefpropLink's pages (branch `wolfram/FFI-Refactor`), and use the same ones.
-- [ ] **Step 2:** Write all page text in one Markdown file, `Documentation-draft.md`, which isn't committed: 8 tutorials. `CoolPropImplementation` includes a state in `FindRoot` and `NDSolve`, with a comparison to `PropsSI`; a grid of points with `ASprops`; separate states in `ParallelTable`; and why CoolProp and RefpropLink can't share a kernel. The installation tutorial carries the same warning as the guide and the `AbstractState` page. `AbstractStates` includes the table for Mathcad users. **Pause: Jeff approves the text.**
-  The installation tutorial also explains how CoolProp finds REFPROP (Jeff, 2026-12-30):
+- [ ] **Step 2:** Write all page text in one Markdown file, `Documentation-draft.md`, which isn't committed: 8 tutorials. `CoolPropImplementation` includes a state in `FindRoot` and `NDSolve`, with a comparison to `PropsSI`; a grid of points with `ASprops`; separate states in `ParallelTable`; and why CoolProp and RefpropLink can't share a kernel. The installation tutorial carries the same warning as the guide and the `AbstractState` page. `AbstractStates` includes the table for Mathcad users. **Pause: the maintainer approves the text.**
+  The installation tutorial also explains how CoolProp finds REFPROP (added by the maintainer on 2026-12-30):
   - CoolProp doesn't read `RPprefix`. On Linux and macOS, `COOLPROP_REFPROP_ROOT` is set to the REFPROP folder, which holds `librefprop.so` or `librefprop.dylib`, `FLUIDS`, and `MIXTURES`. Without it, CoolProp looks in `/opt/refprop`, and predefined mixtures (`.MIX`) don't work. On Windows, the REFPROP installer usually takes care of it.
   - Mathematica started from the desktop may not see a variable that is set in a shell's startup file. On Linux, a file in `~/.config/environment.d` followed by a new login should work, and so should `SetEnvironment` before the first REFPROP call. Neither is tested yet. Test both on RHEL 9 before writing them down.
   - The way to set it for desktop programs on macOS is different, and needs someone with a Mac to test it. Without that, the text says it isn't tested.
-- [ ] **Step 3:** Make `CoolPropOverview`. Change `"MainPage"` to `"Tutorials/CoolPropOverview"` in `PacletInfo.wl`, and build. **Pause: Jeff approves the look.**
+- [ ] **Step 3:** Make `CoolPropOverview`. Change `"MainPage"` to `"Tutorials/CoolPropOverview"` in `PacletInfo.wl`, and build. **Pause: the maintainer approves the look.**
 
 ### Task 16: The remaining pages, palette, and developer notebook
 
 - [ ] **Step 1:** Make the other tutorials, and link them from the function pages and the guide. Move the table of unit names from the `cpUnits` page to the Units tutorial. Calculate every example's output from the real function.
 - [ ] **Step 2:** Make the palette, with the groups of the guide, and buttons for the overview and guide. Add `{"FrontEnd"}` to `PacletInfo.wl`. Test each button in a new notebook: it must paste a call that runs once its placeholders are filled in.
 - [ ] **Step 3:** Make `ForDevelopers.nb` (load from a local copy, test, and unload), and update `Installation.nb` for the help pages. Repeat Task 8 step 2. Leave no saved outputs that show a local path. Write `Tests/README.md`.
-- [ ] **Step 4:** Run the skill's link check. Expected: no broken links, and no links to a misspelled paclet name. Search the notebooks for `XXXX` and for Jeff's user name. Expected: none. Compare the function pages with ``Names["CoolProp`*"]``. Expected: one page for each name, except `SuppressUnits`. The Units tutorial has a table of every name in ``Names["CoolProp`CoolPropUnitNames`*"]``. Examples use `water` for a state and not `s`, which is seconds.
-- [ ] **Step 5:** Build and run `check_paclet.py`. Expected: exit 0. Jeff tests the installation on Windows and RHEL 9.
+- [ ] **Step 4:** Run the skill's link check. Expected: no broken links, and no links to a misspelled paclet name. Search the notebooks for `XXXX` and for the maintainer's user name. Expected: none. Compare the function pages with ``Names["CoolProp`*"]``. Expected: one page for each name, except `SuppressUnits`. The Units tutorial has a table of every name in ``Names["CoolProp`CoolPropUnitNames`*"]``. Examples use `water` for a state and not `s`, which is seconds.
+- [ ] **Step 5:** Build and run `check_paclet.py`. Expected: exit 0. The maintainer tests the installation on Windows and RHEL 9.
 
 ### Task 17: Pull request 3
 
@@ -496,7 +496,7 @@ The Documentation section of the spec has the list of pages, and matches each on
 ### Task 20: Pull request 4
 
 - [ ] Set the version to `1.0.0` in `PacletInfo.wl`.
-- [ ] Repeat Task 9 on branch `wolfram/ffi-paclet-4`. This PR also says `Fixes` for the GitHub issue. Jeff handles #2065, #2085, and #2140.
+- [ ] Repeat Task 9 on branch `wolfram/ffi-paclet-4`. This PR also says `Fixes` for the GitHub issue. The maintainer handles #2065, #2085, and #2140.
 
 ---
 

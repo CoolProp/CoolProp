@@ -1,12 +1,12 @@
 # Design: a Mathematica paclet that calls CoolProp directly
 
 Date: 2026-12-25
-Status: revised 2026-12-26 with every proposed item accepted by Jeff; the plan is in `docs/superpowers/plans/2026-12-25-mathematica-ffi-paclet.md`
+Status: revised 2026-12-26 with every proposed item accepted by the maintainer; the plan is in `docs/superpowers/plans/2026-12-25-mathematica-ffi-paclet.md`
 Target: 8.3.0
 Tracking: [CoolProp/CoolProp#3653](https://github.com/CoolProp/CoolProp/issues/3653), and Linear COO-261 to COO-265
 Related: PR [#2085](https://github.com/CoolProp/CoolProp/pull/2085), issues [#2065](https://github.com/CoolProp/CoolProp/issues/2065) and [#2140](https://github.com/CoolProp/CoolProp/issues/2140)
 
-Every choice here was made or accepted by Jeff.
+Every choice here was made or accepted by the CoolProp maintainer who leads this work, called "the maintainer" below.
 
 ## Why
 
@@ -23,7 +23,7 @@ The current Mathematica wrapper must be compiled by each user for their own Wolf
 
 - Phase envelopes, cubic parameters, and binary interaction parameters.
 - Any change to the C API.
-- The public Wolfram paclet repository, unless Jeff asks for it.
+- The public Wolfram paclet repository, unless the maintainer asks for it.
 
 ## Never
 
@@ -193,12 +193,12 @@ ASprops[water, "T" -> {300}, "P" -> {101325}, {"Hmass", "Smass"}]        (* {{h,
 **Names and indices**
 - Users pass text. The paclet looks up each index once for each library and remembers it. Indices change between CoolProp versions, so they are never written in the code.
 
-**Where this differs from Jeff's low-level calls guide** (`coolprop-ffi-low-level-calls-v2.md`)
+**Where this differs from the maintainer's low-level calls guide** (`coolprop-ffi-low-level-calls-v2.md`)
 
 | The guide | Here | Why |
 |---|---|---|
-| CoolProp libraries packed in the paclet | Never | Jeff's later decision |
-| `CoolPropState`, `CloseCoolPropState` | `AbstractState`, `ASfree` | The names Jeff chose |
+| CoolProp libraries packed in the paclet | Never | The maintainer's later decision |
+| `CoolPropState`, `CloseCoolPropState` | `AbstractState`, `ASfree` | The names the maintainer chose |
 | All indices read when the paclet loads | Each one read once, when first used | The paclet must load without a library, and the speed is the same |
 | Text or integer keys from users | Text only | Remembered text is as fast. A number that a user saves can mean something else in another CoolProp version, and would give a wrong value with no message. |
 | Automated tests on several Wolfram versions | Tests by hand on 14.2 and 15, and outside testers for others | CI is left out for now (see Building and beta testing) |
@@ -272,12 +272,12 @@ It follows the unreleased RefpropLink 2.0.0 (branch `wolfram/FFI-Refactor` of RE
 - Mathcad users get a short table in `AbstractStates` that matches the `AS_` functions there to the ones here.
 - `SuppressUnits` is described on the pages that use it, and in the Units tutorial.
 - Notes use RefpropLink's colors.
-- For each set of pages, Jeff approves the text in one Markdown file first, then the look of one page, before the rest is made.
+- For each set of pages, the maintainer approves the text in one Markdown file first, then the look of one page, before the rest is made.
 
 ## Review plan
 
 1. Open the public GitHub issue (see Tracking), then contact friederikeboehm on PR #2085, and webelcomau on issue #2140 about testing on macOS.
-2. Jeff writes and posts the notes to the other maintainers, and the request for testers, before most of the code is written. Each links to the GitHub issue.
+2. The maintainer writes and posts the notes to the other maintainers, and the request for testers, before most of the code is written. Each links to the GitHub issue.
 3. Open four PRs. Each works by itself, and merges before the next one opens.
 
 | PR | Contents |
@@ -287,7 +287,7 @@ It follows the unreleased RefpropLink 2.0.0 (branch `wolfram/FFI-Refactor` of RE
 | 3 | Tutorials, palette, and `ForDevelopers.nb` |
 | 4 | Old wrapper removal, and the new web page |
 
-Testers build each PR with `Installation.nb`. Each PR shows the Python results beside the paclet's results, for reviewers without Mathematica. Only Jeff's approval is needed to merge. Jeff gets agreement and test results from the other maintainers and from wrapper users. Jeff also approves every post and push first.
+Testers build each PR with `Installation.nb`. Each PR shows the Python results beside the paclet's results, for reviewers without Mathematica. Only the maintainer's approval is needed to merge. The maintainer gets agreement and test results from the other maintainers and from wrapper users, and also approves every post and push first.
 
 PR 4 removes the `COOLPROP_MATHEMATICA_MODULE` block in `CMakeLists.txt`, the FindMathematica download in `cmake/dependencies.cmake`, `CoolPropMathematica.cpp`, `CoolProp.rc.in`, and `example.nb`. It also rewrites `Web/coolprop/wrappers/Mathematica/index.rst`, which says that users of versions before 8.1.0 get the compiled wrapper from the source of their own version. No CI workflow uses any of these. It also sets the version to 1.0.0, and lists Mathematica under "Fully-featured wrappers" on the website.
 
