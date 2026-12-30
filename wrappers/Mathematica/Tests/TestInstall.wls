@@ -6,7 +6,7 @@ args = Rest[$ScriptCommandLine];
 If[Length[args] =!= 1, Print["Usage: TestInstall.wls <library>"]; Exit[2]];
 lib = ExpandFileName[First[args]];
 paclet = ExpandFileName[FileNameJoin[{DirectoryName[$InputFileName], "..", "CoolProp"}]];
-expected = 26;
+expected = 28;
 Unprotect[$ScriptCommandLine]; $ScriptCommandLine = Take[$ScriptCommandLine, 1];  (* BuildPaclet.wls would read the argument *)
 
 passed = 0; run = 0;
@@ -77,7 +77,7 @@ ClearAll[PacletBuild, UsingFrontEnd, Kernels];  (* their own definitions would c
 Kernels[___] := {1};
 (* Like the real builder, it leaves the pages of an earlier build where they are, and goes by a record of what the source was,
    and not by dates or by what is in the built page *)
-extra = {};
+extra = {}; interrupted = False;
 PacletBuild[_] := Module[{record = FileNameJoin[{source, "build", "incremental", "record.wl"}], known, all = FileNames["*.nb", FileNameJoin[{source, "Documentation"}], Infinity]},
   Quiet[CreateDirectory[#, CreateIntermediateDirectories -> True]] & /@ {built, DirectoryName[record]};
   known = If[FileExistsQ[record], Get[record], <||>];
@@ -90,7 +90,7 @@ PacletBuild[_] := Module[{record = FileNameJoin[{source, "build", "incremental",
   Scan[(Quiet[CreateDirectory[FileNameJoin[{built, "Documentation"}]]]; CopyFile[First[pages], FileNameJoin[{built, "Documentation", #}], OverwriteTarget -> True]) &, extra];
   CopyFile[FileNameJoin[{source, "PacletInfo.wl"}], FileNameJoin[{built, "PacletInfo.wl"}], OverwriteTarget -> True];
   Put[<|"Files" -> {<|"File" -> File["PacletInfo.wl"]|>}|>, FileNameJoin[{built, "PacletManifest.wl"}]];
-  Success["PacletBuild", <|"BuildPacletDirectory" -> File[built], "PacletArchive" -> CreatePacletArchive[built]|>]];
+  With[{archive = CreatePacletArchive[built]}, If[interrupted, Abort[]]; Success["PacletBuild", <|"BuildPacletDirectory" -> File[built], "PacletArchive" -> archive|>]]];
 build[] := watch[Catch[Get[FileNameJoin[{source, "BuildPaclet.wls"}]], stopped]];
 left[] := FileNames["*.paclet", FileNameJoin[{source, "build"}]];
 packs[n_] := With[{w = build[]}, If[StringQ[w[[1]]] && FileExistsQ[w[[1]]] && StringContainsQ[w[[3]], "of " <> ToString[n] <> " notebooks"], True, w]];
@@ -108,6 +108,10 @@ test["a build that lost one page fails, names it, and leaves no paclet", lost = 
 test["a build that lost every page fails too", lost = pages; refuses["11 help pages were not built"]];
 test["a build with a page that the source doesn't have fails", lost = {}; extra = {"Extra.nb"}; With[{r = refuses["the source doesn't, such as Extra.nb"]}, extra = {}; r]];
 test["a source without help pages fails", With[{d = FileNameJoin[{source, "Documentation"}]}, RenameDirectory[d, d <> "-away"]; With[{r = refuses["no help pages"]}, RenameDirectory[d <> "-away", d]; r]]];
+test["a build that is stopped leaves no paclet", interrupted = True; With[{r = refuses["the build was stopped before it finished"]}, interrupted = False; r]];
+(* An open file blocks this on Windows only, and a file in place of the folder on every system *)
+test["a build stops if the earlier one can't be deleted", With[{b = FileNameJoin[{source, "build"}]}, DeleteDirectory[b, DeleteContents -> True]; Export[b, "x", "Text"];
+  With[{r = refuses["could not be deleted"]}, DeleteFile[b]; r]]];
 test["a source without one of the files of the code fails", With[{r = without[source, refuses]}, If[Length[r] === 5 && r[[All, 2]] === Table[True, 5], True, r]]];
 
 (* The cells of Installation.nb that check and build, and the lines in README.md, with imitations of what they call.  A build that is

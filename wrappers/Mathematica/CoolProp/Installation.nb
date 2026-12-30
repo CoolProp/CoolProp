@@ -129,7 +129,8 @@ Cell[TextData[{
  "This makes the paclet file and its help pages in a folder named ",
  StyleBox["build",
   FontWeight->"Bold"],
- ", beside this notebook.  Each build makes all of the help pages, and can take \
+ ", beside this notebook.  Each build deletes this folder first, so don't keep \
+files of your own in it.  It makes all of the help pages, and can take \
 a minute or more.  Wolfram may also download some files of its own.  Wait \
 until the path of the paclet file appears in the output cell before going on \
 to chapter 3."

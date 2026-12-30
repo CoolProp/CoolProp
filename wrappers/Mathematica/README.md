@@ -52,7 +52,7 @@ If[StringQ[paclet] && FileExistsQ[paclet],   (* only after a good build *)
  PacletInstall[paclet]]
 ```
 
-The paclet can also be built from a terminal, with `wolframscript -file BuildPaclet.wls` in the paclet's folder. The file is then in its `build` folder.
+The paclet can also be built from a terminal, with `wolframscript -file BuildPaclet.wls` in the paclet's folder. The file is then in its `build` folder. Each build deletes this folder first, so don't keep files of your own in it.
 
 To try it without installing anything, use `PacletDirectoryLoad[folder]` in place of these lines. It lasts until the kernel ends.
 

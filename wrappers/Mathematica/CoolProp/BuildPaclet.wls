@@ -1,7 +1,7 @@
 (* ::Package:: *)
 
-(* Builds a paclet in the build folder beside its PacletInfo.wl.  Copy this file
-   next to PacletInfo.wl, or give the paclet folder as an argument.
+(* Builds the CoolProp paclet in the build folder beside its PacletInfo.wl.  Run it
+   from the paclet folder, or give a copy of that folder as an argument.
 
    Use this instead of PacletBuild.  PacletBuild marks every notebook with the
    version of Wolfram that built it, so an older version beeps and warns that
