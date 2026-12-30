@@ -2340,7 +2340,8 @@ bool StabilityRoutines::plausible_near_pure_density(const HelmholtzEOSMixtureBac
     const auto it = std::max_element(w.begin(), w.end());
     if (it == w.end() || !(*it > 0.99)) return true;
     const auto i = static_cast<std::size_t>(it - w.begin());
-    if (HEOS.get_components()[i].EOS().residual_replaced()) return true;  // -SRK, -PengRobinson: a cubic in this backend
+    // -SRK, -PengRobinson, change_EOS: a cubic in this backend.  Not residual_replaced(), which XiangDeiters sets as well.
+    if (HEOS.get_components()[i].EOS().alphar.cubic.enabled) return true;
     const double Tc = HEOS.get_fluid_constant(i, iT_critical), rhoc = HEOS.get_fluid_constant(i, irhomolar_critical);
     if (!(T < Tc) || !ValidNumber(rhoc) || !(rhoc > 0)) return true;
     const double theta = 1 - T / Tc, mean = 0.75 * theta, half_width = 1.75 * std::cbrt(theta);

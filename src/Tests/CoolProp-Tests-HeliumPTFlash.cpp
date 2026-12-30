@@ -188,11 +188,18 @@ TEST_CASE("PT flash keeps the near-pure liquids of cubic mixtures", "[PT_flash][
     CHECK_THAT(SRK->Q(), Catch::Matchers::WithinAbs(0.64, 0.01));
 
     // The same for a cubic that replaces the fluid's own equation inside the HEOS backend
-    std::shared_ptr<AbstractState> replaced(AbstractState::factory("HEOS", "Helium-SRK&Water-SRK"));
-    replaced->set_mole_fractions(std::vector<double>{0.1, 0.9});
-    replaced->update(PT_INPUTS, 16e6, 0.93 * replaced->get_fluid_constant(1, iT_critical));
-    REQUIRE(replaced->phase() == iphase_twophase);
-    CHECK_THAT(replaced->Q(), Catch::Matchers::WithinAbs(0.503, 0.01));
+    for (const bool by_name : {true, false}) {
+        CAPTURE(by_name);
+        std::shared_ptr<AbstractState> replaced(AbstractState::factory("HEOS", by_name ? "Helium-SRK&Water-SRK" : "Helium&Water"));
+        replaced->set_mole_fractions(std::vector<double>{0.1, 0.9});
+        if (!by_name) {
+            replaced->change_EOS(0, "SRK");
+            replaced->change_EOS(1, "SRK");
+        }
+        replaced->update(PT_INPUTS, 16e6, 0.93 * replaced->get_fluid_constant(1, iT_critical));
+        REQUIRE(replaced->phase() == iphase_twophase);
+        CHECK_THAT(replaced->Q(), Catch::Matchers::WithinAbs(0.503, 0.01));
+    }
 
     std::shared_ptr<AbstractState> PR(AbstractState::factory("PR", "Nitrogen&Ammonia"));
     PR->set_mole_fractions(std::vector<double>{0.004255458696222689, 1 - 0.004255458696222689});
