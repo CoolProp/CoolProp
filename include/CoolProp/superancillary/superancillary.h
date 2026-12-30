@@ -604,7 +604,9 @@ struct ChebyshevApproximation1D
                 // the ends map exactly onto the ends, so a root shared by neighbouring expansions is one value
                 if (u <= -1) return expan.xmin();
                 if (u >= 1) return expan.xmax();
-                return ((expan.xmax() - expan.xmin()) * u + (expan.xmax() + expan.xmin())) / 2.0;
+                // and rounding must not put a root next to an end outside the expansion
+                const double x = ((expan.xmax() - expan.xmin()) * u + (expan.xmax() + expan.xmin())) / 2.0;
+                return std::min(std::max(x, expan.xmin()), expan.xmax());
             };
             if (degree > ChebyshevBernstein::MAX_DEGREE) {
                 for (double u : detail::eigen_real_roots_n11(Eigen::Map<const Eigen::ArrayXd>(&cd[0], n), thresh_im, expan.xmin(), expan.xmax())) {
@@ -861,8 +863,11 @@ struct ChebyshevApproximation1D
 
     /** Solve for (possibly multiple) values of the independent variable x given a value of the dependent variable y
 
-     The solutions are in increasing order of x.  One at a point shared by neighbouring intervals or expansions is
-     returned once.
+     A solution within boundsftol (in y) of an end of an interval or expansion is returned as that end, and exact
+     duplicates from the two sides of a shared end are dropped.  So a pair of solutions that close to an extremum
+     is returned as the extremum, once.  Where neighbouring expansions disagree by more than boundsftol at their
+     shared end, two nearly equal values may still be returned for one solution, or none if y falls between
+     their two values there.
      */
     const auto get_x_for_y(double y, unsigned int bits, std::size_t max_iter, double boundsftol) const {
         std::vector<std::pair<double, int>> solns;
@@ -878,8 +883,7 @@ struct ChebyshevApproximation1D
                     if (ei.contains_y(y)) {
                         const ChebyshevExpansion<ArrayType>& e = m_expansions[ei.idx];
                         auto [xvalue, num_steps] = e.solve_for_x_count(y, ei.xmin, ei.xmax, bits, max_iter, boundsftol);
-                        // At a shared end both sides return that very value, so compare exactly: distinct
-                        // solutions, however close, are never merged
+                        // Compare exactly: a tolerance could merge the two solutions on either side of an extremum
                         if (solns.empty() || solns.back().first != xvalue) {
                             solns.emplace_back(xvalue, static_cast<int>(num_steps));
                         }

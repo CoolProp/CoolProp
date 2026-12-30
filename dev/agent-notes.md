@@ -401,7 +401,8 @@ recorded history of finished or abandoned work were dropped (they remain in
   budget 2000): a cluster where y′ is within rounding of zero, or a root on an
   end, so splitting there is exact to round-off.  Construction throws for a
   non-finite derivative coefficient (look at the fit) or an exhausted node
-  budget (look at the subdivision).  Never reject an ambiguous root at a piece
+  budget (look at the subdivision), or a failed eigenvalue solve above degree
+  18.  Never reject an ambiguous root at a piece
   end: at a joint both pieces could, and the inverse loses solutions.
   Expansions above degree 18 still use the (now balanced) eigenvalue path.  To
   compare extrema across a change, dump `get_x_at_extrema()` for all 11

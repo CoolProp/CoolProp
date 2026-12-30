@@ -5606,6 +5606,13 @@ TEST_CASE("Chebyshev extrema are isolated with certified Bernstein root finding 
         const auto right = make({Expansion(-1.0, 1.0, {0, 1 + d, -0.25})});
         CHECK(right.is_monotonic());
         CHECK(right.get_x_for_y(right.eval(1.0), 64, 100U, 1e-12).size() == 1);
+        // f' = u - u0 with u0 a few ulp inside the left end: mapping u0 to x rounds to just below xmin
+        // (for these values with and without fused multiply-add)
+        const double xmin = 248.16582566193489, u0 = -0.99999999999999856;
+        const auto inside = make({Expansion(xmin, 264.939448378821, {0, -u0, 0.25})});
+        REQUIRE(inside.get_x_at_extrema().size() == 1);
+        CHECK(inside.get_x_at_extrema()[0] == xmin);
+        CHECK(inside.is_monotonic());
     }
     SECTION("An extremum where two expansions meet is kept when both derivatives vanish one ulp outside") {
         // (x-1)^2 again, with rounded slopes.  Rejecting both roots would merge the two branches into one
@@ -5625,9 +5632,11 @@ TEST_CASE("Chebyshev extrema are isolated with certified Bernstein root finding 
         const auto solns = approx.get_x_for_y(approx.eval(xs), 64, 100U, 1e-30);
         REQUIRE(solns.size() == 1);
         CHECK(solns[0].first == xs);
-        // Distinct solutions on either side of a true extremum are not merged, however close
+        // Distinct solutions on either side of a true extremum are not merged, unless both are within
+        // boundsftol of it in y: each is then returned as the extremum itself
         const auto parabola = make({Expansion(-1.0, 1.0, {0.5, 0, 0.5})});
         CHECK(parabola.get_x_for_y(1e-14, 64, 100U, 1e-30).size() == 2);
+        CHECK(parabola.get_x_for_y(1e-14, 64, 100U, 1e-12).size() == 1);
         CHECK(parabola.get_x_for_y(0.0, 64, 100U, 1e-30).size() == 1);
     }
 }
@@ -5643,7 +5652,10 @@ TEST_CASE_METHOD(SuperAncillaryOnFixture, "Every superancillary extremum is a ze
         auto& rHEOS = *dynamic_cast<HelmholtzEOSMixtureBackend*>(AS.get());
         if (!rHEOS.is_pure()) continue;  // get_superanc() throws for pseudo-pure fluids
         const auto sa = rHEOS.get_superanc();
-        if (!sa) continue;  // no fit for this fluid
+        if (!sa) {  // every shipped pure fluid has a fit
+            FAIL_CHECK("no superancillary for " << f);
+            continue;
+        }
         ++nfluids;
         rHEOS.ensure_caloric_superancillaries();
         auto check = [&](const std::string& key, const auto& approx) {
