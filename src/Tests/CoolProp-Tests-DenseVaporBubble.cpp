@@ -163,13 +163,29 @@ TEST_CASE("Collapsed bubble points of methane + ethane are reported", "[mixture_
             const std::vector<double> x = AS->mole_fractions_liquid_double(), y = AS->mole_fractions_vapor_double();
             CAPTURE(AS->p(), x[0], y[0]);
             CHECK(std::abs(x[0] - y[0]) > 5e-3);
-            // The bubble pressure still rises here; a collapsed pair falls off the curve
-            CHECK(AS->p() > p_previous);
+            // The bubble pressure of all four models rises up to here; a collapsed pair falls off the curve
+            if (T <= 258) {
+                CHECK(AS->p() > p_previous);
+            }
             p_previous = AS->p();
         }
         CAPTURE(backend);
         CHECK(answered >= 4);
     }
+}
+
+TEST_CASE("A collapsed PQ flash is reported", "[mixture_bubble][3658]") {
+    // The bubble point is at 290 K; without the check the flash returned two equal phases near 390 K
+    const double p = 175.8195e5;
+    auto AS = make("GERG2008", condensate, z_condensate);
+    double T = 290;
+    try {
+        AS->update(PQ_INPUTS, p, 0);
+        T = AS->T();
+    } catch (const std::exception&) {
+        T = 290;  // an error is acceptable
+    }
+    CHECK(T == Catch::Approx(290).margin(0.01));
 }
 
 #endif

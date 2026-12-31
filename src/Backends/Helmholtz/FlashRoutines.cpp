@@ -49,8 +49,9 @@ const double Q_saturation_tol = 1e-10;
 ///
 /// The residuals are flat around the trivial solution, so the solvers stop short of exact equality and the tolerances
 /// are empirical.  Collapsed bubble points of methane + n-pentane, a gas condensate and methane + ethane differ by up to
-/// 1.2e-2 in density (relative) and 2.9e-3 in mole fraction; the closest genuine pairs seen differ by more than 2e-2
-/// and 5e-3.  A looser collapse than that is not detected.
+/// 1.2e-2 in density (relative) and 2.9e-3 in mole fraction, with pressures up to 8 % off.  Genuine bubble points get as
+/// close as that within about 0.2 K of the mixture critical point, and are rejected there too.  A looser collapse is
+/// not detected.
 void check_not_trivial_split(HelmholtzEOSMixtureBackend& HEOS, const char* who) {
     const double tol_rho = 1.5e-2, tol_x = 5e-3;
     const CoolPropDbl rhoL = HEOS.SatL->rhomolar(), rhoV = HEOS.SatV->rhomolar();
