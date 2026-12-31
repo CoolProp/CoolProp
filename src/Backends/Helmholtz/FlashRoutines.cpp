@@ -40,6 +40,34 @@ void record_flash_fallback(const char* attempted, const char* fallback, const ch
 /// exact) saturation solver.  Matches the gate in PQ_flash_with_guesses / QT_flash_with_guesses.
 const double Q_saturation_tol = 1e-10;
 
+/// Throw if a mixture saturation solve ended on the trivial solution, two phases that are the same phase.
+///
+/// Equal compositions at equal density satisfy the equal-fugacity residuals exactly, so the solvers report
+/// success there (GH #3346, GH #3658).  Both must have collapsed: an azeotrope has equal compositions but distinct
+/// densities.  This is checked in the blind flashes and not in the solvers, because the phase envelope tracer
+/// runs the same solvers through the critical point.
+///
+/// The residuals are flat around the trivial solution, so the solvers stop short of exact equality.  Along the bubble
+/// lines of GH #3658 the collapsed pairs differ by up to 2.5e-3 in density (relative) and 1.6e-3 in mole fraction;
+/// the closest genuine pair they return there differs by 2e-2 in both.
+void check_not_trivial_split(HelmholtzEOSMixtureBackend& HEOS, const char* who) {
+    const double tol = 5e-3;
+    const CoolPropDbl rhoL = HEOS.SatL->rhomolar(), rhoV = HEOS.SatV->rhomolar();
+    if (!ValidNumber(rhoL) || !ValidNumber(rhoV)) {
+        throw ValueError(format("%s: saturation density is not a valid number", who));
+    }
+    if (std::abs(rhoL - rhoV) > tol * std::max(rhoL, rhoV)) {
+        return;
+    }
+    const std::vector<CoolPropDbl>&x = HEOS.SatL->get_mole_fractions_ref(), &y = HEOS.SatV->get_mole_fractions_ref();
+    for (std::size_t i = 0; i < x.size(); ++i) {
+        if (std::abs(x[i] - y[i]) > tol) {
+            return;
+        }
+    }
+    throw ValueError(format("%s converged on the trivial solution (rhomolar %Lg and %Lg mol/m^3), which is not a saturation state", who, rhoL, rhoV));
+}
+
 }  // namespace
 
 void FlashRoutines::PT_flash_mixtures(HelmholtzEOSMixtureBackend& HEOS) {
@@ -1390,6 +1418,7 @@ void FlashRoutines::QT_flash(HelmholtzEOSMixtureBackend& HEOS) {
                     NR.call(HEOS, IO.y, IO.x, IO);
                 }
             }
+            check_not_trivial_split(HEOS, "QT_flash");
         }
         // Load the outputs.  (An assignment of _p / _rhomolar from the saturation solver's IO
         // used to sit here; it was a dead store -- both are overwritten from SatL/SatV
@@ -1758,6 +1787,7 @@ void FlashRoutines::PQ_flash(HelmholtzEOSMixtureBackend& HEOS) {
                     NR.call(HEOS, IO.y, IO.x, IO);
                 }
             }
+            check_not_trivial_split(HEOS, "PQ_flash");
         }
 
         // Load the outputs

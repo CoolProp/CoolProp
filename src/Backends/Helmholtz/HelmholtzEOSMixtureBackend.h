@@ -779,6 +779,9 @@ class HelmholtzEOSMixtureBackend : public AbstractState
     // ***************************************************************
 
     virtual CoolPropDbl solver_rho_Tp(CoolPropDbl T, CoolPropDbl p, CoolPropDbl rho_guess = -1);
+    /// True if the pressure rises monotonically (as sampled) along the isotherm from zero density to rhomolar [mol/m^3], i.e.
+    /// there is no van der Waals loop below rhomolar.  Does not change the state.
+    bool pressure_increases_up_to(CoolPropDbl T, CoolPropDbl rhomolar);
     virtual CoolPropDbl solver_rho_Tp_SRK(CoolPropDbl T, CoolPropDbl p, phases phase);
     enum StationaryPointReturnFlag
     {

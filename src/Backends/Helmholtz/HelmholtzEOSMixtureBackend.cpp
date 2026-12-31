@@ -3641,6 +3641,20 @@ CoolPropDbl HelmholtzEOSMixtureBackend::solver_rho_Tp_global(CoolPropDbl T, Cool
     }
 };
 
+bool HelmholtzEOSMixtureBackend::pressure_increases_up_to(CoolPropDbl T, CoolPropDbl rhomolar) {
+    // Sampled, not bracketed: only reached after an iteration has already failed, so the cost does not matter
+    constexpr int N = 100;
+    CoolPropDbl p_previous = 0;
+    for (int i = 1; i <= N; ++i) {
+        const CoolPropDbl p_i = calc_pressure_nocache(T, rhomolar * i / N);
+        if (!ValidNumber(p_i) || !(p_i > p_previous)) {
+            return false;
+        }
+        p_previous = p_i;
+    }
+    return true;
+}
+
 CoolPropDbl HelmholtzEOSMixtureBackend::solver_rho_Tp(CoolPropDbl T, CoolPropDbl p, CoolPropDbl rhomolar_guess) {
     phases phase;
 
@@ -3876,8 +3890,19 @@ CoolPropDbl HelmholtzEOSMixtureBackend::solver_rho_Tp(CoolPropDbl T, CoolPropDbl
             double d2pdrho2 = second_partial_deriv(iP, iDmolar, iT, iDmolar, iT);
             if (dpdrho < 0 || d2pdrho2 > 0) {
                 // Try again with a tiny density in order to end up at the right solution
-                rhomolar = householder_onto_state(1e-6, 100);
-                return rhomolar;
+                try {
+                    return householder_onto_state(1e-6, 100);
+                } catch (const std::exception&) {
+                    // The curvature test is only a heuristic for "this is the liquid root": a dense vapor on an
+                    // isotherm without a van der Waals loop also has d2p/drho2 > 0, and the restart can diverge
+                    // there (GH #3658).  Keep the first root if it is on the branch that starts at zero density,
+                    // so that a gas request still never returns a root from beyond a loop.
+                    if (!(dpdrho > 0) || !pressure_increases_up_to(T, rhomolar)) {
+                        throw;
+                    }
+                    update_DmolarT_direct(rhomolar, T);
+                    return rhomolar;
+                }
             }
         }
         return rhomolar;
