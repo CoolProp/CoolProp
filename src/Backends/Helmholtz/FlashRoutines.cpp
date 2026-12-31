@@ -47,21 +47,22 @@ const double Q_saturation_tol = 1e-10;
 /// densities.  This is checked in the blind flashes and not in the solvers, because the phase envelope tracer
 /// runs the same solvers through the critical point.
 ///
-/// The residuals are flat around the trivial solution, so the solvers stop short of exact equality.  Along the bubble
-/// lines of GH #3658 the collapsed pairs differ by up to 2.5e-3 in density (relative) and 1.6e-3 in mole fraction;
-/// the closest genuine pair they return there differs by 2e-2 in both.
+/// The residuals are flat around the trivial solution, so the solvers stop short of exact equality and the tolerances
+/// are empirical.  Collapsed bubble points of methane + n-pentane, a gas condensate and methane + ethane differ by up to
+/// 1.2e-2 in density (relative) and 2.9e-3 in mole fraction; the closest genuine pairs seen differ by more than 2e-2
+/// and 5e-3.  A looser collapse than that is not detected.
 void check_not_trivial_split(HelmholtzEOSMixtureBackend& HEOS, const char* who) {
-    const double tol = 5e-3;
+    const double tol_rho = 1.5e-2, tol_x = 5e-3;
     const CoolPropDbl rhoL = HEOS.SatL->rhomolar(), rhoV = HEOS.SatV->rhomolar();
     if (!ValidNumber(rhoL) || !ValidNumber(rhoV)) {
         throw ValueError(format("%s: saturation density is not a valid number", who));
     }
-    if (std::abs(rhoL - rhoV) > tol * std::max(rhoL, rhoV)) {
+    if (std::abs(rhoL - rhoV) > tol_rho * std::max(rhoL, rhoV)) {
         return;
     }
     const std::vector<CoolPropDbl>&x = HEOS.SatL->get_mole_fractions_ref(), &y = HEOS.SatV->get_mole_fractions_ref();
     for (std::size_t i = 0; i < x.size(); ++i) {
-        if (std::abs(x[i] - y[i]) > tol) {
+        if (std::abs(x[i] - y[i]) > tol_x) {
             return;
         }
     }
