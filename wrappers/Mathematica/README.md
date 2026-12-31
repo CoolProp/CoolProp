@@ -37,7 +37,7 @@ This needs the Mathematica or Wolfram desktop program, because the help pages ca
 
 ### Report what you found
 
-Reports from testers are welcome in the [issues](https://github.com/CoolProp/CoolProp/issues), or on the pull request, also if everything worked. Please include the operating system, and the versions of Wolfram, the paclet, and the CoolProp library. The last cell of `Installation.nb` shows all of them. It also shows the folder where the paclet is installed, so remove your user name from that.
+Reports from testers are welcome in the [issues](https://github.com/CoolProp/CoolProp/issues), or on the pull request, also if everything worked. Please include the operating system, and the versions of Wolfram, the paclet, and the CoolProp library. The end of Step 5 in `Installation.nb` shows all of them. It also shows the folder where the paclet is installed, so remove your user name from that.
 
 ### Without the notebook
 
