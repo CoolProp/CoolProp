@@ -7955,6 +7955,67 @@ TEST_CASE("REFPROP with GERG and an unloadable library throws instead of crashin
                          CoolProp::NotImplementedError,
                          Catch::Matchers::MessageMatches(Catch::Matchers::ContainsSubstring("You cannot use the REFPROPMixtureBackend")));
 }
+TEST_CASE("REFPROP reference state reports why REFPROP could not be loaded", "[REFPROP][configuration]") {
+    // Needs no REFPROP: the setup makes the load fail on every machine. The
+    // second call finds the cached failure and must still give the reason.
+    const UnsetEnvGuard no_root("COOLPROP_REFPROP_ROOT");
+    const UnloadableREFPROPSetup setup;
+    for (int call = 0; call < 2; ++call) {
+        CAPTURE(call);
+        CHECK_THROWS_MATCHES(CoolProp::set_reference_stateS("REFPROP::PROPANE", "NBP"), CoolProp::ValueError,
+                             Catch::Matchers::MessageMatches(Catch::Matchers::ContainsSubstring("Not able to load REFPROP")
+                                                             && Catch::Matchers::ContainsSubstring("Reason: ")
+                                                             && !Catch::Matchers::EndsWith("Reason: ")));
+    }
+}
+TEST_CASE("REFPROP reference state errors are raised and the named fluid is used", "[REFPROP][reference_states]") {
+    CoolProp::Skip_if_No_REFPROP();
+    std::unique_ptr<CoolProp::AbstractState> propane(CoolProp::AbstractState::factory("REFPROP", "PROPANE"));
+    propane->update(CoolProp::PQ_INPUTS, 101325.0, 0.0);
+    const double h_default = propane->hmolar();
+
+    SECTION("a reference state that does not exist for the fluid throws") {
+        // Methane is supercritical at 273.15 K, so it has no IIR state.
+        CHECK_THROWS_MATCHES(
+          CoolProp::set_reference_stateS("REFPROP::METHANE", "IIR"), CoolProp::ValueError,
+          Catch::Matchers::MessageMatches(Catch::Matchers::ContainsSubstring("REFPROP could not set reference state [IIR] for [METHANE]")
+                                          && !Catch::Matchers::ContainsSubstring("herr: []")));
+    }
+    SECTION("a fluid that REFPROP does not have throws") {
+        CHECK_THROWS_AS(CoolProp::set_reference_stateS("REFPROP::NOT_A_FLUID", "NBP"), CoolProp::ValueError);
+    }
+    SECTION("a failed load leaves the other REFPROP states usable") {
+        CHECK_THROWS_AS(CoolProp::set_reference_stateS("REFPROP::WATER&NOT_A_FLUID", "DEF"), CoolProp::ValueError);
+        propane->update(CoolProp::PQ_INPUTS, 101325.0, 0.0);
+        CHECK(propane->hmolar() == Catch::Approx(h_default));
+    }
+    SECTION("a reload keeps the composition set on a predefined mixture") {
+        std::unique_ptr<CoolProp::AbstractState> mix(CoolProp::AbstractState::factory("REFPROP", "R410A.MIX"));
+        const std::vector<CoolPropDbl> z{0.3, 0.7};  // not the composition in the file
+        mix->set_mole_fractions(z);
+        mix->update(CoolProp::PT_INPUTS, 101325.0, 300.0);
+        const double molar_mass = mix->molar_mass();
+        SECTION("after a failed load") {
+            CHECK_THROWS_AS(CoolProp::set_reference_stateS("REFPROP::NOT_A_FLUID", "DEF"), CoolProp::ValueError);
+        }
+        SECTION("after another fluid was loaded") {
+            propane->update(CoolProp::PQ_INPUTS, 101325.0, 0.0);
+        }
+        mix->update(CoolProp::PT_INPUTS, 101325.0, 300.0);
+        CHECK(mix->get_mole_fractions() == z);
+        CHECK(mix->molar_mass() == Catch::Approx(molar_mass));
+    }
+    SECTION("the reference state goes to the named fluid") {
+        CoolProp::set_reference_stateS("REFPROP::PROPANE", "NBP");
+        propane->update(CoolProp::PQ_INPUTS, 101325.0, 0.0);
+        CHECK(std::abs(propane->hmolar()) < 1e-3 * std::abs(h_default));
+    }
+    SECTION("and not to another fluid that happens to be loaded") {
+        CoolProp::set_reference_stateS("REFPROP::WATER", "NBP");
+        propane->update(CoolProp::PQ_INPUTS, 101325.0, 0.0);
+        CHECK(propane->hmolar() == Catch::Approx(h_default));
+    }
+}
 TEST_CASE("REFPROP reference state reloads REFPROP from the configured path after a path change", "[REFPROP][configuration]") {
     // set_reference_stateS("REFPROP::...") calls REFPROP_SETREF, which used to
     // load REFPROP through the system library search path and ignore

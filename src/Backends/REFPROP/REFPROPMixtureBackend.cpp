@@ -260,6 +260,7 @@ void REFPROPMixtureBackend::check_loaded_fluid() {
 // Both are only ever read or written with REFPROP_mutex() held.
 std::size_t REFPROPMixtureBackend::instance_counter = 0;  // initialise with 0
 bool REFPROPMixtureBackend::_REFPROP_supported = true;    // initialise with true
+std::string REFPROPMixtureBackend::_REFPROP_load_error;
 
 /// ::load_REFPROP, but close the library again when the load fails.
 /** load_REFPROP can fail after the library itself was opened (when its
@@ -280,6 +281,14 @@ void REFPROPMixtureBackend::forget_REFPROP_load_failure() {
     // On a platform without REFPROP support the next check simply sets it
     // back to false.
     _REFPROP_supported = true;
+    _REFPROP_load_error.clear();
+}
+void REFPROPMixtureBackend::require_REFPROP() {
+    const REFPROPLock refprop_lock(REFPROP_mutex());
+    if (!REFPROP_supported()) {
+        throw ValueError(format("Not able to load REFPROP; check COOLPROP_REFPROP_ROOT and the ALTERNATIVE_REFPROP_* settings. Reason: %s",
+                                _REFPROP_load_error.c_str()));
+    }
 }
 bool REFPROPMixtureBackend::REFPROP_supported() {
     const REFPROPLock refprop_lock(REFPROP_mutex());
@@ -344,12 +353,14 @@ bool REFPROPMixtureBackend::REFPROP_supported() {
                           << format("COOLPROP_REFPROP_ROOT: %s\n", (root) ? root.value().c_str() : "?")
                           << format("ALTERNATIVE_REFPROP_PATH: %s\n", alt_rp_path.c_str()) << format("ERROR: %s\n", err.c_str());
                 _REFPROP_supported = false;
+                _REFPROP_load_error = err;
                 return false;
             }
         } else {
             // No definition of function names, we do not expect
             // the Refprop library to be available.
             _REFPROP_supported = false;
+            _REFPROP_load_error = "REFPROP is not available on this platform";
             return false;
         }
     } else {
@@ -499,6 +510,8 @@ void REFPROPMixtureBackend::set_REFPROP_fluids(const std::vector<std::string>& f
             }
             memcpy(mix, _components_joined_raw, strlen(_components_joined_raw) + 1);  // +1 for the NUL; length checked above
 
+            // As for SETUPdll below: a failed load may have changed what is loaded.
+            LoadedREFPROPRef.clear();
             SETMIXdll(mix, hmx_bnc.data(), reference_state, &N, component_string.data(), &(x[0]), &ierr, herr.data(), 255, 255, 3, 10000, 255);
             if (static_cast<int>(ierr) <= 0) {
                 this->Ncomp = N;
@@ -516,7 +529,11 @@ void REFPROPMixtureBackend::set_REFPROP_fluids(const std::vector<std::string>& f
                 if (get_config_bool(REFPROP_DONT_ESTIMATE_INTERACTION_PARAMETERS) && ierr == -117) {
                     throw ValueError(format("Interaction parameter estimation has been disabled: %s", herr.data()));
                 }
-                set_mole_fractions(std::vector<CoolPropDbl>(x.begin(), x.begin() + N));
+                // Only the first load takes the composition from the file: a reload
+                // must not replace one that the caller has set since.
+                if (!_mole_fractions_set) {
+                    set_mole_fractions(std::vector<CoolPropDbl>(x.begin(), x.begin() + N));
+                }
                 if (get_config_bool(REFPROP_USE_PENGROBINSON)) {
                     int iflag = 2;  // Tell REFPROP to use Peng-Robinson;
                     PREOSdll(&iflag);
@@ -563,6 +580,9 @@ void REFPROPMixtureBackend::set_REFPROP_fluids(const std::vector<std::string>& f
             }
 
             ierr = 0;
+            // If this load fails, REFPROP may no longer hold the previous fluids,
+            // so forget them; the next call of another state then reloads its own.
+            LoadedREFPROPRef.clear();
             //...Call SETUP to initialize the program
             SETUPdll(&N, component_string.data(), hmx_bnc.data(), default_reference_state, &ierr, herr.data(),
                      10000,              // Length of component_string (see PASS_FTN.for from REFPROP)
@@ -3106,14 +3126,12 @@ bool force_unload_REFPROP() {
 
 void REFPROP_SETREF(char* hrf, int ixflag, double* x0, double& h0, double& s0, double& T0, double& p0, int& ierr, char* herr, int l1, int l2) {
     const REFPROPLock refprop_lock(REFPROP_mutex());
-    // Load through REFPROP_supported(), like every REFPROP backend does, so that
+    // Load through require_REFPROP(), like every REFPROP backend does, so that
     // COOLPROP_REFPROP_ROOT and the ALTERNATIVE_REFPROP_* settings are honoured.
     // Loading through the system library search path here instead used to fail
     // once a REFPROP path change had unloaded a library that exists only at the
-    // configured path. REFPROP_supported() prints the reason when the load fails.
-    if (!REFPROPMixtureBackend::REFPROP_supported()) {
-        throw ValueError("Not able to load REFPROP; check COOLPROP_REFPROP_ROOT and the ALTERNATIVE_REFPROP_* settings.");
-    }
+    // configured path.
+    REFPROPMixtureBackend::require_REFPROP();
     SETREFdll(hrf, &ixflag, x0, &h0, &s0, &T0, &p0, &ierr, herr, l1, l2);
 }
 

@@ -413,6 +413,10 @@ which can be used like
     # Should not be zero
     In [1]: CP.PropsSI('H', 'T', 233.15, 'Q', 0, 'n-Propane')
 
+.. note::
+
+    With the REFPROP backend (``set_reference_state('REFPROP::Propane','NBP')``), the reference state is held by REFPROP itself and only until it loads its fluids again, which happens each time a REFPROP state is created, so also in every ``PropsSI`` call.  It is therefore seen only by an ``AbstractState`` of the same fluid that already exists, for as long as no other REFPROP state is created or used.
+
 For non-standard reference states, you can specify them directly for the given temperature and molar(!) density.  Here is an example of setting the enthalpy and entropy at 298.15 K and 1 atm to some specified values
 
 .. ipython::
