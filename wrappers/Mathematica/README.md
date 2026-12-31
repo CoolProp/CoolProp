@@ -56,7 +56,7 @@ The paclet can also be built from a terminal, with `wolframscript -file BuildPac
 
 To try it without installing anything, use `PacletDirectoryLoad[folder]` in place of these lines. It lasts until the kernel ends.
 
-Then load it:
+Then load it. If CoolProp was already loaded in this kernel, evaluate `Quit[]` first, or the earlier version stays in use. An installed paclet stays installed. If you use `PacletDirectoryLoad`, set `folder` and evaluate `PacletDirectoryLoad[folder]` again after `Quit[]`:
 
 ```wolfram
 Needs["CoolProp`"]

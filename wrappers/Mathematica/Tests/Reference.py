@@ -6,11 +6,10 @@ The paclet's tests compare against these results. They are made on each
 computer from the library being tested, so the JSON file is not committed.
 """
 
-import ctypes
 import json
 import math
 import sys
-from ctypes import POINTER, byref, c_char_p, c_double, c_int, c_long, create_string_buffer
+from ctypes import CDLL, POINTER, byref, c_char_p, c_double, c_int, c_long, create_string_buffer
 
 R32_R125 = "HEOS::R32[0.697615]&R125[0.302385]"
 
@@ -71,7 +70,7 @@ GLOBAL_PARAMS = ("version", "gitrevision", "parameter_list", "fluids_list", "Not
 
 
 def load(path):
-    lib = ctypes.CDLL(path)
+    lib = CDLL(path)
     s, d, i, n = c_char_p, c_double, c_int, c_long
     status = [POINTER(n), s, n]
     for name, result, args in (

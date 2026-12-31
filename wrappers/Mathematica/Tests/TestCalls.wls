@@ -6,7 +6,7 @@ args = Rest[$ScriptCommandLine];
 If[Length[args] =!= 2, Print["Usage: TestCalls.wls <library> <reference.json>"]; Exit[2]];
 lib = ExpandFileName[First[args]]; ref = Import[Last[args], "RawJSON"];
 paclet = ExpandFileName[FileNameJoin[{DirectoryName[$InputFileName], "..", "CoolProp"}]];
-expected = 116;
+expected = 117;
 
 passed = 0; run = 0;
 SetAttributes[test, HoldRest];
@@ -244,6 +244,17 @@ test["or the text of an error", Block[{CoolProp`Private`issue = If[#1 === PropsS
 (* A failed look at a name leaves its text in the library *)
 libraryText[] := CoolProp`CoolPropFFI`cpCall[lib, "get_global_param_string", "errstring", {"", 10000}, 10000][[2, 2]];
 test["an error from an earlier call is dropped", CoolProp`CoolPropFFI`cpCall[lib, "Props1SI", "NotAFluid", "Tcrit"]; PropsSI["D", "T", 300, "P", 101325, "Water"]; libraryText[] === ""];
+(* An error that comes while an older one is being read stays for the next reading.  Clearing is made slow here, and the
+   task is already running, so it fails once in that time if it can, and right after it if not. *)
+test["reading the last error doesn't lose a newer one", Module[{armed = False, slow = False, ran = 0, started, before = DownValues[CoolProp`Private`save], task, r},
+  CoolProp`Private`save["errstring", ""] /; slow := (slow = False; armed = True; With[{end = AbsoluteTime[] + 0.5}, While[AbsoluteTime[] < end, Null]]; CoolProp`Private`save["errstring", ""]);
+  Quiet[bad];
+  task = SessionSubmit[ScheduledTask[ran++; If[armed, armed = False; Quiet[Props1SI["NotAFluid", "Tcrit"]]], Quantity[0.01, "Seconds"]]];
+  With[{end = AbsoluteTime[] + 5}, While[ran === 0 && AbsoluteTime[] < end, Pause[0.05]]];
+  started = ran; slow = True; r = {GetGlobalParamString["errstring"]};
+  With[{end = AbsoluteTime[] + 5}, While[armed && AbsoluteTime[] < end, Pause[0.05]]];
+  TaskRemove[task]; AppendTo[r, GetGlobalParamString["errstring"]]; DownValues[CoolProp`Private`save] = before;
+  If[started > 0 && ! armed && ! slow && First[r] === cold && StringContainsQ[Last[r], "NotAFluid"], True, {started, armed, slow, r}]]];
 
 (* Information *)
 lists = {"fluids_list", "FluidsList", "fluidslist", "incompressible_list_pure", "incompressible_list_solution", "mixture_binary_pairs_list", "parameter_list", "predefined_mixtures", "cubic_fluids_list"};

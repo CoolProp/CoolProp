@@ -565,10 +565,10 @@ recorded history of finished or abandoned work were dropped (they remain in
 
 ## Wrappers and the C library (CoolPropLib.h)
 
-- **C `long` is 4 bytes on Windows and 8 on Linux and macOS.** Sizes, handles
-  and error codes use it, so a binding must use its language's C `long` type.
-  A fixed 32- or 64-bit type works on one system and corrupts memory on the
-  other.
+- **C `long` is 4 bytes on Windows and on 32-bit Linux, and 8 on 64-bit Linux
+  and macOS.** Sizes, handles and error codes use it, so a binding must use
+  its language's C `long` type.  A fixed 32- or 64-bit type works on one
+  system and corrupts memory on the other.
 - **A failed high-level call returns infinity, not an error code.** `PropsSI`,
   `Props1SI` and `HAPropsSI` return `_HUGE`, and the reason is in `errstring`.
   Test for infinity and NaN directly: some languages count both as ordinary
@@ -583,8 +583,10 @@ recorded history of finished or abandoned work were dropped (they remain in
 - **`PropsSImulti` splits outputs and fluids at `LIST_STRING_DELIMITER`,** a
   comma by default, not `|`.  Derivatives such as `d(Hmass)/d(T)|P` therefore
   work in a list.  `resdim1` and `resdim2` are in/out: set them to the room
-  available before the call.  Both are 0 afterward only if the whole call
-  failed, and then `result` was not written.
+  available before the call.  Both are 0 afterward if the whole call failed,
+  and then `result` was not written.  With a valid pair of inputs, they
+  are also 0, with no error, if the lists of points are empty, so check for
+  that before the call.
 - **Reading `errstring` or `warnstring` clears it.** If the text doesn't fit
   in the buffer, it is lost: a second call with a larger buffer can't get it.
 - **On Linux, two copies of `libCoolProp.so` in one process share some C++

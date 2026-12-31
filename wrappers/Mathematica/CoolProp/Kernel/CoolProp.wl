@@ -270,7 +270,7 @@ valid[x_] := number[x];
 
 (* Information *)
 
-GetGlobalParamString[name : "errstring" | "warnstring"] := With[{t = $texts[name]}, save[name, ""]; t];
+GetGlobalParamString[name : "errstring" | "warnstring"] := PreemptProtect[With[{t = $texts[name]}, save[name, ""]; t]];
 (* These texts are lists of names with commas.  They come back as a list. *)
 $lists = {"fluids_list", "FluidsList", "fluidslist", "incompressible_list_pure", "incompressible_list_solution", "mixture_binary_pairs_list", "parameter_list", "predefined_mixtures", "cubic_fluids_list"};
 GetGlobalParamString[name_] := run[GetGlobalParamString, With[{t = textFrom["get_global_param_string", text[name]]}, If[MemberQ[$lists, name], StringSplit[t, ","], t]]];

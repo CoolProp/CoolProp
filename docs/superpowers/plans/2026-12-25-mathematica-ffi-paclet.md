@@ -342,7 +342,7 @@ The maintainer added this on 2026-12-28, so that testers have help for the funct
 
 **Files:** Create `CoolProp/Installation.nb`.
 
-- [ ] **Step 1:** Make `Installation.nb`, with the chapters of RefpropLink's: initialize, uninstall any earlier CoolProp paclet, build, install, and verify. It uses `BuildPaclet.wls`, finds the paclet folder with `NotebookDirectory[]`, and has no saved outputs. The first step stops with a message if RefpropLink is loaded, or no CoolProp library is found.
+- [ ] **Step 1:** Make `Installation.nb`, with the chapters of RefpropLink's: initialize, build, uninstall any earlier CoolProp paclet (only after a good build), install, and verify. It uses `BuildPaclet.wls`, finds the paclet folder with `NotebookDirectory[]`, and has no saved outputs. The first step stops with a message if RefpropLink is loaded, or no CoolProp library is found.
 - [ ] **Step 2:** Run its input cells in order from a script, on a copy in a folder with a space in its name. `MATHEMATICA_USERBASE` and `WOLFRAM_USERBASE` point to a temporary folder, and the script stops if `$UserBaseDirectory` isn't that folder, so the maintainer's setup isn't touched. Expected: the paclet installs, `FindFile` shows that the installed copy loaded, and `PropsSI` gives the reference density. Run it again. Expected: the same, with one version installed.
 - [ ] **Step 3:** Repeat step 2 with no library, and with RefpropLink loaded. Expected: one message each, and nothing installed.
 - [ ] **Step 4:** Write the steps for testers in `README.md`: download the branch or the repository, install the library, open `Installation.nb`, and report the system, the Wolfram version, and the paclet version. Commit.
