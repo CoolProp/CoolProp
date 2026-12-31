@@ -63,7 +63,7 @@ void check_not_trivial_split(HelmholtzEOSMixtureBackend& HEOS, const char* who) 
     }
     const std::vector<CoolPropDbl>&x = HEOS.SatL->get_mole_fractions_ref(), &y = HEOS.SatV->get_mole_fractions_ref();
     for (std::size_t i = 0; i < x.size(); ++i) {
-        if (std::abs(x[i] - y[i]) > tol_x) {
+        if (std::abs(x.at(i) - y.at(i)) > tol_x) {
             return;
         }
     }

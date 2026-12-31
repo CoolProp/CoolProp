@@ -49,9 +49,9 @@ void check_bubble_point(AbstractState& AS, const std::string& backend, const cha
     double spread = 0;
     for (std::size_t i = 0; i < z.size(); ++i) {
         CAPTURE(i);
-        CHECK(x[i] == Catch::Approx(z[i]).epsilon(1e-9));
+        CHECK(x.at(i) == Catch::Approx(z.at(i)).epsilon(1e-9));
         CHECK(std::log(L->fugacity(i) / V->fugacity(i)) == Catch::Approx(0).margin(1e-6));
-        spread = std::max(spread, std::abs(x[i] - y[i]));
+        spread = std::max(spread, std::abs(x.at(i) - y.at(i)));
     }
     CHECK(spread > 0.01);
 }
@@ -126,7 +126,7 @@ TEST_CASE("Bubble-point flashes do not return the trivial solution", "[mixture_b
         for (const bool is_binary : {true, false}) {
             const char* fluids = is_binary ? binary : condensate;
             const auto& z = is_binary ? z_binary : z_condensate;
-            for (double T = 280; T <= 330; T += 10) {
+            for (int T = 280; T <= 330; T += 10) {
                 CAPTURE(backend, fluids, T);
                 auto AS = make(backend, fluids, z);
                 try {
@@ -151,7 +151,7 @@ TEST_CASE("Collapsed bubble points of methane + ethane are reported", "[mixture_
     for (const std::string backend : {"HEOS", "GERG2008", "PR", "SRK"}) {
         double p_previous = 0;
         int answered = 0;
-        for (double T = 244; T <= 266; T += 1) {
+        for (int T = 244; T <= 266; ++T) {
             CAPTURE(backend, T);
             auto AS = make(backend, fluids, z);
             try {
@@ -161,8 +161,8 @@ TEST_CASE("Collapsed bubble points of methane + ethane are reported", "[mixture_
             }
             ++answered;
             const std::vector<double> x = AS->mole_fractions_liquid_double(), y = AS->mole_fractions_vapor_double();
-            CAPTURE(AS->p(), x[0], y[0]);
-            CHECK(std::abs(x[0] - y[0]) > 5e-3);
+            CAPTURE(AS->p(), x.at(0), y.at(0));
+            CHECK(std::abs(x.at(0) - y.at(0)) > 5e-3);
             // The bubble pressure of all four models rises up to here; a collapsed pair falls off the curve
             if (T <= 258) {
                 CHECK(AS->p() > p_previous);
