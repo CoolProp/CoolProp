@@ -133,7 +133,7 @@ Cell[TextData[{
 files of your own in it.  It makes all of the help pages, and can take \
 a minute or more.  Wolfram may also download some files of its own.  Wait \
 until the path of the paclet file appears in the output cell before going on \
-to chapter 3."
+to Step 3."
 }], "Text",
  CellChangeTimes->{{4.007533602928402*^9, 
   4.00753360713299*^9}},ExpressionUUID->"d11f1db8-c885-c041-ad21-\
@@ -152,7 +152,7 @@ Cell[BoxData[
         RowBox[{
          RowBox[{"NotebookDirectory", "[", "]"}], ",", 
          " ", "\"\<BuildPaclet.wls\>\""}], "}"}], "]"}], "]"}], ",", 
-     " ", "\"\<Nothing was built.  Evaluate the check in chapter 1 \
+     " ", "\"\<Nothing was built.  Evaluate the check in Step 1 \
 first.\>\""}], "]"}]}]}]], "Input",
  Background->RGBColor[0.94, 0.97, 1],
  ExpressionUUID->"7f02f71f-923b-0d49-b8a0-ec5fe4e9e87e"],
@@ -208,7 +208,7 @@ Cell[BoxData[
     RowBox[{"FileExistsQ", "[", "paclet", "]"}]}], ",", " ", 
    RowBox[{"PacletUninstall", " ", "/@", " ", 
     RowBox[{"PacletFind", "[", "\"\<CoolProp\>\"", "]"}]}], ",", 
-   " ", "\"\<Nothing was removed.  Build the paclet in chapter 2 \
+   " ", "\"\<Nothing was removed.  Build the paclet in Step 2 \
 first.\>\""}], "]"}]], "Input",
  Background->RGBColor[0.94, 0.97, 1],
  ExpressionUUID->"bf0668a2-21f3-024b-bac0-11c6cfd6f439"]
@@ -229,7 +229,7 @@ Cell[BoxData[
    RowBox[{"PacletInstall", "[", 
     RowBox[{"paclet", ",", " ", 
      RowBox[{"ForceVersionInstall", " ", "->", " ", "True"}]}], "]"}], ",", 
-   " ", "\"\<Nothing was installed.  Build the paclet in chapter 2 \
+   " ", "\"\<Nothing was installed.  Build the paclet in Step 2 \
 first.\>\""}], "]"}]], "Input",
  Background->RGBColor[0.94, 0.97, 1],
  ExpressionUUID->"5329bc3d-f137-ac44-ad3d-b917c2813915"]
@@ -334,6 +334,17 @@ resolved."
    4.0075348190381126`*^9, 4.007534928222231*^9}, 
    4.0075368295314198`*^9},ExpressionUUID->"704d618f-a8a8-3f4b-89e5-\
 714d2244960b"]
+}, Open  ]],
+
+Cell[CellGroupData[{
+
+Cell["6. Close the Notebook", "Chapter",ExpressionUUID->"ea6a89c5-74ad-4a39-8265-654d06b53176"],
+
+Cell["\<\
+Copy anything that is needed for a report.  Then close this notebook without \
+saving it, so that it stays as it was for the next installation.  The paclet \
+stays installed.\
+\>", "Text",ExpressionUUID->"638da8d7-ee74-47de-a3bf-17d34fcf0ea7"]
 }, Open  ]]
 }, Open  ]]
 },
