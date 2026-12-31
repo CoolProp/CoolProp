@@ -172,4 +172,4 @@ The cases are in `Cases.wl`. A difference that is meant to be there needs a rule
 | Windows 11 | 15 | 8.1.0 |
 | RHEL 9 | 14.2 | 8.2.0 |
 
-Wolfram 13.3, macOS, and Linux on ARM have not been tested. Reports are welcome in the [issues](https://github.com/CoolProp/CoolProp/issues).
+Only Wolfram 14.2 and 15.0 have been tested. macOS and Linux on ARM have not. Reports are welcome in the [issues](https://github.com/CoolProp/CoolProp/issues).
