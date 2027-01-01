@@ -349,19 +349,27 @@ TEST_CASE("Bvirial/Cvirial vs REFPROP (pure incl. GaoB)", "[virial][refprop]") {
         CHECK(H->Bvirial() == Catch::Approx(R->Bvirial()).epsilon(1e-11));
         CHECK(H->Cvirial() == Catch::Approx(R->Cvirial()).epsilon(1e-11));
     }
-    // CO2: REFPROP's own virials are the less accurate side.  Against 50-digit mpmath (non-analytic
-    // terms included) at 300 K, CoolProp's B and C are exact to ~6e-16 while REFPROP's are off by
-    // 1.6e-6 and 7.9e-5; the 50-digit anchor test holds CoolProp's CO2 values to 1e-13.
+    // CO2: REFPROP's own virials are the less accurate side, because they leave out the non-analytic
+    // terms.  Those are not zero in the zero-density limit: their damping leaves a factor exp(-C), with
+    // C = 10 and 12.5 for CO2 (28 and 32 for Water, where it is negligible).  At 300 K that is
+    // 1.9e-4 cm^3/mol in B and 0.37 cm^6/mol^2 in C (1.6e-6 and 7.9e-5 relative).  With the terms added to
+    // REFPROP's values, the two must agree like the fluids above.
     {
-        std::shared_ptr<CoolProp::AbstractState> H(CoolProp::AbstractState::factory("HEOS", "CarbonDioxide"));
+        CoolProp::HelmholtzEOSMixtureBackend H(std::vector<std::string>{"CarbonDioxide"});
         std::shared_ptr<CoolProp::AbstractState> R(CoolProp::AbstractState::factory("REFPROP", "CarbonDioxide"));
-        H->update(CoolProp::DmolarT_INPUTS, 1e-10, 300);
-        R->update(CoolProp::DmolarT_INPUTS, 1e-10, 300);
-        CHECK(H->Bvirial() == Catch::Approx(R->Bvirial()).epsilon(1e-5));
-        CHECK(H->Cvirial() == Catch::Approx(R->Cvirial()).epsilon(2e-4));
+        auto& nonanalytic = H.get_components().at(0).EOS().alphar.NonAnalytic;
+        const double rho_r = H.rhomolar_reducing();
+        for (double T : {250.0, 290.0, 300.0, 304.0, 310.0, 330.0, 400.0}) {
+            CAPTURE(T);
+            H.update(CoolProp::DmolarT_INPUTS, 1e-10, T);
+            R->update(CoolProp::DmolarT_INPUTS, 1e-10, T);
+            CoolProp::HelmholtzDerivatives na;
+            nonanalytic.all(H.tau(), 0.0, na);
+            CHECK(H.Bvirial() == Catch::Approx(R->Bvirial() + na.dalphar_ddelta / rho_r).epsilon(1e-10));
+            CHECK(H.Cvirial() == Catch::Approx(R->Cvirial() + na.d2alphar_ddelta2 / (rho_r * rho_r)).epsilon(1e-10));
+        }
     }
 }
-
 TEST_CASE("Bvirial/Cvirial vs REFPROP (mixtures)", "[virial][refprop]") {
     // Mixtures exercise the corresponding-states + excess/departure virial
     // plumbing (per the explicit mixture request in GH #2991).

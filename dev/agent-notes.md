@@ -219,8 +219,10 @@ recorded history of finished or abandoned work were dropped (they remain in
   derivatives at delta = 1e-12: that put C off by up to 8e-5.  SAFT's all()
   does not fill d4alphar_ddelta2_dtau2, so d2Cvirial_dT2 throws for SAFT EOS
   (no default EOS has one; Methanol's alternate EOS[1] does).  When comparing with REFPROP, its B and C are exact for
-  Nitrogen/Methane/Propane/Water, but its CO2 virials are off (B 1.6e-6, C
-  7.9e-5 against 50-digit mpmath); CoolProp's are the exact ones there.
+  Nitrogen/Methane/Propane/Water, but its CO2 virials are off (at
+  300 K by 1.9e-4 cm^3/mol in B and 0.37 cm^6/mol^2 in C; 1.6e-6 and 7.9e-5
+  relative) because it leaves out the non-analytic terms, whose damping
+  exp(-C) does not vanish at zero density.  CoolProp's are the exact ones.
 - **Multicomplex derivatives inherit the cancellation of the expression.**
   `one_mcx` forms integer powers 0..64 by multiplication (`mcx_pow`), but
   its product rule still cancels where a B factor vanishes, so compare with
