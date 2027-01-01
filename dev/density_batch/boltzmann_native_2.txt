@@ -1,0 +1,62 @@
+Water          scalar all_deltaonly()                456.87 ns     1.0x
+Water          scalar all()                          780.22 ns     1.0x
+Water          calc_pressure_nocache(T,rho)          465.22 ns     1.0x
+Water          update(DmolarT), phase imposed + p    835.90 ns     1.0x
+-- baseline: 54 terms -> 32 slots in 7 groups
+Water          set_tau (per isotherm)                121.82 ns     0.0x
+Water          set_tau, 2nd order (per isotherm)     157.53 ns     0.0x
+Water          p, N=1, incl. set_tau vs nocache      309.95 ns     1.5x
+Water          p, N=8, incl. set_tau vs nocache       59.99 ns     7.8x
+Water          p, N=60, incl. set_tau vs nocache      45.62 ns    10.2x
+Water          p, N=960, incl. set_tau vs nocache     43.64 ns    10.7x
+Water          delta derivs 0-4 vs all_deltaonly      62.27 ns     7.3x
+Water          2nd-order set vs all() (4th order)     56.32 ns    13.9x
+-- avx2: 54 terms -> 32 slots in 7 groups
+Water          set_tau (per isotherm)                 93.64 ns     0.0x
+Water          set_tau, 2nd order (per isotherm)     128.83 ns     0.0x
+Water          p, N=1, incl. set_tau vs nocache      287.27 ns     1.6x
+Water          p, N=8, incl. set_tau vs nocache       35.49 ns    13.1x
+Water          p, N=60, incl. set_tau vs nocache      25.54 ns    18.2x
+Water          p, N=960, incl. set_tau vs nocache     22.43 ns    20.7x
+Water          delta derivs 0-4 vs all_deltaonly      31.82 ns    14.4x
+Water          2nd-order set vs all() (4th order)     30.20 ns    25.8x
+-- avx512: 54 terms -> 32 slots in 7 groups
+Water          set_tau (per isotherm)                 78.71 ns     0.0x
+Water          set_tau, 2nd order (per isotherm)     113.93 ns     0.0x
+Water          p, N=1, incl. set_tau vs nocache      278.88 ns     1.7x
+Water          p, N=8, incl. set_tau vs nocache       34.88 ns    13.3x
+Water          p, N=60, incl. set_tau vs nocache      14.23 ns    32.7x
+Water          p, N=960, incl. set_tau vs nocache     11.95 ns    38.9x
+Water          delta derivs 0-4 vs all_deltaonly      17.81 ns    25.6x
+Water          2nd-order set vs all() (4th order)     17.48 ns    44.6x
+R134a          scalar all_deltaonly()                 89.49 ns     1.0x
+R134a          scalar all()                          117.30 ns     1.0x
+R134a          calc_pressure_nocache(T,rho)          100.34 ns     1.0x
+R134a          update(DmolarT), phase imposed + p    170.21 ns     1.0x
+-- baseline: 21 terms -> 13 slots in 5 groups
+R134a          set_tau (per isotherm)                 60.14 ns     0.0x
+R134a          set_tau, 2nd order (per isotherm)      71.12 ns     0.0x
+R134a          p, N=1, incl. set_tau vs nocache      114.83 ns     0.9x
+R134a          p, N=8, incl. set_tau vs nocache       19.70 ns     5.1x
+R134a          p, N=60, incl. set_tau vs nocache      12.32 ns     8.1x
+R134a          p, N=960, incl. set_tau vs nocache     11.35 ns     8.8x
+R134a          delta derivs 0-4 vs all_deltaonly      19.60 ns     4.6x
+R134a          2nd-order set vs all() (4th order)     18.53 ns     6.3x
+-- avx2: 21 terms -> 13 slots in 5 groups
+R134a          set_tau (per isotherm)                 47.94 ns     0.0x
+R134a          set_tau, 2nd order (per isotherm)      59.13 ns     0.0x
+R134a          p, N=1, incl. set_tau vs nocache      107.43 ns     0.9x
+R134a          p, N=8, incl. set_tau vs nocache       12.77 ns     7.9x
+R134a          p, N=60, incl. set_tau vs nocache       7.26 ns    13.8x
+R134a          p, N=960, incl. set_tau vs nocache      5.91 ns    17.0x
+R134a          delta derivs 0-4 vs all_deltaonly      10.84 ns     8.3x
+R134a          2nd-order set vs all() (4th order)     11.32 ns    10.4x
+-- avx512: 21 terms -> 13 slots in 5 groups
+R134a          set_tau (per isotherm)                 45.98 ns     0.0x
+R134a          set_tau, 2nd order (per isotherm)      55.12 ns     0.0x
+R134a          p, N=1, incl. set_tau vs nocache      110.38 ns     0.9x
+R134a          p, N=8, incl. set_tau vs nocache       14.06 ns     7.1x
+R134a          p, N=60, incl. set_tau vs nocache       4.52 ns    22.2x
+R134a          p, N=960, incl. set_tau vs nocache      3.36 ns    29.9x
+R134a          delta derivs 0-4 vs all_deltaonly       6.72 ns    13.3x
+R134a          2nd-order set vs all() (4th order)      6.90 ns    17.0x
