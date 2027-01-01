@@ -146,22 +146,6 @@ static bool u_contribution_absent(bool flag, CoolPropDbl coeff, CoolPropDbl part
 namespace {
 using PowerExpTerms = ResidualHelmholtzGeneralizedExponential::PowerExpTerms;
 
-/// x^k in CoolPropDbl, by the same left-to-right products as powInt (which takes double), so a
-/// double build gives the bits the generic path's powInt gives; a negative k is 1/x^|k|, as in powInt.
-CoolPropDbl power_int(CoolPropDbl x, int k) {
-    if (k == 0) {
-        return 1;
-    }
-    // Magnitude as unsigned, so k = INT_MIN does not overflow on negation.
-    const unsigned int m = (k < 0) ? 0U - static_cast<unsigned int>(k) : static_cast<unsigned int>(k);
-    const CoolPropDbl base = (k < 0) ? 1 / x : x;
-    CoolPropDbl product = base;
-    for (unsigned int i = 1; i < m; ++i) {
-        product = product * base;
-    }
-    return product;
-}
-
 /// Scaled-derivative factors B_1..B_4 of x^p e^{u(x)}, B_k = x^k (x^p e^u)^(k) / (x^p e^u), given
 /// x_j = x^j u^(j).  Product rule: B_k = sum_i C(k,i) p(p-1)...(p-i+1) E_{k-i}, where
 /// E_m = x^m (e^u)^(m) / e^u is the complete Bell polynomial Y_m(x_1, ..., x_m).  The falling
@@ -278,7 +262,7 @@ void accumulate_power_exp(const PowerExpTerms& P, CoolPropDbl delta, CoolPropDbl
     // delta^l and tau^m once per distinct exponent, formed exactly as the generic path forms them.
     std::array<CoolPropDbl, PowerExpTerms::max_distinct_exponents> delta_l{}, tau_m{};
     for (std::size_t k = 0; k < P.l.value.size(); ++k) {
-        delta_l.at(k) = P.l.is_int.at(k) ? power_int(delta, P.l.as_int.at(k)) : std::exp(P.l.value.at(k) * log_delta);
+        delta_l.at(k) = P.l.is_int.at(k) ? powInt(delta, P.l.as_int.at(k)) : std::exp(P.l.value.at(k) * log_delta);
     }
     if (TauPoly) {
         for (std::size_t k = 0; k < P.m.value.size(); ++k) {
@@ -308,7 +292,8 @@ void accumulate_power_exp(const PowerExpTerms& P, CoolPropDbl delta, CoolPropDbl
             const std::size_t i = i0 + j;
             y[j] = c[i] * dl[lslot[i]];
             z[j] = TauPoly ? omega[i] * tm[mslot[i]] : 0.0;
-            e[j] = t[i] * log_tau + d[i] * log_delta - y[j] - z[j];
+            // u = -y - z first, as in the generic path: omega may be negative, so the two can cancel.
+            e[j] = t[i] * log_tau + d[i] * log_delta + (-y[j] - z[j]);
         }
         for (std::size_t j = 0; j < len; ++j) {
             e[j] = n[i0 + j] * std::exp(e[j]);
