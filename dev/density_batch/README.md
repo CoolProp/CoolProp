@@ -39,3 +39,25 @@ fluids at 1.1 Tc; mixtures with the phase imposed for both.
 
 A block costs the same however full it is (16 states with AVX-512, 8 otherwise), so one state alone runs at 0.2x to
 1.1x the scalar speed; batching pays from 2 or 3 states on x86 and from 3 to 5 on Graviton4 (water: 1 to 3).
+
+## Densities from pressure and temperature (prototype)
+
+`PTBatchPrototype.h` solves for the density of many (p, T) of a pure fluid in one imposed phase, each at its own
+temperature, by Halley steps on all unconverged states together (2.0 to 3.1 evaluations per state here). `Main checkpt`
+compares it with polished roots for the 131 pure fluids, `Main pt` times it. ns per state, batches of 60, density only,
+against `update(PT_INPUTS)` with the same imposed phase; same machines and build as above.
+
+| Scattered temperatures | Zen 5, AVX-512 | Sapphire Rapids, AVX-512 | Zen 3, AVX2 | Graviton4, NEON |
+|---|---|---|---|---|
+| Water, gas | 2312 → 102 (23x) | 3210 → 167 (19x) | 3806 → 269 (14x) | 4056 → 634 (6.4x) |
+| Water, liquid | 3136 → 120 (26x) | 4531 → 207 (22x) | 5312 → 334 (16x) | 5578 → 821 (6.8x) |
+| Water, supercritical | 2614 → 145 (18x) | 3728 → 241 (15x) | 4262 → 387 (11x) | 4716 → 926 (5.1x) |
+| R134a, gas | 729 → 55 (13x) | 977 → 81 (12x) | 1218 → 129 (9.4x) | 1090 → 268 (4.1x) |
+| R134a, liquid | 851 → 51 (17x) | 1221 → 82 (15x) | 1529 → 140 (11x) | 1334 → 312 (4.3x) |
+| R134a, supercritical | 690 → 70 (9.8x) | 976 → 107 (9.1x) | 1176 → 172 (6.8x) | 1121 → 354 (3.2x) |
+| n-Propane, gas | 878 → 70 (12x) | 1159 → 109 (11x) | 1453 → 181 (8.0x) | 1267 → 415 (3.1x) |
+| n-Propane, liquid | 1106 → 79 (14x) | 1550 → 130 (12x) | 1964 → 225 (8.7x) | 1720 → 545 (3.2x) |
+| n-Propane, supercritical | 867 → 89 (9.7x) | 1186 → 140 (8.5x) | 1452 → 239 (6.1x) | 1326 → 556 (2.4x) |
+
+With one temperature per batch of 60, the isotherm kernel gives 11x to 37x with AVX-512, 10x to 25x with AVX2 and 4.9x
+to 12x with NEON. One state at a time runs at 0.7x to 2.2x on x86 and 0.3x to 0.9x on Graviton4.
