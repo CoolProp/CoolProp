@@ -584,9 +584,10 @@ recorded history of finished or abandoned work were dropped (they remain in
   comma by default, not `|`.  Derivatives such as `d(Hmass)/d(T)|P` therefore
   work in a list.  `resdim1` and `resdim2` are in/out: set them to the room
   available before the call.  Both are 0 afterward if the whole call failed,
-  and then `result` was not written.  With a valid pair of inputs, they
-  are also 0, with no error, if the lists of points are empty, so check for
-  that before the call.
+  and then `result` was not written.  They are also 0 if the lists of points
+  are empty.  That isn't an error if the inputs, outputs and fluid are valid,
+  so clear `errstring` before the call, and read it afterward to tell the two
+  apart.
 - **Reading `errstring` or `warnstring` clears it.** If the text doesn't fit
   in the buffer, it is lost: a second call with a larger buffer can't get it.
 - **On Linux, two copies of `libCoolProp.so` in one process share some C++
