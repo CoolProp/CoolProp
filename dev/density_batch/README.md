@@ -44,52 +44,53 @@ A block costs the same however full it is (16 states with AVX-512, 8 otherwise),
 
 With `PT_INPUTS`, `fast_evaluate` takes Halley steps on all unconverged states together, each at its own temperature. If no
 phase is imposed, tables of the saturation pressure and the melting line find it, and `update()` handles the states close
-to those lines. The timings below predate that and have the phase imposed; the benchmark's "phase found" rows compare
-against `update()` with no phase imposed.
+to those lines.
 `Main checkpt` compares the densities with polished roots for the 131 pure fluids, and `Main pt` times `fast_evaluate`
 with PT and DT inputs against `update()`.
 
-Measured at commit 9c120a2e8 on the same machines and build as above: ns per state for an `update()` loop → batches of
-60, every state at its own temperature, the same phase imposed on both. Repeat runs agreed to 0.5% in the median and to
-17% at worst.
+Measured at commit 8769bd3e2 on the same machines and build as above: ns per state for an `update()` loop → batches of
+60, every state at its own temperature, both finding the phase themselves. Repeat runs agreed to 0.4% in the median and
+to 19% at worst.
 
 | PT, density only | Zen 5, AVX-512 | Sapphire Rapids, AVX-512 | Zen 3, AVX2 | Graviton4, NEON |
 |---|---|---|---|---|
-| Water, gas | 2319 → 117 (19.8x) | 3520 → 216 (16.3x) | 3879 → 296 (13.1x) | 4074 → 662 (6.2x) |
-| Water, liquid | 3147 → 131 (24.0x) | 4924 → 255 (19.3x) | 5446 → 355 (15.4x) | 5598 → 844 (6.6x) |
-| Water, supercritical | 2623 → 156 (16.9x) | 3967 → 293 (13.5x) | 4344 → 405 (10.7x) | 4709 → 945 (5.0x) |
-| R134a, gas | 730 → 68 (10.7x) | 1056 → 116 (9.1x) | 1320 → 153 (8.6x) | 1089 → 292 (3.7x) |
-| R134a, liquid | 859 → 60 (14.3x) | 1322 → 110 (12.0x) | 1600 → 157 (10.2x) | 1341 → 331 (4.0x) |
-| R134a, supercritical | 698 → 81 (8.6x) | 1069 → 143 (7.5x) | 1226 → 191 (6.4x) | 1133 → 386 (2.9x) |
-| n-Propane, gas | 900 → 83 (10.8x) | 1256 → 147 (8.5x) | 1476 → 205 (7.2x) | 1272 → 437 (2.9x) |
-| n-Propane, liquid | 1105 → 88 (12.5x) | 1697 → 167 (10.2x) | 1995 → 243 (8.2x) | 1741 → 563 (3.1x) |
-| n-Propane, supercritical | 876 → 99 (8.8x) | 1287 → 180 (7.1x) | 1491 → 258 (5.8x) | 1334 → 575 (2.3x) |
+| Water, gas | 2754 → 125 (22.0x) | 4118 → 236 (17.5x) | 4416 → 311 (14.2x) | 4778 → 676 (7.1x) |
+| Water, liquid | 3649 → 138 (26.3x) | 5633 → 272 (20.7x) | 6046 → 370 (16.4x) | 6389 → 856 (7.5x) |
+| Water, supercritical | 3019 → 160 (18.9x) | 4629 → 308 (15.0x) | 4898 → 414 (11.8x) | 5358 → 954 (5.6x) |
+| R134a, gas | 866 → 74 (11.8x) | 1246 → 130 (9.6x) | 1432 → 164 (8.8x) | 1449 → 304 (4.8x) |
+| R134a, liquid | 983 → 65 (15.1x) | 1564 → 125 (12.5x) | 1756 → 167 (10.5x) | 1589 → 341 (4.7x) |
+| R134a, supercritical | 736 → 84 (8.8x) | 1142 → 153 (7.5x) | 1287 → 196 (6.6x) | 1192 → 395 (3.0x) |
+| n-Propane, gas | 1049 → 91 (11.6x) | 1470 → 162 (9.1x) | 1719 → 218 (7.9x) | 1557 → 450 (3.5x) |
+| n-Propane, liquid | 1273 → 95 (13.4x) | 1922 → 185 (10.4x) | 2236 → 256 (8.7x) | 2022 → 574 (3.5x) |
+| n-Propane, supercritical | 966 → 103 (9.4x) | 1390 → 191 (7.3x) | 1619 → 264 (6.1x) | 1449 → 584 (2.5x) |
 
 | PT; density, h, s, cp, w | Zen 5, AVX-512 | Sapphire Rapids, AVX-512 | Zen 3, AVX2 | Graviton4, NEON |
 |---|---|---|---|---|
-| Water, gas | 3539 → 259 (13.7x) | 5272 → 455 (11.6x) | 5879 → 590 (10.0x) | 6154 → 1164 (5.3x) |
-| Water, liquid | 4380 → 273 (16.1x) | 6678 → 494 (13.5x) | 7471 → 649 (11.5x) | 7686 → 1347 (5.7x) |
-| Water, supercritical | 3843 → 293 (13.1x) | 5768 → 524 (11.0x) | 6338 → 697 (9.1x) | 6759 → 1444 (4.7x) |
-| R134a, gas | 1265 → 191 (6.6x) | 1811 → 326 (5.6x) | 2166 → 384 (5.6x) | 2132 → 613 (3.5x) |
-| R134a, liquid | 1385 → 183 (7.6x) | 2096 → 326 (6.4x) | 2492 → 388 (6.4x) | 2208 → 653 (3.4x) |
-| R134a, supercritical | 1251 → 203 (6.2x) | 1827 → 354 (5.2x) | 2114 → 421 (5.0x) | 2078 → 709 (2.9x) |
-| n-Propane, gas | 1434 → 189 (7.6x) | 1977 → 324 (6.1x) | 2379 → 423 (5.6x) | 2092 → 790 (2.6x) |
-| n-Propane, liquid | 1629 → 194 (8.4x) | 2447 → 343 (7.1x) | 2888 → 461 (6.3x) | 2554 → 916 (2.8x) |
-| n-Propane, supercritical | 1435 → 206 (7.0x) | 2022 → 358 (5.6x) | 2361 → 476 (5.0x) | 2161 → 928 (2.3x) |
+| Water, gas | 3934 → 267 (14.7x) | 5926 → 478 (12.4x) | 6439 → 604 (10.7x) | 6901 → 1179 (5.9x) |
+| Water, liquid | 4854 → 281 (17.3x) | 7461 → 525 (14.2x) | 8094 → 664 (12.2x) | 8530 → 1359 (6.3x) |
+| Water, supercritical | 4192 → 298 (14.1x) | 6454 → 553 (11.7x) | 6917 → 705 (9.8x) | 7440 → 1454 (5.1x) |
+| R134a, gas | 1396 → 197 (7.1x) | 2025 → 353 (5.7x) | 2332 → 395 (5.9x) | 2383 → 622 (3.8x) |
+| R134a, liquid | 1526 → 188 (8.1x) | 2291 → 350 (6.6x) | 2654 → 398 (6.7x) | 2497 → 659 (3.8x) |
+| R134a, supercritical | 1277 → 206 (6.2x) | 1918 → 373 (5.1x) | 2191 → 427 (5.1x) | 2184 → 713 (3.1x) |
+| n-Propane, gas | 1562 → 197 (7.9x) | 2222 → 352 (6.3x) | 2622 → 435 (6.0x) | 2393 → 802 (3.0x) |
+| n-Propane, liquid | 1805 → 201 (9.0x) | 2679 → 368 (7.3x) | 3128 → 473 (6.6x) | 2862 → 926 (3.1x) |
+| n-Propane, supercritical | 1499 → 210 (7.1x) | 2146 → 382 (5.6x) | 2511 → 483 (5.2x) | 2285 → 936 (2.4x) |
 
 With DT inputs the region hardly matters; these are the supercritical states:
 
 | DT | Zen 5, AVX-512 | Sapphire Rapids, AVX-512 | Zen 3, AVX2 | Graviton4, NEON |
 |---|---|---|---|---|
-| Water; p | 886 → 42 (21.0x) | 1408 → 74 (19.0x) | 1566 → 111 (14.1x) | 1640 → 267 (6.1x) |
-| R134a; p | 181 → 21 (8.6x) | 305 → 37 (8.3x) | 350 → 52 (6.7x) | 299 → 100 (3.0x) |
-| n-Propane; p | 253 → 27 (9.3x) | 399 → 50 (8.0x) | 490 → 74 (6.7x) | 389 → 154 (2.5x) |
-| Water; p, h, s, cp, w | 1226 → 147 (8.4x) | 1834 → 254 (7.2x) | 2110 → 310 (6.8x) | 2128 → 517 (4.1x) |
-| R134a; p, h, s, cp, w | 530 → 130 (4.1x) | 811 → 202 (4.0x) | 970 → 246 (3.9x) | 961 → 331 (2.9x) |
-| n-Propane; p, h, s, cp, w | 524 → 114 (4.6x) | 797 → 191 (4.2x) | 971 → 234 (4.1x) | 851 → 365 (2.3x) |
+| Water; p | 887 → 42 (21.0x) | 1430 → 78 (18.4x) | 1558 → 112 (14.0x) | 1531 → 268 (5.7x) |
+| R134a; p | 180 → 21 (8.7x) | 301 → 38 (7.8x) | 355 → 52 (6.8x) | 301 → 100 (3.0x) |
+| n-Propane; p | 254 → 28 (9.2x) | 399 → 53 (7.5x) | 492 → 74 (6.7x) | 384 → 154 (2.5x) |
+| Water; p, h, s, cp, w | 1223 → 147 (8.3x) | 1855 → 266 (7.0x) | 2119 → 309 (6.8x) | 2132 → 519 (4.1x) |
+| R134a; p, h, s, cp, w | 519 → 130 (4.0x) | 832 → 207 (4.0x) | 973 → 246 (3.9x) | 961 → 331 (2.9x) |
+| n-Propane; p, h, s, cp, w | 519 → 114 (4.5x) | 797 → 203 (3.9x) | 975 → 233 (4.2x) | 851 → 365 (2.3x) |
 
 - Batch size: 16 states get most of the gain with AVX-512, 8 with AVX2 and NEON. One state at a time runs at 0.4x to
-  2.3x, so `update()` is often the better choice there.
-- One temperature per batch of 60 is faster still: 12x to 38x with AVX-512, 9x to 24x with AVX2 and 5x to 14x with NEON,
+  2.5x, so `update()` is often the better choice there.
+- One temperature per batch of 60 is faster still: 12x to 40x with AVX-512, 9x to 25x with AVX2 and 5x to 14x with NEON,
   over all of these inputs and outputs.
 - Five outputs at scattered temperatures gain less because the ideal-gas part is computed one temperature at a time.
+- Finding the phase adds at most 14 ns per state to the batch. `update()` pays more for it, so these speedups are a
+  little above those with the phase imposed on both.
