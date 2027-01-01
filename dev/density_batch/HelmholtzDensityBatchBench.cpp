@@ -37,7 +37,7 @@ std::vector<Batch::ISA> isas() {
 
 /// Best ns per call of body(), which makes `ncalls` calls
 template <class F>
-double best_ns(F&& body, double ncalls) {
+double best_ns(const F& body, double ncalls) {
     using clk = std::chrono::steady_clock;
     const auto once = [&](int reps) {
         const auto t0 = clk::now();
@@ -132,7 +132,7 @@ int check() {
         std::printf("too few comparisons\n");
         return 1;
     }
-    return nbad != 0;
+    return nbad != 0 ? 1 : 0;
 }
 }  // namespace
 

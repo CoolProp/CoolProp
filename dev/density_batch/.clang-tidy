@@ -1,0 +1,4 @@
+---
+# A command-line benchmark: it prints with printf, lets exceptions end the program, and indexes arrays it sized itself.
+InheritParentConfig: true
+Checks: '-cppcoreguidelines-pro-type-vararg,-cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,-cppcoreguidelines-pro-bounds-pointer-arithmetic,-cert-err33-c,-bugprone-exception-escape,-bugprone-float-loop-counter,-cert-flp30-c,-clang-analyzer-security.FloatLoopCounter,-readability-implicit-bool-conversion'

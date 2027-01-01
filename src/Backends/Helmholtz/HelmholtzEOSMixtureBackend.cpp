@@ -1894,6 +1894,9 @@ BatchOutput classify_batch_output(parameters key) {
 }
 }  // namespace
 
+// The work arrays have `chunk` entries and every index is below n <= chunk; checked access would stop
+// these loops from vectorizing.
+// NOLINTBEGIN(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 void HelmholtzEOSMixtureBackend::fast_evaluate(CoolProp::input_pairs input_pair, const double* val1, const double* val2, std::size_t N_inputs,
                                                const CoolProp::parameters* outputs, std::size_t N_outputs, double* out_buffer,
                                                std::size_t out_buffer_size, int* status_flags, std::size_t status_flags_size,
@@ -2181,6 +2184,7 @@ void HelmholtzEOSMixtureBackend::fast_evaluate(CoolProp::input_pairs input_pair,
         k0 = k1;
     }
 }
+// NOLINTEND(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 
 CoolPropDbl HelmholtzEOSMixtureBackend::calc_Bvirial() {
     return 1 / rhomolar_reducing() * calc_alphar_deriv_nocache(0, 1, mole_fractions, _tau, 1e-12);

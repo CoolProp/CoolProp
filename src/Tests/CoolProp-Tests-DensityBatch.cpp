@@ -20,6 +20,9 @@
 #    include <string>
 #    include <vector>
 
+// Loop indexes over vectors sized in the same test
+// NOLINTBEGIN(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
+
 using namespace CoolProp;
 
 namespace {
@@ -273,7 +276,8 @@ TEST_CASE("HEOS fast_evaluate: results do not depend on batch size or point orde
     std::vector<double> rho, T;
     for (int k = 0; k < 90; ++k) {
         rho.push_back(10.0 + 600.0 * k);
-        T.push_back(k < 45 ? 400.0 + 20 * (k % 3) : 700.0 + (k / 7));
+        const int run = k / 7;
+        T.push_back(k < 45 ? 400.0 + 20 * (k % 3) : 700.0 + run);
     }
     const BatchResult r = evaluate(*AS, rho, T);
     for (std::size_t k = 0; k < rho.size(); ++k) {
@@ -414,5 +418,7 @@ TEST_CASE("HEOS fast_evaluate rejects misuse", "[density_batch][fast_evaluate]")
         CHECK_THROWS_AS(A->fast_evaluate(DmolarT_INPUTS, &rho, &T, 1, &P, 1, &out, 1, &st, 1), NotImplementedError);
     }
 }
+
+// NOLINTEND(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 
 #endif

@@ -2,8 +2,11 @@
 // instruction set, inside a namespace of its own and with BATCH_W (doubles per vector) and BATCH_U
 // (vectors per block) defined.  Needs GCC/Clang vector extensions.
 
-typedef double V __attribute__((vector_size(8 * BATCH_W)));
-typedef unsigned long long VU __attribute__((vector_size(8 * BATCH_W)));
+using V __attribute__((vector_size(8 * BATCH_W))) = double;
+using VU __attribute__((vector_size(8 * BATCH_W))) = unsigned long long;
+
+// NOLINTBEGIN(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-reinterpret-cast)
+// Hot loops over tables whose sizes the HelmholtzDensityBatch constructor sets; the casts reinterpret vector bits.
 
 constexpr std::size_t W = BATCH_W, U = BATCH_U, LANES = W * U;
 
@@ -27,7 +30,7 @@ inline V vexp(V x) {
     xc = xc > hi ? hi : xc;
     const V shifter = broadcast(0x1.8p52);
     V kd = xc * 0x1.71547652b82fep+0 + shifter;
-    const VU ki = (VU)kd;
+    const auto ki = reinterpret_cast<VU>(kd);
     kd = kd - shifter;
     const V r = (xc - kd * 0x1.62e42fee00000p-1) - kd * 0x1.a39ef35793c76p-33;
     // Estrin's scheme
@@ -40,18 +43,18 @@ inline V vexp(V x) {
     const V p1011 = 1.0 / 3628800 + r * (1.0 / 39916800);
     const V p1213 = 1.0 / 479001600 + r * (1.0 / 6227020800.0);
     const V p = p01 + r2 * p23 + r4 * (p45 + r2 * p67) + r8 * (p89 + r2 * p1011 + r4 * p1213);
-    V y = p * (V)((ki << 52) + 0x3FF0000000000000ULL);
+    V y = p * reinterpret_cast<V>((ki << 52ULL) + 0x3FF0000000000000ULL);
     y = x < lo ? V{} : y;
     return x > hi ? broadcast(std::numeric_limits<double>::infinity()) : y;
 }
 
 /// ln(x) for positive normal x (as fdlibm: ln(1+f) = f - (f^2/2 - s*(f^2/2 + R)), s = f/(2+f))
 inline V vlog(V x) {
-    const VU ix = (VU)x;
+    const auto ix = reinterpret_cast<VU>(x);
     // k + 1024, with x = 2^k m and m in [sqrt(1/2), sqrt(2)); biased so that only logical shifts are needed
-    const VU kb = (ix - 0x3FE6A09E00000000ULL + (1024ULL << 52)) >> 52;
-    const V m = (V)(ix - (kb << 52) + (1024ULL << 52));
-    const V k = (V)(kb | 0x4330000000000000ULL) - (0x1p52 + 1024.0);
+    const VU kb = (ix - 0x3FE6A09E00000000ULL + (1024ULL << 52U)) >> 52ULL;
+    const auto m = reinterpret_cast<V>(ix - (kb << 52ULL) + (1024ULL << 52U));
+    const V k = reinterpret_cast<V>(kb | 0x4330000000000000ULL) - (0x1p52 + 1024.0);
     const V f = m - 1.0, s = f / (2.0 + f), z = s * s, hfsq = 0.5 * f * f;
     V R = broadcast(2.0 / 23);
     R = R * z + 2.0 / 21;
@@ -173,7 +176,7 @@ inline void block(const HelmholtzDensityBatch& P, const double* delta_ptr, V* pw
         delta[u] = load(delta_ptr + u * W);
     }
     // Table of powers of delta: integer ones by halving (error grows with log2 of the power)
-    const std::size_t nint = static_cast<std::size_t>(P.max_int_power);
+    const auto nint = static_cast<std::size_t>(P.max_int_power);
     for (std::size_t u = 0; u < U; ++u) {
         pw[u] = broadcast(1.0);
         pw[U + u] = delta[u];
@@ -314,3 +317,4 @@ void dispatch(const HelmholtzDensityBatch& P, const double* delta, std::size_t N
             return run<4, false>(P, delta, N, out);
     }
 }
+// NOLINTEND(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-reinterpret-cast)

@@ -437,11 +437,11 @@ class HelmholtzEOSMixtureBackend : public AbstractState
                        std::size_t status_flags_size, CoolProp::phases imposed_phase = CoolProp::iphase_not_imposed) override;
 
     /// The tables fast_evaluate() last used, or nullptr if it has not run or used the scalar fallback
-    const HelmholtzDensityBatch* get_density_batch() const {
+    [[nodiscard]] const HelmholtzDensityBatch* get_density_batch() const {
         return density_batch.get();
     }
     /// How many times this instance has built those tables
-    std::size_t get_density_batch_builds() const {
+    [[nodiscard]] std::size_t get_density_batch_builds() const {
         return density_batch_builds;
     }
 

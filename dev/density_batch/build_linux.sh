@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build the density-batch benchmark twice, for generic x86-64 and for this CPU.  Run from the repo root.
 set -euo pipefail
-src=$PWD/dev/density_batch/density_batch_bench.cpp
+src=$PWD/dev/density_batch/HelmholtzDensityBatchBench.cpp
 jobs=${JOBS:-4}   # unity-sized translation units: more jobs can exhaust 30 GB
 for v in generic native; do
     flags=""; [ "$v" = native ] && flags="-march=native"

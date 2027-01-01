@@ -9,6 +9,9 @@
 #include <cstring>
 #include <limits>
 
+// Indexes run over tables sized together by the constructor, next to or inside hot loops; the macros
+// parametrize a header that is included once per instruction set, which constants cannot do.
+// NOLINTBEGIN(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-macro-usage)
 namespace CoolProp {
 
 namespace {
@@ -381,3 +384,4 @@ void HelmholtzDensityBatch::second_order(const double* delta, std::size_t N, con
 }
 
 }  // namespace CoolProp
+// NOLINTEND(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-macro-usage)

@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace CoolProp {
@@ -25,7 +26,7 @@ namespace CoolProp {
 class HelmholtzDensityBatch
 {
    public:
-    enum class ISA
+    enum class ISA : std::uint8_t
     {
         baseline,  ///< 2 doubles per vector, whatever the library is compiled for (SSE2, NEON)
         avx2,      ///< 4 doubles, AVX2 + FMA
@@ -47,7 +48,7 @@ class HelmholtzDensityBatch
     HelmholtzDensityBatch(const ResidualHelmholtzContainer& alphar, ISA isa);
 
     /// True if `alphar` still holds exactly the terms this object was built from
-    bool matches(const ResidualHelmholtzContainer& alphar) const;
+    [[nodiscard]] bool matches(const ResidualHelmholtzContainer& alphar) const;
 
     /// Collapse the terms at this tau.  @param second_order also prepare the tau derivatives
     void set_tau(double tau, bool second_order);
@@ -62,10 +63,10 @@ class HelmholtzDensityBatch
     /// out[i] = ln(x[i]) for positive normal x
     void log(const double* x, std::size_t N, double* out) const;
 
-    std::size_t group_count() const {
+    [[nodiscard]] std::size_t group_count() const {
         return groups.size();
     }
-    std::size_t slot_count() const {
+    [[nodiscard]] std::size_t slot_count() const {
         return slot_column.size();
     }
 
