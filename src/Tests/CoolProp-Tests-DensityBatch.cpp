@@ -104,8 +104,8 @@ void check_row(const BatchResult& r, std::size_t k, AbstractState& ref, double t
 
 TEST_CASE("HelmholtzDensityBatch agrees with all() for every instruction set", "[density_batch][helmholtz]") {
     if (!HelmholtzDensityBatch::isa_available(HelmholtzDensityBatch::ISA::baseline)) SKIP("no vector extensions in this compiler");
-    // Water, CO2: non-analytic; R125: Lemmon2005; Methanol: double exponential; Propane: Gaussians
-    for (const std::string fluid : {"Water", "CarbonDioxide", "R125", "Methanol", "n-Propane", "Hydrogen"}) {
+    // Water, CO2: non-analytic; R125: Lemmon2005; Methanol: double exponential; Propane: Gaussians; Ammonia: GaoB
+    for (const std::string fluid : {"Water", "CarbonDioxide", "R125", "Methanol", "n-Propane", "Hydrogen", "Ammonia"}) {
         std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", fluid));
         auto& alphar = dynamic_cast<HelmholtzEOSMixtureBackend&>(*AS).get_components().at(0).EOS().alphar;
         REQUIRE(HelmholtzDensityBatch::supported(alphar));
@@ -197,7 +197,7 @@ TEST_CASE("HEOS fast_evaluate uses the SIMD kernel and keeps its tables", "[dens
         evaluate(*AS, {H.rhomolar_critical()}, {1.6 * H.T_critical()});
         CHECK(H.get_density_batch_builds() == 2);
     }
-    CHECK(fallback == std::vector<std::string>{"Ammonia"});
+    CHECK(fallback == std::vector<std::string>{});
 }
 
 TEST_CASE("HEOS fast_evaluate fails where update() throws, down to very low temperature", "[density_batch][fast_evaluate]") {
@@ -393,8 +393,29 @@ TEST_CASE("HEOS fast_evaluate follows changes to the EOS", "[density_batch][fast
             check_row(r, k, *ref, 1e-10);
         }
     }
+    SECTION("each GaoB coefficient edited in place") {
+        // Dense and near Tc, where these terms of ammonia matter
+        const std::vector<double> rn = {13000, 20000}, tn = {410, 420};
+        for (const auto member :
+             {&ResidualHelmholtzGaoB::n, &ResidualHelmholtzGaoB::t, &ResidualHelmholtzGaoB::d, &ResidualHelmholtzGaoB::eta,
+              &ResidualHelmholtzGaoB::beta, &ResidualHelmholtzGaoB::gamma, &ResidualHelmholtzGaoB::epsilon, &ResidualHelmholtzGaoB::b}) {
+            std::shared_ptr<AbstractState> A(AbstractState::factory("HEOS", "Ammonia")), Aref(AbstractState::factory("HEOS", "Ammonia"));
+            const double before = evaluate(*A, rn, tn, {iP}).out[0];
+            for (AbstractState* S : {A.get(), Aref.get()})
+                (dynamic_cast<HelmholtzEOSMixtureBackend&>(*S).get_components().at(0).EOS().alphar.GaoB.*member).at(0) *= 1.05;
+            const BatchResult r = evaluate(*A, rn, tn);
+            CHECK(dynamic_cast<HelmholtzEOSMixtureBackend&>(*A).get_density_batch_builds() == 2);
+            CHECK(std::isfinite(r.out[1]));
+            CHECK(r.out[1] != before);
+            for (std::size_t k = 0; k < rn.size(); ++k) {
+                Aref->update(DmolarT_INPUTS, rn[k], tn[k]);
+                check_row(r, k, *Aref, 1e-10);
+            }
+        }
+    }
     SECTION("replaced by a cubic, which has no SIMD kernel") {
         both([](AbstractState& A) { A.change_EOS(0, "SRK"); });
+        CHECK(dynamic_cast<HelmholtzEOSMixtureBackend&>(*AS).get_density_batch() == nullptr);
     }
 }
 

@@ -38,7 +38,7 @@ class HelmholtzDensityBatch
     /// Whether a given instruction set can be used here
     static bool isa_available(ISA isa);
 
-    /// Whether the constructor accepts this EOS: false if it has SAFT, cubic, Xiang-Deiters or GaoB
+    /// Whether the constructor accepts this EOS: false if it has SAFT, cubic or Xiang-Deiters
     /// terms or too many distinct powers of delta, and always false if the compiler has no vector
     /// extensions (MSVC).
     static bool supported(const ResidualHelmholtzContainer& alphar);
@@ -101,12 +101,13 @@ class HelmholtzDensityBatch
     std::vector<NonAnalyticTerm> na_terms;
     double tau = 0;
 
-    /// One term's tau part, n*tau^t*exp(-omega*tau^m - beta1*(tau-gamma1) - beta2*(tau-gamma2)^2)
+    /// One term's tau part, n*tau^t*exp(-omega*tau^m - beta1*(tau-gamma1) - beta2*(tau-gamma2)^2),
+    /// or for a GaoB term n*tau^t*exp(1/(gaob_b + beta2*(tau-gamma2)^2))
     struct TauTerm
     {
-        double n, t, omega, m, beta1, gamma1, beta2, gamma2;
+        double n, t, omega, m, beta1, gamma1, beta2, gamma2, gaob_b;
         std::size_t slot;
-        bool pure_power;
+        bool pure_power, gaob;
     };
     std::vector<TauTerm> tau_terms;
 
@@ -117,6 +118,7 @@ class HelmholtzDensityBatch
     // What the tables were built from, for matches()
     std::vector<ResidualHelmholtzGeneralizedExponentialElement> source_elements;
     std::vector<ResidualHelmholtzNonAnalyticElement> source_na;
+    ResidualHelmholtzGaoB source_gaob;
     std::array<bool, 6> source_flags{};
     static std::size_t column_of(double exponent, std::vector<double>& reals);
 };

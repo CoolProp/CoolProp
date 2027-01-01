@@ -119,11 +119,21 @@ namespace {
 std::array<bool, 6> u_flags(const ResidualHelmholtzGeneralizedExponential& G) {
     return {G.delta_li_in_u, G.tau_mi_in_u, G.eta1_in_u, G.eta2_in_u, G.beta1_in_u, G.beta2_in_u};
 }
+/// Bitwise, so that a NaN coefficient equals itself
+bool same_bits(const std::vector<double>& x, const std::vector<double>& y) {
+    return x.size() == y.size() && (x.empty() || std::memcmp(x.data(), y.data(), x.size() * sizeof(double)) == 0);
+}
+bool same_terms(const ResidualHelmholtzGaoB& x, const ResidualHelmholtzGaoB& y) {
+    if (x.enabled != y.enabled) return false;
+    return !x.enabled
+           || (same_bits(x.n, y.n) && same_bits(x.t, y.t) && same_bits(x.d, y.d) && same_bits(x.eta, y.eta) && same_bits(x.beta, y.beta)
+               && same_bits(x.gamma, y.gamma) && same_bits(x.epsilon, y.epsilon) && same_bits(x.b, y.b));
+}
 }  // namespace
 
 bool HelmholtzDensityBatch::supported(const ResidualHelmholtzContainer& alphar) {
     if (!isa_available(ISA::baseline)) return false;
-    if (!alphar.SAFT.disabled || alphar.cubic.enabled || alphar.XiangDeiters.enabled || alphar.GaoB.enabled) return false;
+    if (!alphar.SAFT.disabled || alphar.cubic.enabled || alphar.XiangDeiters.enabled) return false;
     // Bound on the table size: 0..40 by multiplication, plus every other distinct d and l
     std::vector<double> reals;
     for (const auto& el : alphar.GenExp.elements) {
@@ -132,15 +142,22 @@ bool HelmholtzDensityBatch::supported(const ResidualHelmholtzContainer& alphar) 
             if (std::isfinite(x)) column_of(x, reals);
         }
     }
+    if (alphar.GaoB.enabled) {
+        for (const double d : alphar.GaoB.d) {
+            if (!std::isfinite(d)) return false;
+            column_of(d, reals);
+        }
+    }
     return static_cast<std::size_t>(max_tabulated_int_power) + 1 + reals.size() <= HelmholtzDensityBatch_max_columns;
 }
 
 bool HelmholtzDensityBatch::matches(const ResidualHelmholtzContainer& alphar) const {
     using E = ResidualHelmholtzGeneralizedExponentialElement;
-    if (!alphar.SAFT.disabled || alphar.cubic.enabled || alphar.XiangDeiters.enabled || alphar.GaoB.enabled) return false;
+    if (!alphar.SAFT.disabled || alphar.cubic.enabled || alphar.XiangDeiters.enabled) return false;
     const auto& el = alphar.GenExp.elements;
     const auto& na = alphar.NonAnalytic.elements;
     if (el.size() != source_elements.size() || na.size() != source_na.size() || u_flags(alphar.GenExp) != source_flags) return false;
+    if (!same_terms(alphar.GaoB, source_gaob)) return false;
     // Bitwise, so that a NaN coefficient equals itself.  The leading doubles have no padding between them.
     static_assert(offsetof(E, l_int) == 15 * sizeof(CoolPropDbl), "ResidualHelmholtzGeneralizedExponentialElement must start with 15 coefficients");
     static_assert(sizeof(ResidualHelmholtzNonAnalyticElement) == 8 * sizeof(CoolPropDbl),
@@ -176,6 +193,7 @@ HelmholtzDensityBatch::HelmholtzDensityBatch(const ResidualHelmholtzContainer& a
     source_elements = G.elements;
     source_na = alphar.NonAnalytic.elements;
     source_flags = u_flags(G);
+    source_gaob = alphar.GaoB;
 
     struct Slot
     {
@@ -184,6 +202,28 @@ HelmholtzDensityBatch::HelmholtzDensityBatch(const ResidualHelmholtzContainer& a
     };
     std::vector<std::vector<Slot>> slots;  // per group
     std::size_t nslot = 0;
+    // File a term under the group and slot of its delta part; T.slot is set here
+    const auto add_term = [&](const Group& part, double d, TauTerm T) {
+        std::size_t ig = 0;
+        for (; ig < groups.size(); ++ig) {
+            const Group& g = groups[ig];
+            // Exact comparison on purpose: only identical delta parts may be merged
+            if (g.c == part.c && g.l == part.l && g.eta1 == part.eta1 && g.eps1 == part.eps1 && g.eta2 == part.eta2 && g.eps2 == part.eps2) break;
+        }
+        if (ig == groups.size()) {
+            groups.push_back(part);
+            groups.back().has_exp = part.c != 0 || part.eta1 != 0 || part.eta2 != 0;
+            slots.emplace_back();
+        }
+        auto& sl = slots[ig];
+        auto it = std::find_if(sl.begin(), sl.end(), [&](const Slot& s) { return s.d == d; });
+        if (it == sl.end()) {
+            sl.push_back({d, nslot++});
+            it = sl.end() - 1;
+        }
+        T.slot = it->id;
+        tau_terms.push_back(T);
+    };
     for (const auto& el : G.elements) {
         // Same gates as ResidualHelmholtzGeneralizedExponential::all(); absent parts are normalized to
         // zero so that they compare equal.
@@ -197,30 +237,13 @@ HelmholtzDensityBatch::HelmholtzDensityBatch(const ResidualHelmholtzContainer& a
         const auto e1 = part(G.eta1_in_u, el.eta1, el.epsilon1), e2 = part(G.eta2_in_u, el.eta2, el.epsilon2);
         const auto b1 = part(G.beta1_in_u, el.beta1, el.gamma1), b2 = part(G.beta2_in_u, el.beta2, el.gamma2);
 
-        std::size_t ig = 0;
-        for (; ig < groups.size(); ++ig) {
-            const Group& g = groups[ig];
-            // Exact comparison on purpose: only identical delta parts may be merged
-            if (g.c == c && g.l == l && g.eta1 == e1[0] && g.eps1 == e1[1] && g.eta2 == e2[0] && g.eps2 == e2[1]) break;
-        }
-        if (ig == groups.size()) {
-            Group g{};
-            g.c = c;
-            g.l = l;
-            g.eta1 = e1[0];
-            g.eps1 = e1[1];
-            g.eta2 = e2[0];
-            g.eps2 = e2[1];
-            g.has_exp = has_l || g.eta1 != 0 || g.eta2 != 0;
-            groups.push_back(g);
-            slots.emplace_back();
-        }
-        auto& sl = slots[ig];
-        auto it = std::find_if(sl.begin(), sl.end(), [&](const Slot& s) { return s.d == el.d; });
-        if (it == sl.end()) {
-            sl.push_back({el.d, nslot++});
-            it = sl.end() - 1;
-        }
+        Group g{};
+        g.c = c;
+        g.l = l;
+        g.eta1 = e1[0];
+        g.eps1 = e1[1];
+        g.eta2 = e2[0];
+        g.eps2 = e2[1];
         TauTerm T{};
         T.n = el.n;
         T.t = el.t;
@@ -231,8 +254,24 @@ HelmholtzDensityBatch::HelmholtzDensityBatch(const ResidualHelmholtzContainer& a
         T.beta2 = b2[0];
         T.gamma2 = b2[1];
         T.pure_power = !has_m && T.beta1 == 0 && T.beta2 == 0;
-        T.slot = it->id;
-        tau_terms.push_back(T);
+        add_term(g, el.d, T);
+    }
+    if (alphar.GaoB.enabled) {
+        // delta^d*exp(+eta*(delta-epsilon)^2): a Gaussian with the other sign convention for eta
+        const ResidualHelmholtzGaoB& B = alphar.GaoB;
+        for (std::size_t i = 0; i < B.n.size(); ++i) {
+            Group g{};
+            g.eta2 = -B.eta[i];
+            g.eps2 = B.eta[i] != 0 ? B.epsilon[i] : 0.0;
+            TauTerm T{};
+            T.n = B.n[i];
+            T.t = B.t[i];
+            T.beta2 = B.beta[i];
+            T.gamma2 = B.gamma[i];
+            T.gaob_b = B.b[i];
+            T.gaob = true;
+            add_term(g, B.d[i], T);
+        }
     }
     // Number the slots contiguously by group
     std::vector<std::size_t> renumber(nslot);
@@ -297,7 +336,10 @@ void HelmholtzDensityBatch::set_tau(double tau_in, bool second_order) {
     for (std::size_t i = 0; i < tau_terms.size(); ++i) {
         const TauTerm& T = tau_terms[i];
         double e = T.t * lntau;
-        if (!T.pure_power) {
+        if (T.gaob) {
+            const double dt = tau - T.gamma2;
+            e += 1 / (T.gaob_b + T.beta2 * dt * dt);
+        } else if (!T.pure_power) {
             const double d2 = tau - T.gamma2;
             e -= (T.m != 0 ? T.omega * std::exp(T.m * lntau) : 0.0) + T.beta1 * (tau - T.gamma1) + T.beta2 * d2 * d2;
         }
@@ -323,7 +365,11 @@ void HelmholtzDensityBatch::set_tau(double tau_in, bool second_order) {
         c[0] += v;
         if (second_order) {
             double x1 = 0, x2 = 0;  // tau^j (d/dtau)^j of the exponent
-            if (!T.pure_power) {
+            if (T.gaob) {
+                const double dt = tau - T.gamma2, q = T.gaob_b + T.beta2 * dt * dt, dq = 2 * T.beta2 * dt * tau / q;  // tau*q'/q
+                x1 = -dq / q;
+                x2 = (2 * dq * dq - 2 * T.beta2 * tau * tau / q) / q;
+            } else if (!T.pure_power) {
                 const double z = (T.m != 0) ? T.omega * std::exp(T.m * lntau) : 0.0;
                 x1 = -T.m * z - (T.beta1 + 2 * T.beta2 * (tau - T.gamma2)) * tau;
                 x2 = -T.m * (T.m - 1) * z - 2 * T.beta2 * tau * tau;

@@ -69,10 +69,8 @@ int check() {
                 B = std::make_unique<Batch>(alphar, isa);
             } catch (const NotImplementedError&) {
                 ++nskip;
-                if (fluid != "Ammonia") {  // the only fluid with terms the batch does not support
-                    std::printf("%s was skipped\n", fluid.c_str());
-                    ++nbad;
-                }
+                std::printf("%s was skipped\n", fluid.c_str());  // the batch supports every fluid in the library
+                ++nbad;
                 continue;
             }
             std::vector<double> delta;
@@ -118,7 +116,7 @@ int check() {
             int qb = static_cast<int>(std::max_element(worst, worst + 11) - worst);
             const bool bad = worst[qb] > 1e-11;
             nbad += bad;
-            if (bad || fluid == "Water") {
+            if (bad || fluid == "Water" || fluid == "Ammonia") {
                 std::printf("%-20s %-8s groups %zu slots %zu/%zu worst %.1e field %d at tau=%g delta=%.10g |", fluid.c_str(), name(isa),
                             B->group_count(), B->slot_count(), alphar.GenExp.elements.size(), worst[qb], qb, where[qb][0], where[qb][1]);
                 for (double w : worst)

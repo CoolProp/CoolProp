@@ -702,10 +702,8 @@ class ResidualHelmholtzGeneralizedCubic : public BaseHelmholtzTerm
 
 class ResidualHelmholtzGaoB : public BaseHelmholtzTerm
 {
-   protected:
-    std::vector<double> n, t, d, eta, beta, gamma, epsilon, b;
-
    public:
+    std::vector<double> n, t, d, eta, beta, gamma, epsilon, b;
     bool enabled;
 
     /// Default Constructor
