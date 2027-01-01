@@ -1,0 +1,323 @@
+#include "CoolProp/fluids/HelmholtzDensityBatch.h"
+#include "CoolProp/Exceptions.h"
+
+#include <algorithm>
+#include <cfloat>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+
+namespace CoolProp {
+
+namespace {
+/// Upper bound on distinct powers of delta (stack table in the kernel)
+constexpr std::size_t HelmholtzDensityBatch_max_columns = 64;
+/// Integer powers up to this are tabulated by multiplication; above it (or negative) by exp/log
+constexpr double max_tabulated_int_power = 40;
+}  // namespace
+
+// ---------------------------------------------------------------------------------------------
+// One copy of the kernel per instruction set.  The pragmas (rather than per-function attributes)
+// make the vector typedefs and every template instantiation belong to that instruction set.
+// ---------------------------------------------------------------------------------------------
+#if defined(__GNUC__)
+#    define BATCH_HAVE_KERNEL 1
+#    if defined(__aarch64__)
+#        define BATCH_BASE_U 4  // 32 vector registers, 4 FMA pipes
+#    else
+#        define BATCH_BASE_U 2
+#    endif
+namespace batch_baseline {
+namespace {
+#    define BATCH_W 2
+#    define BATCH_U BATCH_BASE_U
+#    include "HelmholtzDensityBatchKernel.h"
+#    undef BATCH_W
+#    undef BATCH_U
+}  // namespace
+}  // namespace batch_baseline
+
+#    if defined(__x86_64__)
+#        define BATCH_X86 1
+#        if defined(__clang__)
+#            pragma clang attribute push(__attribute__((target("avx2,fma"))), apply_to = function)
+#        else
+#            pragma GCC push_options
+#            pragma GCC target("avx2,fma")
+#        endif
+namespace batch_avx2 {
+namespace {
+#        define BATCH_W 4
+#        define BATCH_U 2
+#        include "HelmholtzDensityBatchKernel.h"
+#        undef BATCH_W
+#        undef BATCH_U
+}  // namespace
+}  // namespace batch_avx2
+#        if defined(__clang__)
+#            pragma clang attribute pop
+#            pragma clang attribute push(__attribute__((target("avx512f,avx512dq,avx2,fma"))), apply_to = function)
+#        else
+#            pragma GCC pop_options
+#            pragma GCC push_options
+#            pragma GCC target("avx512f,avx512dq,avx2,fma")
+#        endif
+namespace batch_avx512 {
+namespace {
+#        define BATCH_W 8
+#        define BATCH_U 2
+#        include "HelmholtzDensityBatchKernel.h"
+#        undef BATCH_W
+#        undef BATCH_U
+}  // namespace
+}  // namespace batch_avx512
+#        if defined(__clang__)
+#            pragma clang attribute pop
+#        else
+#            pragma GCC pop_options
+#        endif
+#    endif
+#endif
+
+bool HelmholtzDensityBatch::isa_available(ISA isa) {
+#if defined(BATCH_X86)
+    switch (isa) {
+        case ISA::baseline:
+            return true;
+        case ISA::avx2:
+            return __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma");
+        case ISA::avx512:
+            return __builtin_cpu_supports("avx512f") && __builtin_cpu_supports("avx512dq");
+    }
+    return false;
+#elif defined(BATCH_HAVE_KERNEL)
+    return isa == ISA::baseline;
+#else
+    (void)isa;
+    return false;
+#endif
+}
+
+HelmholtzDensityBatch::ISA HelmholtzDensityBatch::best_isa() {
+    for (const ISA isa : {ISA::avx512, ISA::avx2}) {
+        if (isa_available(isa)) return isa;
+    }
+    return ISA::baseline;
+}
+
+HelmholtzDensityBatch::HelmholtzDensityBatch(const ResidualHelmholtzContainer& alphar) : HelmholtzDensityBatch(alphar, best_isa()) {}
+
+std::size_t HelmholtzDensityBatch::column_of(double exponent, std::vector<double>& reals) const {
+    if (exponent >= 0 && exponent <= max_tabulated_int_power && exponent == std::floor(exponent)) {
+        return static_cast<std::size_t>(exponent);
+    }
+    // Real powers sit after the integer ones; the offset is added once max_int_power is known
+    const auto it = std::find(reals.begin(), reals.end(), exponent);
+    const auto k = static_cast<std::size_t>(it - reals.begin());
+    if (it == reals.end()) reals.push_back(exponent);
+    return static_cast<std::size_t>(max_tabulated_int_power) + 1 + k;
+}
+
+HelmholtzDensityBatch::HelmholtzDensityBatch(const ResidualHelmholtzContainer& alphar, ISA isa) : isa(isa) {
+    if (!isa_available(isa)) {
+        throw NotImplementedError("HelmholtzDensityBatch: instruction set not available on this CPU or in this build");
+    }
+    if (!alphar.SAFT.disabled || alphar.cubic.enabled || alphar.XiangDeiters.enabled || alphar.GaoB.enabled) {
+        throw NotImplementedError("HelmholtzDensityBatch supports generalized-exponential and non-analytic terms only");
+    }
+    const ResidualHelmholtzGeneralizedExponential& G = alphar.GenExp;
+
+    struct Slot
+    {
+        double d;
+        std::size_t id;
+    };
+    std::vector<std::vector<Slot>> slots;  // per group
+    std::size_t nslot = 0;
+    for (const auto& el : G.elements) {
+        // Same gates as ResidualHelmholtzGeneralizedExponential::all(); absent parts are normalized to
+        // zero so that they compare equal.
+        const auto part = [](bool flag, double coeff, double partner) {
+            const bool present = flag && std::isfinite(coeff) && coeff != 0;
+            return std::array<double, 2>{present ? coeff : 0.0, present ? partner : 0.0};
+        };
+        const bool has_l = G.delta_li_in_u && std::isfinite(el.l_double) && el.l_double > 0 && std::abs(el.c) > DBL_EPSILON;
+        const bool has_m = G.tau_mi_in_u && std::abs(el.m_double) > 0;
+        const double l = has_l ? (el.l_is_int ? static_cast<double>(el.l_int) : el.l_double) : 0.0, c = has_l ? el.c : 0.0;
+        const auto e1 = part(G.eta1_in_u, el.eta1, el.epsilon1), e2 = part(G.eta2_in_u, el.eta2, el.epsilon2);
+        const auto b1 = part(G.beta1_in_u, el.beta1, el.gamma1), b2 = part(G.beta2_in_u, el.beta2, el.gamma2);
+
+        std::size_t ig = 0;
+        for (; ig < groups.size(); ++ig) {
+            const Group& g = groups[ig];
+            // Exact comparison on purpose: only identical delta parts may be merged
+            if (g.c == c && g.l == l && g.eta1 == e1[0] && g.eps1 == e1[1] && g.eta2 == e2[0] && g.eps2 == e2[1]) break;
+        }
+        if (ig == groups.size()) {
+            Group g{};
+            g.c = c;
+            g.l = l;
+            g.eta1 = e1[0];
+            g.eps1 = e1[1];
+            g.eta2 = e2[0];
+            g.eps2 = e2[1];
+            g.has_exp = has_l || g.eta1 != 0 || g.eta2 != 0;
+            groups.push_back(g);
+            slots.emplace_back();
+        }
+        auto& sl = slots[ig];
+        auto it = std::find_if(sl.begin(), sl.end(), [&](const Slot& s) { return s.d == el.d; });
+        if (it == sl.end()) {
+            sl.push_back({el.d, nslot++});
+            it = sl.end() - 1;
+        }
+        TauTerm T{};
+        T.n = el.n;
+        T.t = el.t;
+        T.omega = has_m ? el.omega : 0.0;
+        T.m = has_m ? el.m_double : 0.0;
+        T.beta1 = b1[0];
+        T.gamma1 = b1[1];
+        T.beta2 = b2[0];
+        T.gamma2 = b2[1];
+        T.pure_power = !has_m && T.beta1 == 0 && T.beta2 == 0;
+        T.slot = it->id;
+        tau_terms.push_back(T);
+    }
+    // Number the slots contiguously by group
+    std::vector<std::size_t> renumber(nslot);
+    for (std::size_t ig = 0; ig < groups.size(); ++ig) {
+        groups[ig].begin = slot_column.size();
+        for (const Slot& s : slots[ig]) {
+            renumber[s.id] = slot_column.size();
+            slot_column.push_back(column_of(s.d, real_powers));
+            slot_d.push_back(s.d);
+        }
+        groups[ig].end = slot_column.size();
+        groups[ig].l_column = column_of(groups[ig].l, real_powers);
+    }
+    for (TauTerm& T : tau_terms) {
+        T.slot = renumber[T.slot];
+    }
+    // Shrink the integer table to what is used and close the gap before the real powers
+    const auto first_real = static_cast<std::size_t>(max_tabulated_int_power) + 1;
+    std::size_t top = 1;
+    const auto visit = [&](auto&& f) {
+        for (std::size_t& col : slot_column)
+            f(col);
+        for (Group& g : groups)
+            f(g.l_column);
+    };
+    visit([&](std::size_t& col) {
+        if (col < first_real) top = std::max(top, col);
+    });
+    visit([&](std::size_t& col) {
+        if (col >= first_real) col = col - first_real + top + 1;
+    });
+    max_int_power = static_cast<int>(top);
+    if (top + 1 + real_powers.size() > HelmholtzDensityBatch_max_columns) {
+        throw NotImplementedError("HelmholtzDensityBatch: too many distinct powers of delta");
+    }
+    coef.assign(slot_column.size() * coefs_per_slot, 0.0);
+    tau_work.assign((tau_terms.size() + 7) / 8 * 8, 0.0);  // whole vectors for every kernel
+
+    std::vector<ResidualHelmholtzNonAnalyticElement> na = alphar.NonAnalytic.elements;
+    while (!na.empty()) {
+        const auto h = na.front();
+        NonAnalyticGroup g{h.A, h.B, h.a, h.beta, na_terms.size(), 0};
+        std::vector<ResidualHelmholtzNonAnalyticElement> rest;
+        for (const auto& el : na) {
+            if (el.A == h.A && el.B == h.B && el.a == h.a && el.beta == h.beta) {
+                na_terms.push_back({el.n, el.b, el.C, el.D});
+            } else {
+                rest.push_back(el);
+            }
+        }
+        g.end = na_terms.size();
+        na_groups.push_back(g);
+        na = std::move(rest);
+    }
+}
+
+void HelmholtzDensityBatch::set_tau(double tau_in, bool second_order) {
+    tau = tau_in;
+    tau_set = true;
+    second_order_set = second_order;
+    const double lntau = std::log(tau), rtau = 1 / tau;
+    for (std::size_t i = 0; i < tau_terms.size(); ++i) {
+        const TauTerm& T = tau_terms[i];
+        double e = T.t * lntau;
+        if (!T.pure_power) {
+            const double d2 = tau - T.gamma2;
+            e -= (T.m != 0 ? T.omega * std::exp(T.m * lntau) : 0.0) + T.beta1 * (tau - T.gamma1) + T.beta2 * d2 * d2;
+        }
+        tau_work[i] = e;
+    }
+#if defined(BATCH_HAVE_KERNEL)
+#    if defined(BATCH_X86)
+    if (isa == ISA::avx512) {
+        batch_avx512::exp_array(tau_work.data(), tau_work.size());
+    } else if (isa == ISA::avx2) {
+        batch_avx2::exp_array(tau_work.data(), tau_work.size());
+    } else
+#    endif
+    {
+        batch_baseline::exp_array(tau_work.data(), tau_work.size());
+    }
+#endif
+    std::fill(coef.begin(), coef.end(), 0.0);
+    for (std::size_t i = 0; i < tau_terms.size(); ++i) {
+        const TauTerm& T = tau_terms[i];
+        double* c = coef.data() + T.slot * coefs_per_slot;
+        const double v = T.n * tau_work[i];
+        c[0] += v;
+        if (second_order) {
+            double x1 = 0, x2 = 0;  // tau^j (d/dtau)^j of the exponent
+            if (!T.pure_power) {
+                const double z = (T.m != 0) ? T.omega * std::exp(T.m * lntau) : 0.0;
+                x1 = -T.m * z - (T.beta1 + 2 * T.beta2 * (tau - T.gamma2)) * tau;
+                x2 = -T.m * (T.m - 1) * z - 2 * T.beta2 * tau * tau;
+            }
+            c[5] += v * (T.t + x1) * rtau;
+            c[7] += v * (T.t * (T.t - 1) + 2 * T.t * x1 + x1 * x1 + x2) * rtau * rtau;
+        }
+    }
+    for (std::size_t s = 0; s < slot_d.size(); ++s) {
+        double* c = coef.data() + s * coefs_per_slot;
+        const double d = slot_d[s];
+        c[1] = c[0] * d;
+        c[2] = c[1] * (d - 1);
+        c[3] = c[2] * (d - 2);
+        c[4] = c[3] * (d - 3);
+        c[6] = c[5] * d;
+    }
+}
+
+namespace {
+void evaluate(HelmholtzDensityBatch::ISA isa, const HelmholtzDensityBatch& P, const double* delta, std::size_t N, int K, bool tau,
+              double* const* out) {
+#if defined(BATCH_X86)
+    if (isa == HelmholtzDensityBatch::ISA::avx512) return batch_avx512::dispatch(P, delta, N, K, tau, out);
+    if (isa == HelmholtzDensityBatch::ISA::avx2) return batch_avx2::dispatch(P, delta, N, K, tau, out);
+#endif
+#if defined(BATCH_HAVE_KERNEL)
+    (void)isa;
+    batch_baseline::dispatch(P, delta, N, K, tau, out);
+#endif
+}
+}  // namespace
+
+void HelmholtzDensityBatch::delta_derivatives(const double* delta, std::size_t N, int kmax, const std::array<double*, 5>& out) const {
+    if (!tau_set) throw ValueError("HelmholtzDensityBatch: call set_tau first");
+    if (kmax < 1 || kmax > 4) throw ValueError("HelmholtzDensityBatch: kmax must be 1 to 4");
+    evaluate(isa, *this, delta, N, kmax, false, out.data());
+}
+
+void HelmholtzDensityBatch::second_order(const double* delta, std::size_t N, const std::array<double*, 6>& out) const {
+    if (!second_order_set) throw ValueError("HelmholtzDensityBatch: call set_tau(tau, true) first");
+    double* const o[coefs_per_slot] = {out[0], out[1], out[2], nullptr, nullptr, out[3], out[4], out[5]};
+    evaluate(isa, *this, delta, N, 2, true, o);
+}
+
+}  // namespace CoolProp

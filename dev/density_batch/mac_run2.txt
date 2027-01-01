@@ -1,0 +1,13 @@
+Water          scalar all_deltaonly()                499.90 ns     1.0x
+Water          scalar all()                          641.67 ns     1.0x
+Water          calc_pressure_nocache(T,rho)          541.07 ns     1.0x
+Water          update(DmolarT), phase imposed + p    728.18 ns     1.0x
+-- baseline: 54 terms -> 32 slots in 7 groups
+Water          set_tau (per isotherm)                291.13 ns     0.0x
+Water          set_tau, 2nd order (per isotherm)     286.77 ns     0.0x
+Water          p, N=1, incl. set_tau vs nocache      773.64 ns     0.7x
+Water          p, N=8, incl. set_tau vs nocache       96.60 ns     5.6x
+Water          p, N=60, incl. set_tau vs nocache      67.28 ns     8.0x
+Water          p, N=960, incl. set_tau vs nocache     58.40 ns     9.3x
+Water          delta derivs 0-4 vs all_deltaonly      90.34 ns     5.5x
+Water          2nd-order set vs all() (4th order)     81.39 ns     7.9x
