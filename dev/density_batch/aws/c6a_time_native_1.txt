@@ -1,0 +1,122 @@
+Water          scalar all_deltaonly()                799.01 ns     1.0x
+Water          scalar all()                         1346.93 ns     1.0x
+Water          calc_pressure_nocache(T,rho)          813.65 ns     1.0x
+Water          update(DmolarT), phase imposed + p   1478.10 ns     1.0x
+-- baseline: 54 terms -> 32 slots in 7 groups
+Water          set_tau (per isotherm)                374.60 ns     0.0x
+Water          set_tau, 2nd order (per isotherm)     451.82 ns     0.0x
+Water          p, N=1, incl. set_tau vs nocache      723.61 ns     1.1x
+Water          p, N=8, incl. set_tau vs nocache      130.83 ns     6.2x
+Water          p, N=60, incl. set_tau vs nocache      88.59 ns     9.2x
+Water          p, N=960, incl. set_tau vs nocache     82.45 ns     9.9x
+Water          delta derivs 0-4 vs all_deltaonly     122.58 ns     6.5x
+Water          2nd-order set vs all() (4th order)    118.16 ns    11.4x
+-- avx2: 54 terms -> 32 slots in 7 groups
+Water          set_tau (per isotherm)                300.43 ns     0.0x
+Water          set_tau, 2nd order (per isotherm)     377.56 ns     0.0x
+Water          p, N=1, incl. set_tau vs nocache      647.21 ns     1.3x
+Water          p, N=8, incl. set_tau vs nocache       81.02 ns    10.0x
+Water          p, N=60, incl. set_tau vs nocache      49.72 ns    16.4x
+Water          p, N=960, incl. set_tau vs nocache     42.00 ns    19.4x
+Water          delta derivs 0-4 vs all_deltaonly      63.76 ns    12.5x
+Water          2nd-order set vs all() (4th order)     62.94 ns    21.4x
+-- AbstractState, best ISA (avx2)
+Water          update loop, 1 out, T=1.1Tc          1574.93 ns     1.0x
+Water          fast_evaluate, N=1                   1013.46 ns     1.6x
+Water          fast_evaluate, N=8                    128.81 ns    12.2x
+Water          fast_evaluate, N=60                    59.85 ns    26.3x
+Water          fast_evaluate, N=960                   46.76 ns    33.7x
+Water          update loop, 5 out, T=1.1Tc          2121.80 ns     1.0x
+Water          fast_evaluate, N=1                   1438.88 ns     1.5x
+Water          fast_evaluate, N=8                    190.53 ns    11.1x
+Water          fast_evaluate, N=60                    98.28 ns    21.6x
+Water          fast_evaluate, N=960                   79.84 ns    26.6x
+Water          update loop, 1 out, T=0.9Tc          2720.21 ns     1.0x
+Water          fast_evaluate, N=1                   1097.15 ns     2.5x
+Water          fast_evaluate, N=8                    145.02 ns    18.8x
+Water          fast_evaluate, N=60                    72.61 ns    37.5x
+Water          fast_evaluate, N=960                   51.91 ns    52.4x
+R134a          scalar all_deltaonly()                151.16 ns     1.0x
+R134a          scalar all()                          192.75 ns     1.0x
+R134a          calc_pressure_nocache(T,rho)          175.29 ns     1.0x
+R134a          update(DmolarT), phase imposed + p    307.47 ns     1.0x
+-- baseline: 21 terms -> 13 slots in 5 groups
+R134a          set_tau (per isotherm)                146.56 ns     0.0x
+R134a          set_tau, 2nd order (per isotherm)     175.85 ns     0.0x
+R134a          p, N=1, incl. set_tau vs nocache      268.04 ns     0.7x
+R134a          p, N=8, incl. set_tau vs nocache       45.25 ns     3.9x
+R134a          p, N=60, incl. set_tau vs nocache      28.61 ns     6.1x
+R134a          p, N=960, incl. set_tau vs nocache     25.40 ns     6.9x
+R134a          delta derivs 0-4 vs all_deltaonly      44.21 ns     3.4x
+R134a          2nd-order set vs all() (4th order)     43.14 ns     4.5x
+-- avx2: 21 terms -> 13 slots in 5 groups
+R134a          set_tau (per isotherm)                113.01 ns     0.0x
+R134a          set_tau, 2nd order (per isotherm)     142.63 ns     0.0x
+R134a          p, N=1, incl. set_tau vs nocache      228.52 ns     0.8x
+R134a          p, N=8, incl. set_tau vs nocache       28.83 ns     6.1x
+R134a          p, N=60, incl. set_tau vs nocache      16.06 ns    10.9x
+R134a          p, N=960, incl. set_tau vs nocache     13.16 ns    13.3x
+R134a          delta derivs 0-4 vs all_deltaonly      23.53 ns     6.4x
+R134a          2nd-order set vs all() (4th order)     23.52 ns     8.2x
+-- AbstractState, best ISA (avx2)
+R134a          update loop, 1 out, T=1.1Tc           385.50 ns     1.0x
+R134a          fast_evaluate, N=1                    452.77 ns     0.9x
+R134a          fast_evaluate, N=8                     60.00 ns     6.4x
+R134a          fast_evaluate, N=60                    24.16 ns    16.0x
+R134a          fast_evaluate, N=960                   17.86 ns    21.6x
+R134a          update loop, 5 out, T=1.1Tc           979.48 ns     1.0x
+R134a          fast_evaluate, N=1                    797.94 ns     1.2x
+R134a          fast_evaluate, N=8                    110.12 ns     8.9x
+R134a          fast_evaluate, N=60                    51.12 ns    19.2x
+R134a          fast_evaluate, N=960                   40.28 ns    24.3x
+R134a          update loop, 1 out, T=0.9Tc           718.45 ns     1.0x
+R134a          fast_evaluate, N=1                    545.59 ns     1.3x
+R134a          fast_evaluate, N=8                     75.81 ns     9.5x
+R134a          fast_evaluate, N=60                    30.62 ns    23.5x
+R134a          fast_evaluate, N=960                   22.83 ns    31.5x
+Ammonia        scalar all_deltaonly()               1089.70 ns     1.0x
+Ammonia        scalar all()                         1232.30 ns     1.0x
+Ammonia        calc_pressure_nocache(T,rho)         1117.60 ns     1.0x
+Ammonia        update(DmolarT), phase imposed + p   1346.37 ns     1.0x
+-- baseline: 18 terms -> 19 slots in 15 groups
+Ammonia        set_tau (per isotherm)                172.20 ns     0.0x
+Ammonia        set_tau, 2nd order (per isotherm)     220.43 ns     0.0x
+Ammonia        p, N=1, incl. set_tau vs nocache      447.24 ns     2.5x
+Ammonia        p, N=8, incl. set_tau vs nocache       87.09 ns    12.8x
+Ammonia        p, N=60, incl. set_tau vs nocache      67.16 ns    16.6x
+Ammonia        p, N=960, incl. set_tau vs nocache     64.31 ns    17.4x
+Ammonia        delta derivs 0-4 vs all_deltaonly     116.50 ns     9.4x
+Ammonia        2nd-order set vs all() (4th order)    110.09 ns    11.2x
+-- avx2: 18 terms -> 19 slots in 15 groups
+Ammonia        set_tau (per isotherm)                139.81 ns     0.0x
+Ammonia        set_tau, 2nd order (per isotherm)     187.02 ns     0.0x
+Ammonia        p, N=1, incl. set_tau vs nocache      418.96 ns     2.7x
+Ammonia        p, N=8, incl. set_tau vs nocache       52.60 ns    21.2x
+Ammonia        p, N=60, incl. set_tau vs nocache      38.64 ns    28.9x
+Ammonia        p, N=960, incl. set_tau vs nocache     33.96 ns    32.9x
+Ammonia        delta derivs 0-4 vs all_deltaonly      61.23 ns    17.8x
+Ammonia        2nd-order set vs all() (4th order)     59.52 ns    20.7x
+-- AbstractState, best ISA (avx2)
+Ammonia        update loop, 1 out, T=1.1Tc          1427.00 ns     1.0x
+Ammonia        fast_evaluate, N=1                    684.69 ns     2.1x
+Ammonia        fast_evaluate, N=8                     89.40 ns    16.0x
+Ammonia        fast_evaluate, N=60                    47.30 ns    30.2x
+Ammonia        fast_evaluate, N=960                   38.61 ns    37.0x
+Ammonia        update loop, 5 out, T=1.1Tc          1843.51 ns     1.0x
+Ammonia        fast_evaluate, N=1                   1107.46 ns     1.7x
+Ammonia        fast_evaluate, N=8                    149.45 ns    12.3x
+Ammonia        fast_evaluate, N=60                    89.79 ns    20.5x
+Ammonia        fast_evaluate, N=960                   76.10 ns    24.2x
+Ammonia        update loop, 1 out, T=0.9Tc          2426.78 ns     1.0x
+Ammonia        fast_evaluate, N=1                    784.37 ns     3.1x
+Ammonia        fast_evaluate, N=8                    105.34 ns    23.0x
+Ammonia        fast_evaluate, N=60                    53.94 ns    45.0x
+Ammonia        fast_evaluate, N=960                   43.79 ns    55.4x
+mixture Methane&Ethane       1 out  update loop    2594.5 ns | N=1 1361.6 ns 1.9x | N=8 173.5 ns 15.0x | N=60 60.5 ns 42.9x | N=960 41.3 ns 62.8x
+mixture Methane&Ethane       5 out  update loop    3500.7 ns | N=1 2063.1 ns 1.7x | N=8 269.6 ns 13.0x | N=60 110.3 ns 31.8x | N=960 82.4 ns 42.5x
+mixture CarbonDioxide&Water  1 out  update loop    3825.2 ns | N=1 1791.2 ns 2.1x | N=8 227.1 ns 16.8x | N=60 113.5 ns 33.7x | N=960 90.8 ns 42.1x
+mixture CarbonDioxide&Water  5 out  update loop    4785.1 ns | N=1 2602.2 ns 1.8x | N=8 337.1 ns 14.2x | N=60 175.1 ns 27.3x | N=960 142.1 ns 33.7x
+mixture Ammonia&R134a        1 out  update loop    1968.5 ns | N=1 975.4 ns 2.0x | N=8 126.3 ns 15.6x | N=60 58.4 ns 33.7x | N=960 45.4 ns 43.3x
+mixture Ammonia&R134a        5 out  update loop    2897.2 ns | N=1 1646.6 ns 1.8x | N=8 216.4 ns 13.4x | N=60 108.2 ns 26.8x | N=960 87.2 ns 33.2x
+mixture Methane&Nitrogen&Car 1 out  update loop   29041.9 ns | N=1 5119.6 ns 5.7x | N=8 641.4 ns 45.3x | N=60 214.8 ns 135.2x | N=960 142.6 ns 203.6x
+mixture Methane&Nitrogen&Car 5 out  update loop   33830.8 ns | N=1 7966.0 ns 4.2x | N=8 1006.4 ns 33.6x | N=60 348.5 ns 97.1x | N=960 239.0 ns 141.6x

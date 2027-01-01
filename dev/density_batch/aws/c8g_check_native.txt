@@ -1,0 +1,7 @@
+Water                baseline groups 7 slots 32/54 worst 1.6e-14 field 4 at tau=0.96 delta=1.000000001 | 1e-14 8e-15 4e-15 7e-15 2e-14 1e-14 8e-15 4e-15 5e-15 1e-14 1e-14
+Ammonia              baseline groups 15 slots 19/18 worst 1.4e-13 field 4 at tau=1.001 delta=1.000000001 | 4e-15 8e-15 2e-14 5e-14 1e-13 4e-15 8e-15 2e-14 3e-15 7e-15 6e-15
+checked 137 (fluid, isa) pairs, 0 above 1e-11, 0 skipped (unsupported terms)
+mixture Methane&Ethane           baseline worst 2.5e-15
+mixture CarbonDioxide&Water      baseline worst 4.0e-15
+mixture Ammonia&R134a            baseline worst 1.7e-15
+mixture Methane&Nitrogen&CarbonD baseline worst 4.8e-15
