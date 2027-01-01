@@ -1901,9 +1901,6 @@ void HelmholtzEOSMixtureBackend::fast_evaluate(CoolProp::input_pairs input_pair,
                                                const CoolProp::parameters* outputs, std::size_t N_outputs, double* out_buffer,
                                                std::size_t out_buffer_size, int* status_flags, std::size_t status_flags_size,
                                                CoolProp::phases imposed_phase) {
-    if (!is_pure_or_pseudopure) {
-        throw NotImplementedError("fast_evaluate (HEOS) is implemented for pure and pseudo-pure fluids only");
-    }
     if (N_outputs != 0 && N_inputs > std::numeric_limits<std::size_t>::max() / N_outputs) {
         throw ValueError(format("fast_evaluate: N_inputs * N_outputs would overflow size_t (N_inputs=%zu, N_outputs=%zu)", N_inputs, N_outputs));
     }
@@ -1931,19 +1928,44 @@ void HelmholtzEOSMixtureBackend::fast_evaluate(CoolProp::input_pairs input_pair,
         second_order = second_order || kind != BatchOutput::pressure_only;
     }
 
-    ResidualHelmholtzContainer& alphar_terms = components[0].EOS().alphar;
-    if (density_batch && !density_batch->matches(alphar_terms)) density_batch.reset();
-    if (!density_batch && HelmholtzDensityBatch::supported(alphar_terms)) {
-        density_batch = std::make_unique<HelmholtzDensityBatch>(alphar_terms);
-        ++density_batch_builds;
-    }
-
-    const SimpleState reducing = calc_reducing_state_nocache(mole_fractions);
-    const double Tr = reducing.T, rhor = reducing.rhomolar, R = calc_gas_constant(), M = calc_molar_mass(), Tcrit = T_critical();
-    const double to_molar = (input_pair == DmassT_INPUTS) ? 1 / M : 1.0;
-    const double NaN = std::numeric_limits<double>::quiet_NaN();
     const phases phase = (imposed_phase != iphase_not_imposed) ? imposed_phase : imposed_phase_index;
     const bool impose_homogeneous = phase != iphase_not_imposed && phase != iphase_twophase && phase != iphase_unknown;
+    if (!is_pure_or_pseudopure) {
+        if (mole_fractions.size() != components.size()) throw ValueError("fast_evaluate (HEOS): mole fractions must be set");
+        if (!impose_homogeneous) {
+            throw ValueError("fast_evaluate (HEOS): a homogeneous phase must be imposed for mixtures, whose stability is not checked");
+        }
+    }
+
+    // The residual Helmholtz energy as a weighted sum of term sets, at the current composition
+    density_batch_parts.clear();
+    bool batchable = true;
+    if (is_pure_or_pseudopure) {
+        batchable = HelmholtzDensityBatch::add_part(components[0].EOS().alphar, 1.0, density_batch_parts);
+    } else {
+        const ExcessTerm& excess = residual_helmholtz->Excess;
+        for (std::size_t i = 0; i < components.size() && batchable; ++i) {
+            batchable = HelmholtzDensityBatch::add_part(components[i].EOS().alphar, mole_fractions[i], density_batch_parts);
+            for (std::size_t j = i + 1; j < excess.N; ++j) {
+                if (excess.F[i][j] == 0) continue;
+                density_batch_parts.push_back(
+                  {&excess.DepartureFunctionMatrix[i][j]->phi, nullptr, nullptr, mole_fractions[i] * mole_fractions[j] * excess.F[i][j]});
+            }
+        }
+    }
+    if (density_batch && !(batchable && density_batch->matches(density_batch_parts))) density_batch.reset();
+    if (!density_batch && batchable && HelmholtzDensityBatch::supported(density_batch_parts)) {
+        density_batch = std::make_unique<HelmholtzDensityBatch>(density_batch_parts);
+        ++density_batch_builds;
+    }
+    if (density_batch) density_batch->set_weights(density_batch_parts);
+    density_batch_parts.clear();  // do not keep the pointers
+
+    const SimpleState reducing = calc_reducing_state_nocache(mole_fractions);
+    const double Tr = reducing.T, rhor = reducing.rhomolar, R = calc_gas_constant(), M = calc_molar_mass();
+    const double Tcrit = is_pure_or_pseudopure ? static_cast<double>(T_critical()) : 0.0;  // mixtures have an imposed phase
+    const double to_molar = (input_pair == DmassT_INPUTS) ? 1 / M : 1.0;
+    const double NaN = std::numeric_limits<double>::quiet_NaN();
 
     constexpr std::size_t chunk = 128;
     std::array<double, chunk> delta{}, lndelta{}, Q{};
@@ -1961,7 +1983,8 @@ void HelmholtzEOSMixtureBackend::fast_evaluate(CoolProp::input_pairs input_pair,
             return;
         }
         for (std::size_t i = 0; i < n; ++i) {
-            const HelmholtzDerivatives d = alphar_terms.all(tau, delta[i]);
+            const HelmholtzDerivatives d = is_pure_or_pseudopure ? components[0].EOS().alphar.all(tau, delta[i])
+                                                                 : residual_helmholtz->all(*this, mole_fractions, tau, delta[i], false);
             a[0][i] = d.alphar;
             a[1][i] = d.dalphar_ddelta;
             a[2][i] = d.d2alphar_ddelta2;

@@ -375,6 +375,10 @@ recorded history of finished or abandoned work were dropped (they remain in
 - `HelmholtzDensityBatch::matches()` compares the coefficients on every call, so
   editing `elements` in place is picked up.  The scalar kernel (COO-235) is not:
   call `finish()` after such an edit before using `update()` as the reference.
+- Mixtures use the same tables: components enter with weight x_i and departure
+  functions with x_i*x_j*F_ij, so a new composition only resets weights.  A
+  homogeneous phase must be imposed; nothing checks stability.  Fugacities need
+  composition derivatives and are not covered.
 - The superancillary is extrapolated below the triple point and can give negative
   or overflowing saturation densities.  `update()` throws there; batch code must
   validate the endpoints itself or it returns NaN/inf with status ok.

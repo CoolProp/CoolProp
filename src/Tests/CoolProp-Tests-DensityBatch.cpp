@@ -419,6 +419,100 @@ TEST_CASE("HEOS fast_evaluate follows changes to the EOS", "[density_batch][fast
     }
 }
 
+namespace {
+/// Compare fast_evaluate with update() for a homogeneous mixture at several temperatures and densities
+void check_mixture(AbstractState& AS, AbstractState& ref, double tol) {
+    std::vector<double> rho, T;
+    AS.specify_phase(iphase_gas);
+    ref.specify_phase(iphase_gas);
+    for (const double t : {1.05, 1.5, 2.5}) {
+        for (const double d : {1e-6, 1e-3, 0.05, 0.3, 0.7, 1.0, 1.4, 2.0, 2.5}) {
+            rho.push_back(d * AS.rhomolar_reducing());
+            T.push_back(t * AS.T_reducing());
+        }
+    }
+    const BatchResult r = evaluate(AS, rho, T), p = evaluate(AS, rho, T, {iP});
+    for (std::size_t k = 0; k < rho.size(); ++k) {
+        ref.update(DmolarT_INPUTS, rho[k], T[k]);
+        check_row(r, k, ref, tol);
+        check_row(p, k, ref, tol, {iP});
+    }
+}
+}  // namespace
+
+TEST_CASE("HEOS fast_evaluate matches update() for homogeneous mixtures", "[density_batch][fast_evaluate][mixture]") {
+    struct Mix
+    {
+        std::string fluids;
+        std::vector<double> x1, x2;
+    };
+    // Departure functions; non-analytic terms in both components; GaoB; a pair without a departure function;
+    // ten components; and a component that is absent
+    const std::vector<Mix> mixes = {
+      {"Methane&Ethane", {0.4, 0.6}, {0.9, 0.1}},
+      {"CarbonDioxide&Water", {0.3, 0.7}, {0.95, 0.05}},
+      {"Ammonia&R134a", {0.4, 0.6}, {0.8, 0.2}},
+      {"R32&R125", {0.7, 0.3}, {0.5, 0.5}},
+      {"Methane&Nitrogen&CarbonDioxide&Ethane&n-Propane&n-Butane&IsoButane&n-Pentane&Isopentane&n-Hexane",
+       {0.8, 0.02, 0.03, 0.07, 0.04, 0.01, 0.01, 0.008, 0.007, 0.005},
+       {0.5, 0.1, 0.1, 0.1, 0.05, 0.05, 0.03, 0.03, 0.03, 0.01}},
+      {"Methane&Ethane&Nitrogen", {0.5, 0.5, 0.0}, {0.3, 0.3, 0.4}},
+    };
+    for (const Mix& m : mixes) {
+        CAPTURE(m.fluids);
+        std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", m.fluids)), ref(AbstractState::factory("HEOS", m.fluids));
+        for (const auto& x : {m.x1, m.x2, m.x1}) {
+            AS->set_mole_fractions(x);
+            ref->set_mole_fractions(x);
+            check_mixture(*AS, *ref, 1e-11);
+        }
+        auto& H = dynamic_cast<HelmholtzEOSMixtureBackend&>(*AS);
+        if (HelmholtzDensityBatch::isa_available(HelmholtzDensityBatch::ISA::baseline)) {
+            REQUIRE(H.get_density_batch() != nullptr);
+            CHECK(H.get_density_batch_builds() == 1);  // a new composition only changes weights
+        }
+    }
+}
+
+TEST_CASE("HEOS fast_evaluate follows changes to a mixture model", "[density_batch][fast_evaluate][mixture]") {
+    std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", "Methane&Ethane")), ref(AbstractState::factory("HEOS", "Methane&Ethane"));
+    const std::vector<double> rho = {9000}, T = {320};
+    for (AbstractState* A : {AS.get(), ref.get()}) {
+        A->set_mole_fractions({0.4, 0.6});
+        A->specify_phase(iphase_gas);
+    }
+    const double before = evaluate(*AS, rho, T, {iP}).out[0];
+    const auto both = [&](auto&& change) {
+        change(*AS);
+        change(*ref);
+        CHECK(std::abs(evaluate(*AS, rho, T, {iP}).out[0] / before - 1) > 1e-9);
+        check_mixture(*AS, *ref, 1e-11);
+    };
+    SECTION("F_ij") {
+        both([](AbstractState& A) { A.set_binary_interaction_double(0, 1, "Fij", 0.5); });
+    }
+    SECTION("F_ij set to zero") {
+        both([](AbstractState& A) { A.set_binary_interaction_double(0, 1, "Fij", 0.0); });
+    }
+    SECTION("a reducing parameter") {
+        both([](AbstractState& A) { A.set_binary_interaction_double(0, 1, "gammaT", 1.1); });
+    }
+    SECTION("one component replaced by a cubic, which has no SIMD kernel") {
+        both([](AbstractState& A) { A.change_EOS(0, "SRK"); });
+        CHECK(dynamic_cast<HelmholtzEOSMixtureBackend&>(*AS).get_density_batch() == nullptr);
+    }
+    SECTION("a departure coefficient edited in place") {
+        both([](AbstractState& A) {
+            auto& E = dynamic_cast<HelmholtzEOSMixtureBackend&>(A).residual_helmholtz->Excess;
+            auto fresh = std::make_shared<DepartureFunction>(E.DepartureFunctionMatrix.at(0).at(1)->phi);  // the library's copy is shared
+            fresh->phi.elements.at(0).n *= 1.5;
+            fresh->phi.finish();
+            E.DepartureFunctionMatrix.at(0).at(1) = fresh;
+            E.DepartureFunctionMatrix.at(1).at(0) = fresh;
+        });
+    }
+}
+
 TEST_CASE("HEOS fast_evaluate rejects misuse", "[density_batch][fast_evaluate]") {
     const double rho = 100, T = 500;
     const parameters P = iP, visc = iviscosity;
@@ -433,9 +527,13 @@ TEST_CASE("HEOS fast_evaluate rejects misuse", "[density_batch][fast_evaluate]")
     CHECK_NOTHROW(AS->fast_evaluate(DmolarT_INPUTS, nullptr, nullptr, 0, &P, 1, nullptr, 0, nullptr, 0));
 
     std::shared_ptr<AbstractState> mix(AbstractState::factory("HEOS", "Methane&Ethane"));
+    CHECK_THROWS_AS(mix->fast_evaluate(DmolarT_INPUTS, &rho, &T, 1, &P, 1, &out, 1, &st, 1, iphase_gas), ValueError);  // no composition
     mix->set_mole_fractions({0.5, 0.5});
+    for (const phases ph : {iphase_not_imposed, iphase_twophase, iphase_unknown})
+        CHECK_THROWS_AS(mix->fast_evaluate(DmolarT_INPUTS, &rho, &T, 1, &P, 1, &out, 1, &st, 1, ph), ValueError);
+    CHECK_NOTHROW(mix->fast_evaluate(DmolarT_INPUTS, &rho, &T, 1, &P, 1, &out, 1, &st, 1, iphase_gas));
     std::shared_ptr<AbstractState> srk(AbstractState::factory("SRK", "Water")), gerg(AbstractState::factory("GERG2008", "Methane"));
-    for (const auto& A : {mix, srk, gerg}) {
+    for (const auto& A : {srk, gerg}) {
         CHECK_THROWS_AS(A->fast_evaluate(DmolarT_INPUTS, &rho, &T, 1, &P, 1, &out, 1, &st, 1), NotImplementedError);
     }
 }

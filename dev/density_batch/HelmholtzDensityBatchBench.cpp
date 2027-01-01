@@ -2,7 +2,7 @@
 //   cmake -S . -B build-batch -DCMAKE_BUILD_TYPE=Release -DCOOLPROP_MY_MAIN=<abs path to this file>
 //   cmake --build build-batch --target Main
 //   ./build-batch/Main           timing (pin it: taskset -c 2)
-//   ./build-batch/Main check     compare with the scalar all() for every supported fluid
+//   ./build-batch/Main check     compare with the scalar all() for every fluid, and with update() for some mixtures
 #include "Backends/Helmholtz/HelmholtzEOSMixtureBackend.h"
 #include "CoolProp/AbstractState.h"
 #include "CoolProp/CoolProp.h"
@@ -52,6 +52,97 @@ double best_ns(const F& body, double ncalls) {
     for (int k = 0; k < 9; ++k)
         best = std::min(best, once(reps) / (reps * ncalls));
     return best;
+}
+
+struct Mixture
+{
+    std::string fluids;
+    std::vector<double> x;
+};
+std::vector<Mixture> mixtures() {
+    return {{"Methane&Ethane", {0.4, 0.6}},
+            {"CarbonDioxide&Water", {0.3, 0.7}},
+            {"Ammonia&R134a", {0.4, 0.6}},
+            {"Methane&Nitrogen&CarbonDioxide&Ethane&n-Propane&n-Butane&IsoButane&n-Pentane&Isopentane&n-Hexane",
+             {0.8, 0.02, 0.03, 0.07, 0.04, 0.01, 0.01, 0.008, 0.007, 0.005}}};
+}
+
+/// fast_evaluate (best instruction set) against update() for homogeneous mixtures: the number of bad ones
+int check_mixtures() {
+    int nbad = 0;
+    for (const Mixture& m : mixtures()) {
+        std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", m.fluids));
+        AS->set_mole_fractions(m.x);
+        AS->specify_phase(iphase_gas);
+        const std::vector<parameters> outs = {iP, iHmolar, iSmolar, iCvmolar};
+        std::vector<double> rho, T;
+        for (const double t : {1.05, 1.5, 2.5}) {
+            for (int i = 1; i <= 40; ++i) {
+                rho.push_back(0.06 * i * AS->rhomolar_reducing());
+                T.push_back(t * AS->T_reducing());
+            }
+        }
+        std::vector<double> out(rho.size() * outs.size());
+        std::vector<int> st(rho.size());
+        AS->fast_evaluate(DmolarT_INPUTS, rho.data(), T.data(), rho.size(), outs.data(), outs.size(), out.data(), out.size(), st.data(), st.size());
+        double worst = 0;
+        bool bad = dynamic_cast<HelmholtzEOSMixtureBackend&>(*AS).get_density_batch() == nullptr;
+        for (std::size_t k = 0; k < rho.size(); ++k) {
+            AS->update(DmolarT_INPUTS, rho[k], T[k]);
+            bad = bad || st[k] != fast_evaluate_ok;
+            const double RT = AS->gas_constant() * T[k];
+            const std::vector<double> scale = {rho[k] * RT * (1 + std::abs(AS->delta() * AS->dalphar_dDelta())), 30 * RT, 30 * AS->gas_constant(),
+                                               AS->gas_constant()};
+            for (std::size_t o = 0; o < outs.size(); ++o) {
+                const double v = AS->keyed_output(outs[o]), e = std::abs(out[k * outs.size() + o] - v) / std::max(std::abs(v), scale[o]);
+                bad = bad || !(e <= 1e-11);
+                worst = std::max(worst, e);
+            }
+        }
+        std::printf("mixture %-24.24s %s worst %.1e%s\n", m.fluids.c_str(), name(Batch::best_isa()), worst, bad ? "  BAD" : "");
+        nbad += bad ? 1 : 0;
+    }
+    return nbad;
+}
+
+/// fast_evaluate against an update() loop for homogeneous mixtures, phase imposed for both
+void time_mixtures() {
+    for (const Mixture& m : mixtures()) {
+        std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", m.fluids));
+        AS->set_mole_fractions(m.x);
+        AS->specify_phase(iphase_gas);
+        constexpr std::size_t Nmax = 960;
+        std::vector<double> rho(Nmax);
+        const std::vector<double> T(Nmax, 1.3 * AS->T_reducing());
+        for (std::size_t i = 0; i < Nmax; ++i)
+            rho[i] = (1e-3 + 2.5 * (static_cast<double>(i) + 0.5) / Nmax) * AS->rhomolar_reducing();
+        for (const auto& outs : {std::vector<parameters>{iP}, std::vector<parameters>{iP, iHmolar, iSmolar, iCpmolar, ispeed_sound}}) {
+            const double loop = best_ns(
+              [&] {
+                  double s = 0;
+                  for (std::size_t i = 0; i < Nmax; ++i) {
+                      AS->update(DmolarT_INPUTS, rho[i], T[i]);
+                      for (const auto k : outs)
+                          s += AS->keyed_output(k);
+                  }
+                  g_sink = g_sink + s;
+              },
+              Nmax);
+            std::printf("mixture %-20.20s %zu out  update loop %9.1f ns", m.fluids.c_str(), outs.size(), loop);
+            std::vector<double> out(Nmax * outs.size());
+            std::vector<int> st(Nmax);
+            for (const std::size_t N : {std::size_t{1}, std::size_t{8}, std::size_t{60}, Nmax}) {
+                const double t = best_ns(
+                  [&] {
+                      AS->fast_evaluate(DmolarT_INPUTS, rho.data(), T.data(), N, outs.data(), outs.size(), out.data(), out.size(), st.data(), N);
+                      g_sink = g_sink + out[0];
+                  },
+                  static_cast<double>(N));
+                std::printf(" | N=%zu %.1f ns %.1fx", N, t, loop / t);
+            }
+            std::printf("\n");
+        }
+    }
 }
 
 /// Largest |batch-scalar| / max(|scalar|, fieldscale) per field.  fieldscale is the largest magnitude
@@ -126,6 +217,7 @@ int check() {
         }
     }
     std::printf("checked %d (fluid, isa) pairs, %d above 1e-11, %d skipped (unsupported terms)\n", nok, nbad, nskip);
+    nbad += check_mixtures();
     if (nok < 100) {
         std::printf("too few comparisons\n");
         return 1;
@@ -136,8 +228,8 @@ int check() {
 
 int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "check") == 0) return check();
-    const std::vector<std::string> fluids =
-      argc > 1 ? std::vector<std::string>(argv + 1, argv + argc) : std::vector<std::string>{"Water", "CarbonDioxide", "R134a", "n-Propane"};
+    const std::vector<std::string> fluids = argc > 1 ? std::vector<std::string>(argv + 1, argv + argc)
+                                                     : std::vector<std::string>{"Water", "CarbonDioxide", "R134a", "n-Propane", "Ammonia"};
     for (const std::string& fluid : fluids) {
         std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", fluid));
         auto& H = dynamic_cast<HelmholtzEOSMixtureBackend&>(*AS);
@@ -281,5 +373,6 @@ int main(int argc, char** argv) {
             }
         }
     }
+    if (argc == 1) time_mixtures();
     return 0;
 }

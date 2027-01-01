@@ -38,6 +38,27 @@ class HelmholtzDensityBatch
     /// Whether a given instruction set can be used here
     static bool isa_available(ISA isa);
 
+    /** One set of terms in a weighted sum sharing tau and delta.  A pure fluid is one part of weight 1; a
+     * mixture has x_i for each component and x_i*x_j*F_ij for each departure function.  The pointers are
+     * only read during the call they are passed to. */
+    struct Part
+    {
+        const ResidualHelmholtzGeneralizedExponential* genexp = nullptr;
+        const ResidualHelmholtzNonAnalytic* nonanalytic = nullptr;  ///< may be null
+        const ResidualHelmholtzGaoB* gaob = nullptr;                ///< may be null
+        double weight = 1;
+    };
+    /// Append a container as a part.  False, adding nothing, if it has SAFT, cubic or Xiang-Deiters terms.
+    static bool add_part(const ResidualHelmholtzContainer& alphar, double weight, std::vector<Part>& parts);
+
+    /// As below, for a weighted sum; the weights play no role in supported() and matches()
+    static bool supported(const std::vector<Part>& parts);
+    explicit HelmholtzDensityBatch(const std::vector<Part>& parts);
+    HelmholtzDensityBatch(const std::vector<Part>& parts, ISA isa);
+    [[nodiscard]] bool matches(const std::vector<Part>& parts) const;
+    /// Take new weights from `parts`, which must match; set_tau() is needed afterwards
+    void set_weights(const std::vector<Part>& parts);
+
     /// Whether the constructor accepts this EOS: false if it has SAFT, cubic or Xiang-Deiters
     /// terms or too many distinct powers of delta, and always false if the compiler has no vector
     /// extensions (MSVC).
@@ -106,7 +127,7 @@ class HelmholtzDensityBatch
     struct TauTerm
     {
         double n, t, omega, m, beta1, gamma1, beta2, gamma2, gaob_b;
-        std::size_t slot;
+        std::size_t slot, part;
         bool pure_power, gaob;
     };
     std::vector<TauTerm> tau_terms;
@@ -116,10 +137,23 @@ class HelmholtzDensityBatch
     bool tau_set = false, second_order_set = false;
     std::vector<double> tau_work;
     // What the tables were built from, for matches()
-    std::vector<ResidualHelmholtzGeneralizedExponentialElement> source_elements;
-    std::vector<ResidualHelmholtzNonAnalyticElement> source_na;
-    ResidualHelmholtzGaoB source_gaob;
-    std::array<bool, 6> source_flags{};
+    struct Source
+    {
+        std::vector<ResidualHelmholtzGeneralizedExponentialElement> elements;
+        std::vector<ResidualHelmholtzNonAnalyticElement> na;
+        ResidualHelmholtzGaoB gaob;
+        std::array<bool, 6> flags{};
+    };
+    std::vector<Source> sources;
+    std::vector<double> weights;  ///< per part
+    /// Per entry of na_terms: its coefficient before weighting, and its part
+    struct NonAnalyticSource
+    {
+        double n;
+        std::size_t part;
+    };
+    std::vector<NonAnalyticSource> na_sources;
+    [[nodiscard]] static bool matches(const Part& part, const Source& source);
     static std::size_t column_of(double exponent, std::vector<double>& reals);
 };
 

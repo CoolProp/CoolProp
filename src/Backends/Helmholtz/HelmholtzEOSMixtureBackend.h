@@ -109,7 +109,8 @@ class HelmholtzEOSMixtureBackend : public AbstractState
 
     /// Tables for fast_evaluate(), built on first use and rebuilt when they no longer match the EOS
     std::unique_ptr<HelmholtzDensityBatch> density_batch;
-    std::size_t density_batch_builds = 0;  ///< How many times density_batch was built
+    std::vector<HelmholtzDensityBatch::Part> density_batch_parts;  ///< Scratch for fast_evaluate()
+    std::size_t density_batch_builds = 0;                          ///< How many times density_batch was built
 
     std::vector<CoolPropFluid> components;  ///< The components that are in use
     bool is_pure_or_pseudopure;             ///< A flag for whether the substance is a pure or pseudo-pure fluid (true) or a mixture (false)
@@ -409,7 +410,7 @@ class HelmholtzEOSMixtureBackend : public AbstractState
         }
     }
 
-    /** Batch evaluation of a pure or pseudo-pure fluid at (density, temperature) points; see
+    /** Batch evaluation at (density, temperature) points, for a fixed composition; see
      * AbstractState::fast_evaluate for the contract.
      *
      * Inputs: DmolarT_INPUTS or DmassT_INPUTS.  Outputs: T, p, density, h, s, u, g, a, cp, cv (molar
@@ -418,7 +419,11 @@ class HelmholtzEOSMixtureBackend : public AbstractState
      * Consecutive points with the same temperature share the temperature-dependent work and go
      * through the SIMD kernel together, so order the points by isotherm.
      *
-     * Phase: as update() with the same inputs.  Inside the dome the lever-rule properties are
+     * Mixtures: a homogeneous phase must be imposed (ValueError otherwise), because there is no
+     * stability test here: points inside the phase envelope get the metastable or unstable
+     * homogeneous state.  Changing the composition between calls does not rebuild the tables.
+     *
+     * Phase of pure fluids: as update() with the same inputs.  Inside the dome the lever-rule properties are
      * returned, and cp, cv and speed of sound are NaN with status ok.  Single-phase points return
      * Q = -1.  With any single phase imposed, by `imposed_phase` or else specify_phase(), every point is
      * evaluated as homogeneous, whether or not that phase exists there (update() rejects some
