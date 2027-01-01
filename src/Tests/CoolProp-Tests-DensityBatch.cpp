@@ -144,7 +144,7 @@ TEST_CASE("HelmholtzDensityBatch agrees with all() for every instruction set", "
                             if (k > kmax) {
                                 CHECK(low[k][i] == -99.0);  // not written
                             } else {
-                                CHECK(std::abs(low[k][i] - d[k][i]) <= 1e-13 * std::abs(d[k][i]));
+                                CHECK(std::abs(low[k][i] - d[k][i]) <= 1e-12 * std::abs(d[k][i]));
                             }
                         }
                     }

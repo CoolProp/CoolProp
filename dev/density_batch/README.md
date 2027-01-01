@@ -20,6 +20,6 @@ fluids at 1.1 Tc; mixtures with the phase imposed for both.
 | Ten-component natural gas | 13337 → 82 (163x) | 17724 → 122 (146x) | 29346 → 211 (139x) | 20730 → 407 (51x) |
 
 - The gain needs many densities per temperature: a batch of one runs at 0.6x to 3.3x the speed of `update()`
-  for the pure fluids.
+  for the pure fluids (0.9 and 1.1 Tc, one or five outputs).
 - Water's pressure kernel alone on Zen 5: 473 ns scalar, 61 ns merged terms with SSE2, 34 ns AVX2, 17 ns AVX-512.
 - `Main check`: every fluid within 1e-11 of the scalar code on SSE2, AVX2, AVX-512 and NEON.

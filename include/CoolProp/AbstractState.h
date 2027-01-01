@@ -983,10 +983,13 @@ class AbstractState
      * @brief Vectorized direct evaluation that bypasses the AbstractState cache.
      *
      * Evaluate one or more outputs at one or more input points, writing into
-     * caller-supplied buffers. The current state of the instance (the last
-     * update() and the values cached from it) is neither used nor changed — fast
-     * batch fluid-property evaluation without the per-call overhead of
-     * update()/keyed_output().
+     * caller-supplied buffers — fast batch fluid-property evaluation without
+     * the per-call overhead of update()/keyed_output().
+     *
+     * The state set by the last update() is not used.  Only HEOS preserves it:
+     * IF97 and the tabular backends clear it, and SVDSBTL can change it for
+     * points near the critical point.  Call update() again before reading a
+     * property from the instance.
      *
      * A backend may keep internal tables on the instance: HEOS builds them on
      * the first call, or after the model changes, and sets them for each
