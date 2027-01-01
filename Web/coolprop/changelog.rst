@@ -6,6 +6,9 @@ Changelog for CoolProp
    space, so a number linked twice with the named form (one underscore) triggers
    a duplicate target name warning in the docs build.
 
+8.3.0
+-----
+
 8.2.0
 -----
 
