@@ -848,6 +848,51 @@ TEST_CASE("PT flash: imposed phase honored after build_phase_envelope (GH #3243)
     }
 }
 
+TEST_CASE("PT flash with a built envelope answers at the requested pressure (GH #3661)", "[michelsen][phase_envelope][3661]") {
+    // Just outside the dew line near the top of the envelope both density solves of the envelope branch can fail.  The
+    // blind flash that takes over then ran at the last trial pressure of the failed solve and returned that state, dense
+    // and up to 13 kJ/kg higher in Gibbs energy, without an error.  The check of p() is the direct one.
+    // Whether the solves fail is sensitive to (T, p), so each point is tested with its neighbors.
+    struct Pt
+    {
+        double p, T;  // [Pa], [K]
+    };
+    struct Mix
+    {
+        const char* fluids;
+        std::vector<double> w;  // mass fractions
+        std::vector<Pt> pts;
+    };
+    const std::vector<Mix> mixtures = {
+      {"Propylene&CarbonDioxide", {0.25, 0.75}, {{58.630e5, 313.408}, {58.630e5, 314.136}, {60.653e5, 315.591}}},
+      {"Propane&R32", {0.7, 0.3}, {{39.950e5, 351.043}, {39.950e5, 353.388}, {40.664e5, 354.170}}},
+      {"Propane&R134a", {0.9, 0.1}, {{39.915e5, 365.486}}},
+    };
+    for (const auto& mix : mixtures) {
+        std::shared_ptr<CoolProp::AbstractState> blind(CoolProp::AbstractState::factory("HEOS", mix.fluids));
+        blind->set_mass_fractions(mix.w);
+        std::shared_ptr<CoolProp::AbstractState> env(CoolProp::AbstractState::factory("HEOS", mix.fluids));
+        env->set_mass_fractions(mix.w);
+        env->build_phase_envelope("");
+        REQUIRE(env->get_phase_envelope_data().closed);
+        for (const auto& pt : mix.pts) {
+            for (int iT = -2; iT <= 2; ++iT) {
+                for (int ip = -2; ip <= 2; ++ip) {
+                    const double T = pt.T + 0.02 * iT, p = pt.p * (1 + 4e-4 * ip);
+                    CAPTURE(mix.fluids, p, T);
+                    REQUIRE_NOTHROW(blind->update(CoolProp::PT_INPUTS, p, T));
+                    REQUIRE_NOTHROW(env->update(CoolProp::PT_INPUTS, p, T));
+                    CHECK(env->T() == Catch::Approx(T).epsilon(1e-12));
+                    CHECK(env->p() == Catch::Approx(p).epsilon(1e-5));
+                    CHECK(env->rhomolar() == Catch::Approx(blind->rhomolar()).epsilon(1e-6));
+                    CHECK(env->gibbsmolar() == Catch::Approx(blind->gibbsmolar()).epsilon(1e-8));
+                    CHECK(env->phase() == CoolProp::iphase_gas);
+                }
+            }
+        }
+    }
+}
+
 TEST_CASE("PQ/QT flash with built envelope at 0<Q<1 (GH #3192)", "[michelsen][phase_envelope]") {
     // Regression for GH #3192.  With a built phase envelope a mixture PQ/QT flash for a
     // genuine two-phase state (0 < Q < 1) used to route to newton_raphson_twophase, whose

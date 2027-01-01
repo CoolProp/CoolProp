@@ -55,6 +55,9 @@ void FlashRoutines::PT_flash_mixtures(HelmholtzEOSMixtureBackend& HEOS) {
     const bool single_phase_imposed = HEOS.imposed_phase_index != iphase_not_imposed && HEOS.imposed_phase_index != iphase_twophase;
     if (!single_phase_imposed && HEOS.PhaseEnvelope.built && HEOS.PhaseEnvelope.closed) {
         // Use the closed phase envelope to classify the (T, p) point
+        // solver_rho_Tp may leave its last trial state in HEOS._T/_p on failure (-inf, or some other pressure)
+        const CoolPropDbl T_saved = HEOS._T;
+        const CoolPropDbl p_saved = HEOS._p;
         try {
             SimpleState closest_state;
             std::size_t iclosest = 0;
@@ -66,10 +69,6 @@ void FlashRoutines::PT_flash_mixtures(HelmholtzEOSMixtureBackend& HEOS) {
                     throw ValueError("Phase envelope is_inside returned false without populating closest_state");
                 }
                 // Single-phase: determine gas vs liquid from temperature relative to closest envelope point
-                // Save T and p before solver calls — solver_rho_Tp may corrupt
-                // HEOS._T/_p on failure (Householder sets them to -inf).
-                const CoolPropDbl T_saved = HEOS._T;
-                const CoolPropDbl p_saved = HEOS._p;
                 phases phase_guess = (T_saved > closest_state.T) ? iphase_gas : iphase_liquid;
                 HEOS.specify_phase(phase_guess);
                 double rho;
@@ -121,7 +120,10 @@ void FlashRoutines::PT_flash_mixtures(HelmholtzEOSMixtureBackend& HEOS) {
             return;
         } catch (...) {
             HEOS.unspecify_phase();
-            // Envelope-guided flash failed; fall through to blind flash below
+            // Envelope-guided flash failed; fall through to blind flash below, at the T and p that were asked for: it
+            // reads them from the state, and answered for the failed solver's last trial pressure here (GH #3661)
+            HEOS._T = T_saved;
+            HEOS._p = p_saved;
         }
     }
 
