@@ -650,10 +650,14 @@ double AbstractState::keyed_output(parameters key) {
             return Bvirial();
         case idBvirial_dT:
             return dBvirial_dT();
+        case id2Bvirial_dT2:
+            return d2Bvirial_dT2();
         case iCvirial:
             return Cvirial();
         case idCvirial_dT:
             return dCvirial_dT();
+        case id2Cvirial_dT2:
+            return d2Cvirial_dT2();
         case iisothermal_compressibility:
             return isothermal_compressibility();
         case iisobaric_expansion_coefficient:

@@ -552,6 +552,10 @@ class parameters(enum.IntEnum):
 
     idCvirial_dT = 73
 
+    id2Bvirial_dT2 = 87
+
+    id2Cvirial_dT2 = 88
+
     iZ = 74
 
     iPIP = 75
@@ -606,7 +610,7 @@ class parameters(enum.IntEnum):
 
     id3alpha0_ddelta3_consttau = 69
 
-    iundefined_parameter = 87
+    iundefined_parameter = 89
 
 igas_constant: parameters = parameters.igas_constant
 
@@ -727,6 +731,10 @@ iCvirial: parameters = parameters.iCvirial
 idBvirial_dT: parameters = parameters.idBvirial_dT
 
 idCvirial_dT: parameters = parameters.idCvirial_dT
+
+id2Bvirial_dT2: parameters = parameters.id2Bvirial_dT2
+
+id2Cvirial_dT2: parameters = parameters.id2Cvirial_dT2
 
 iZ: parameters = parameters.iZ
 
@@ -1233,9 +1241,13 @@ class AbstractState:
 
     def dBvirial_dT(self) -> float: ...
 
+    def d2Bvirial_dT2(self) -> float: ...
+
     def Cvirial(self) -> float: ...
 
     def dCvirial_dT(self) -> float: ...
+
+    def d2Cvirial_dT2(self) -> float: ...
 
     def compressibility_factor(self) -> float: ...
 

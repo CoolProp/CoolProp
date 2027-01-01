@@ -63,6 +63,8 @@ const std::vector<parameter_info> parameter_info_list = {
   {iCvirial, "Cvirial", "O", "-", "Third virial coefficient", false},
   {idBvirial_dT, "dBvirial_dT", "O", "-", "Derivative of second virial coefficient with respect to T", false},
   {idCvirial_dT, "dCvirial_dT", "O", "-", "Derivative of third virial coefficient with respect to T", false},
+  {id2Bvirial_dT2, "d2Bvirial_dT2", "O", "m^3/mol/K^2", "Second derivative of second virial coefficient with respect to T", false},
+  {id2Cvirial_dT2, "d2Cvirial_dT2", "O", "m^6/mol^2/K^2", "Second derivative of third virial coefficient with respect to T", false},
   {igas_constant, "gas_constant", "O", "J/mol/K", "Molar gas constant", true},
   {imolar_mass, "molar_mass", "O", "kg/mol", "Molar mass", true},
   {iacentric_factor, "acentric", "O", "-", "Acentric factor", true},

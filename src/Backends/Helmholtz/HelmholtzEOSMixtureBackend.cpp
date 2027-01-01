@@ -2182,6 +2182,10 @@ CoolPropDbl HelmholtzEOSMixtureBackend::calc_d2Cvirial_dT2() {
     SimpleState red = get_reducing_state();
     CoolPropDbl dtau_dT = -red.T / pow(_T, 2), d2tau_dT2 = 2.0 * red.T / pow(_T, 3);
     VirialCoeffs vc = residual_helmholtz->virial_coeffs(*this, mole_fractions, _tau);
+    if (!std::isfinite(vc.d2c2_dtau2)) {
+        // The association term does not provide d4alphar_ddelta2_dtau2
+        throw NotImplementedError("d2Cvirial_dT2 is not available for an equation of state with an association (SAFT) term");
+    }
     return 2.0 * (vc.d2c2_dtau2 * POW2(dtau_dT) + vc.dc2_dtau * d2tau_dT2) / pow(red.rhomolar, 2);
 }
 void HelmholtzEOSMixtureBackend::p_phase_determination_pure_or_pseudopure(int other, CoolPropDbl value, bool& saturation_called) {

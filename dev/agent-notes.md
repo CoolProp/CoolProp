@@ -217,7 +217,7 @@ recorded history of finished or abandoned work were dropped (they remain in
   terms that reach c1 and c2 through exp(u); a first port dropped them
   (R123's C 65x off).  Never go back to evaluating the
   derivatives at delta = 1e-12: that put C off by up to 8e-5.  SAFT's all()
-  does not fill d4alphar_ddelta2_dtau2, so d2Cvirial_dT2 is NaN for SAFT EOS
+  does not fill d4alphar_ddelta2_dtau2, so d2Cvirial_dT2 throws for SAFT EOS
   (no default EOS has one; Methanol's alternate EOS[1] does).  When comparing with REFPROP, its B and C are exact for
   Nitrogen/Methane/Propane/Water, but its CO2 virials are off (B 1.6e-6, C
   7.9e-5 against 50-digit mpmath); CoolProp's are the exact ones there.

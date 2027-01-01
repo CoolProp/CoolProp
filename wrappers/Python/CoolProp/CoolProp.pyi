@@ -419,6 +419,18 @@ class AbstractState:
     def Cvirial(self) -> float:
         """ Get the C virial coefficient - wrapper of c++ function :cpapi:`CoolProp::AbstractState::Cvirial(void)` """
 
+    def dBvirial_dT(self) -> float:
+        """ Get the first temperature derivative of the B virial coefficient - wrapper of c++ function :cpapi:`CoolProp::AbstractState::dBvirial_dT(void)` """
+
+    def d2Bvirial_dT2(self) -> float:
+        """ Get the second temperature derivative of the B virial coefficient - wrapper of c++ function :cpapi:`CoolProp::AbstractState::d2Bvirial_dT2(void)` """
+
+    def dCvirial_dT(self) -> float:
+        """ Get the first temperature derivative of the C virial coefficient - wrapper of c++ function :cpapi:`CoolProp::AbstractState::dCvirial_dT(void)` """
+
+    def d2Cvirial_dT2(self) -> float:
+        """ Get the second temperature derivative of the C virial coefficient - wrapper of c++ function :cpapi:`CoolProp::AbstractState::d2Cvirial_dT2(void)` """
+
     def fundamental_derivative_of_gas_dynamics(self) -> float:
         """ Get the fundamental derivative of gas dynamics - wrapper of c++ function :cpapi:`CoolProp::AbstractState::fundamental_derivative_of_gas_dynamics(void)` """
 

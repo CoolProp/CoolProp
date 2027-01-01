@@ -166,14 +166,20 @@ enum parameters : int
     iT_freeze,      ///< The freezing temperature for incompressibles
 
     // Environmental parameters
-    iGWP20,               ///< The 20-year global warming potential
-    iGWP100,              ///< The 100-year global warming potential
-    iGWP500,              ///< The 500-year global warming potential
-    iFH,                  ///< Fire hazard index
-    iHH,                  ///< Health hazard index
-    iPH,                  ///< Physical hazard index
-    iODP,                 ///< Ozone depletion potential (R-11 = 1.0)
-    iPhase,               ///< The phase index of the given state
+    iGWP20,   ///< The 20-year global warming potential
+    iGWP100,  ///< The 100-year global warming potential
+    iGWP500,  ///< The 500-year global warming potential
+    iFH,      ///< Fire hazard index
+    iHH,      ///< Health hazard index
+    iPH,      ///< Physical hazard index
+    iODP,     ///< Ozone depletion potential (R-11 = 1.0)
+    iPhase,   ///< The phase index of the given state
+
+    // Appended rather than placed with the other virials, so that the existing values keep their numbers
+    // (they are written to disk in the SVD table caches; see SVDSurfaceSerializer.h, kRevision)
+    id2Bvirial_dT2,  ///< Second derivative of second virial coefficient with temperature
+    id2Cvirial_dT2,  ///< Second derivative of third virial coefficient with temperature
+
     iundefined_parameter  ///< The last parameter, so we can check that all parameters are described in DataStructures.cpp
 
 };

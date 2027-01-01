@@ -139,6 +139,10 @@ cdef class AbstractState:
     cpdef double Prandtl(self) except *
     cpdef double Bvirial(self) except *
     cpdef double Cvirial(self) except *
+    cpdef double dBvirial_dT(self) except *
+    cpdef double d2Bvirial_dT2(self) except *
+    cpdef double dCvirial_dT(self) except *
+    cpdef double d2Cvirial_dT2(self) except *
     cpdef double PIP(self) except *
     cpdef double fundamental_derivative_of_gas_dynamics(self) except *
     cpdef double isothermal_compressibility(self) except *

@@ -20,6 +20,7 @@
 #    include <functional>
 #    include <memory>
 #    include <string>
+#    include <utility>
 #    include <vector>
 
 using CoolProp::Skip_if_No_REFPROP;
@@ -197,11 +198,13 @@ TEST_CASE("virial T-derivatives match a finite difference", "[virial]") {
     // Independent check of the temperature-derivative wiring (dtau/dT chain,
     // including d2tau/dT2 for the second derivatives): the analytic dB/dT,
     // dC/dT and d2B/dT2, d2C/dT2 must match central finite differences of the
-    // exact B(T), C(T) and of dB/dT, dC/dT.  Covers GenExp (Methane/CO2/Water)
-    // and GaoB (Ammonia).
-    for (const char* f : {"Methane", "CarbonDioxide", "Water", "Ammonia"}) {
-        CAPTURE(f);
-        std::shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory("HEOS", f));
+    // exact B(T), C(T) and of dB/dT, dC/dT.  Covers GenExp (Methane/CO2/Water),
+    // GaoB (Ammonia) and the cubics.
+    using Case = std::pair<const char*, const char*>;
+    for (const auto& [backend, f] : {Case{"HEOS", "Methane"}, Case{"HEOS", "CarbonDioxide"}, Case{"HEOS", "Water"}, Case{"HEOS", "Ammonia"},
+                                     Case{"SRK", "Methane"}, Case{"PR", "Propane"}}) {
+        CAPTURE(std::string(backend), std::string(f));
+        std::shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory(backend, f));
         const double T = 320.0, h = 1e-2;
         auto at = [&](double TT) {
             AS->update(CoolProp::DmolarT_INPUTS, 1e-10, TT);
@@ -217,6 +220,13 @@ TEST_CASE("virial T-derivatives match a finite difference", "[virial]") {
         CHECK(AS->d2Bvirial_dT2() == Catch::Approx(d2BdT2_fd).epsilon(1e-6));
         CHECK(AS->d2Cvirial_dT2() == Catch::Approx(d2CdT2_fd).epsilon(1e-5));
     }
+}
+
+TEST_CASE("virial second T-derivatives are PropsSI outputs", "[virial]") {
+    shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory("HEOS", "Nitrogen"));
+    AS->update(CoolProp::DmolarT_INPUTS, 1.0, 300.0);
+    CHECK(CoolProp::PropsSI("d2Bvirial_dT2", "Dmolar", 1.0, "T", 300.0, "Nitrogen") == AS->d2Bvirial_dT2());
+    CHECK(CoolProp::PropsSI("d2Cvirial_dT2", "Dmolar", 1.0, "T", 300.0, "Nitrogen") == AS->d2Cvirial_dT2());
 }
 
 TEST_CASE("GaoB exact virials match multicomplex at delta=0", "[virial]") {
@@ -286,6 +296,13 @@ TEST_CASE("SAFT associating term evaluates at exactly delta=0", "[virial]") {
         CHECK(ds.dalphar_ddelta == Catch::Approx(d0.dalphar_ddelta).epsilon(1e-4));
         CHECK(ds.d2alphar_ddelta2 == Catch::Approx(d0.d2alphar_ddelta2).epsilon(1e-4));
     }
+    // The term has no d4alphar_ddelta2_dtau2: d2C/dT2 is an error, not NaN; the others still work.
+    CoolProp::HelmholtzEOSMixtureBackend AS(std::vector<std::string>{"Methanol"});
+    AS.get_components().at(0).EOS().alphar.SAFT = saft;
+    AS.update(CoolProp::DmolarT_INPUTS, 1e-10, 320.0);
+    CHECK(ValidNumber(AS.dCvirial_dT()));
+    CHECK(ValidNumber(AS.d2Bvirial_dT2()));
+    CHECK_THROWS_AS(AS.d2Cvirial_dT2(), CoolProp::NotImplementedError);
 }
 
 TEST_CASE("Cubic-backend virials are nonzero (CubicResidualHelmholtz override)", "[virial]") {

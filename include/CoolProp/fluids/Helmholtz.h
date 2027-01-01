@@ -1075,7 +1075,7 @@ class ResidualHelmholtzContainer : public BaseHelmholtzContainer
         }
         if (!SAFT.disabled) {
             // ResidualHelmholtzSAFTAssociating::all() does not fill d4alphar_ddelta2_dtau2, so its
-            // d2c2/dtau2 would silently read 0: say "not available" (d2Cvirial_dT2 gives NaN) instead.
+            // d2c2/dtau2 would silently read 0: say "not available" (d2Cvirial_dT2 then throws) instead.
             vc.d2c2_dtau2 = std::numeric_limits<double>::quiet_NaN();
         }
         return vc;

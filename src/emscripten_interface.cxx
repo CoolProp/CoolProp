@@ -155,6 +155,8 @@ EMSCRIPTEN_BINDINGS(coolprop_bindings) {
       .value("iCvirial", CoolProp::iCvirial)
       .value("idBvirial_dT", CoolProp::idBvirial_dT)
       .value("idCvirial_dT", CoolProp::idCvirial_dT)
+      .value("id2Bvirial_dT2", CoolProp::id2Bvirial_dT2)
+      .value("id2Cvirial_dT2", CoolProp::id2Cvirial_dT2)
       .value("iZ", CoolProp::iZ)
       .value("iPIP", CoolProp::iPIP)
       .value("ifraction_min", CoolProp::ifraction_min)
