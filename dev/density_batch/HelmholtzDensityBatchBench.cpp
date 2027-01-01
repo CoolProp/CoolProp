@@ -506,7 +506,10 @@ int check_pt() {
                 "%zu fell back to update()\n",
                 nfluid, npseudo, nstate, nbad, worst, nskip, nfall);
     std::printf("    update() against the polished root: worst %.1e, %zu off by more than 1e-6\n", worst_scalar, nscalar_off);
-    return (nbad != 0 || nfluid < 100) ? 1 : 0;
+    // Many skipped states or fallbacks would mean that update() was compared with itself
+    const bool empty = nfluid < 100 || nstate < 100000 || nskip * 20 > nstate || nfall * 100 > nstate || nscalar_off != 0;
+    if (empty) std::printf("    BAD: too few states were really compared\n");
+    return (nbad != 0 || empty) ? 1 : 0;
 }
 
 /// fast_evaluate against an update() loop with PT and DT inputs, phase imposed on both

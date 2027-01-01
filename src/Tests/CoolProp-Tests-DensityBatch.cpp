@@ -752,6 +752,103 @@ TEST_CASE("HEOS fast_evaluate with PT_INPUTS matches update() for every pure flu
     CHECK(nfallback < 200);  // of ~24000: otherwise it is update() that is being tested
 }
 
+TEST_CASE("HEOS fast_evaluate with PT_INPUTS does what update() does wherever the phase is imposed", "[density_batch][fast_evaluate]") {
+    // Inside the dome multiparameter equations have further roots with the slope and curvature of a gas or a liquid
+    std::size_t nok = 0, nfail = 0;
+    for (const std::string& fluid : strsplit(get_global_param_string("FluidsList"), ',')) {
+        std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", fluid)), ref(AbstractState::factory("HEOS", fluid));
+        const double Tc = AS->T_critical(), pc = AS->p_critical(), Tt = std::max(AS->Ttriple(), 0.45 * Tc);
+        std::mt19937 gen(3);
+        std::uniform_real_distribution<double> u(0, 1);
+        std::vector<double> p, T;
+        for (int i = 0; i < 40; ++i) {
+            T.push_back(Tt + u(gen) * (1.3 * Tc - Tt));
+            p.push_back(pc * std::pow(10.0, -4 + 5 * u(gen)));
+        }
+        for (const phases ph : {iphase_gas, iphase_liquid, iphase_supercritical, iphase_supercritical_gas, iphase_supercritical_liquid}) {
+            const BatchResult r = evaluate(*AS, p, T, {iDmolar}, PT_INPUTS, ph);
+            ref->specify_phase(ph);
+            for (std::size_t k = 0; k < p.size(); ++k) {
+                CAPTURE(fluid, static_cast<int>(ph), T[k], p[k], T[k] / Tc, p[k] / pc, r.out[k]);
+                bool ok = true;
+                try {
+                    ref->update(PT_INPUTS, p[k], T[k]);
+                } catch (const std::exception&) {
+                    ok = false;
+                }
+                CHECK((r.status[k] == fast_evaluate_ok) == ok);
+                CHECK(std::isfinite(r.out[k]) == ok);
+                if (ok) CHECK(std::abs(r.out[k] / ref->rhomolar() - 1) < 1e-7);
+                ++(ok ? nok : nfail);
+            }
+        }
+    }
+    CHECK(nok > 10000);
+    CHECK(nfail > 100);  // the cases this test is about do occur
+}
+
+TEST_CASE("HEOS fast_evaluate with PT_INPUTS never takes a short step for a root", "[density_batch][fast_evaluate]") {
+    std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", "Water")), ref(AbstractState::factory("HEOS", "Water"));
+    struct Point
+    {
+        double T, p;
+        phases phase;
+    };
+    // Each once gave a density far from p: the curvature of the non-analytic terms at the critical density, and a
+    // slope that vanishes at the spinodal
+    for (const Point& x : {Point{295.2680015, 440102876.8, iphase_supercritical}, Point{295.2680015, 440102876.8, iphase_supercritical_gas},
+                           Point{582.38639999998861, 17313216.624839507, iphase_gas}}) {
+        CAPTURE(x.T, x.p, static_cast<int>(x.phase));
+        const BatchResult r = evaluate(*AS, {x.p}, {x.T}, {iDmolar}, PT_INPUTS, x.phase);
+        if (r.status[0] != fast_evaluate_ok) continue;
+        ref->specify_phase(iphase_gas);  // homogeneous, whatever the density
+        ref->update(DmolarT_INPUTS, r.out[0], x.T);
+        CHECK(std::abs(ref->p() / x.p - 1) < 1e-7);
+    }
+}
+
+TEST_CASE("HEOS fast_evaluate with PT_INPUTS and no ancillary fails or falls back point by point", "[density_batch][fast_evaluate]") {
+    std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", "R134a"));
+    auto& anc = dynamic_cast<HelmholtzEOSMixtureBackend&>(*AS).get_components().at(0).ancillaries;
+    anc.rhoL = SaturationAncillaryFunction();
+    anc.rhoV = SaturationAncillaryFunction();
+    BatchResult r;
+    REQUIRE_NOTHROW(r = evaluate(*AS, {3e6, 3e6}, {300, 310}, {iDmolar}, PT_INPUTS, iphase_liquid));
+    CHECK(r.status == std::vector<int>(2, fast_evaluate_out_of_range));
+    REQUIRE_NOTHROW(r = evaluate(*AS, {1e5, 1e5}, {300, 310}, {iDmolar}, PT_INPUTS, iphase_gas));
+    CHECK(r.status == std::vector<int>(2, fast_evaluate_ok));
+}
+
+TEST_CASE("HEOS fast_evaluate: a saturation density is not in the dome", "[density_batch][fast_evaluate]") {
+    // One rounding on the way to the vapor fraction is enough to put it there, and cp, cv and w are then NaN
+    const std::vector<parameters> outputs = {iQ, iCpmolar};
+    std::size_t compared = 0;
+    for (const std::string& fluid : strsplit(get_global_param_string("FluidsList"), ',')) {
+        CAPTURE(fluid);
+        std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", fluid));
+        if (!dynamic_cast<HelmholtzEOSMixtureBackend&>(*AS).is_pure()) continue;
+        const double Tc = AS->T_critical(), Tt = std::max(AS->Ttriple(), 0.45 * Tc);
+        std::vector<double> rho, T;
+        for (int i = 1; i < 40; ++i) {
+            const double t = Tt + (0.98 * Tc - Tt) * i / 40;
+            AS->update(QT_INPUTS, 0, t);
+            rho.push_back(AS->saturated_liquid_keyed_output(iDmolar));
+            rho.push_back(AS->saturated_vapor_keyed_output(iDmolar));
+            T.insert(T.end(), 2, t);
+        }
+        for (const BatchResult& r : {evaluate(*AS, rho, T, outputs), evaluate_shuffled(*AS, rho, T, outputs)}) {
+            for (std::size_t k = 0; k < rho.size(); ++k) {
+                CAPTURE(T[k], rho[k]);
+                CHECK(r.status[k] == fast_evaluate_ok);
+                CHECK(r.out[2 * k] == -1);
+                CHECK(std::isfinite(r.out[2 * k + 1]));
+                ++compared;
+            }
+        }
+    }
+    CHECK(compared > 15000);
+}
+
 TEST_CASE("HEOS fast_evaluate with PT_INPUTS: batch sizes, bad points and state", "[density_batch][fast_evaluate]") {
     std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", "Water")), ref(AbstractState::factory("HEOS", "Water"));
     const double nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();

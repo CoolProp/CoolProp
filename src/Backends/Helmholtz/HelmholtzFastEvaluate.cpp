@@ -273,7 +273,7 @@ struct HelmholtzEOSMixtureBackend::FastEvaluate
             for (std::size_t j = c0; j < c1; ++j) {
                 if (!add(j)) continue;
                 if (!sat || from_pressure) continue;
-                const double rho = delta[n - 1] * rhor;
+                const double rho = c.val1[j] * to_molar;  // not delta*rhor: one rounding would move a saturation density into the dome
                 const double q = (1 / rho - 1 / sat->rhomolarL) / (1 / sat->rhomolarV - 1 / sat->rhomolarL);
                 if (std::isnan(q)) {
                     --n;
@@ -316,7 +316,7 @@ struct HelmholtzEOSMixtureBackend::FastEvaluate
             }
             if (!add(j)) continue;
             if (sat && !from_pressure) {
-                const double rho = delta[n - 1] * rhor;
+                const double rho = c.val1[j] * to_molar;  // not delta*rhor: one rounding would move a saturation density into the dome
                 const double q = (1 / rho - 1 / sat->rhomolarL) / (1 / sat->rhomolarV - 1 / sat->rhomolarL);
                 if (!(q <= 0 || q >= 1)) {  // in the dome, or NaN: on its own below
                     --n;
@@ -396,7 +396,8 @@ struct HelmholtzEOSMixtureBackend::FastEvaluate
         write();
         if (from_pressure && !second_order) return;
         for (std::size_t i = 0; i < n; ++i) {
-            if (Q[i] < 0 && !std::isfinite(a[1][i])) fail(k[i], fast_evaluate_out_of_range);  // the EOS overflowed: no pressure
+            if (Q[i] < 0 && !std::isfinite(delta[i] * rhor * R * T[i] * (1 + delta[i] * a[1][i])))
+                fail(k[i], fast_evaluate_out_of_range);  // the EOS overflowed: no pressure
         }
     }
 
@@ -496,17 +497,31 @@ struct HelmholtzEOSMixtureBackend::FastEvaluate
 
     // ------------------------------------------------------------------ density from pressure (pure fluids)
 
-    /// Seeds: `delta` holds the pressures.  d[i] may come out useless (NaN); the iteration does not rely on it.
-    void seed(Work& d, const Work& target) const {
-        const double Tc = H.T_critical(), pc = H.p_critical();
+    /// Seeds for the points where the imposed phase belongs; `delta` holds the pressures.  limit[i] is the least (liquid)
+    /// or greatest density accepted there.  The seed is NaN where the phase does not belong, or nothing is known.
+    void seed(Work& d, Work& limit, const Work& target) const {
+        const double Tc = H.T_critical(), pc = H.p_critical(), inf = std::numeric_limits<double>::infinity();
+        const SaturationTable& S = H.saturation_table();
+        const auto interpolate = [&](const auto& rho, double Ti) {
+            const double x = std::min(std::sqrt(std::max(0.0, 1 - Ti / Tc)) * S.per_unit, S.intervals - 1e-9);
+            const auto j = static_cast<std::size_t>(x);
+            return (rho[j] + (x - static_cast<double>(j)) * (rho[j + 1] - rho[j])) / rhor;
+        };
+        // How far past the (approximate) saturation density a root is still taken.  A supercritical liquid, above the
+        // critical pressure, is never near it, and update() looks for one only from there up.
+        const double margin = phase == iphase_supercritical_liquid ? 0.0 : 0.05;
         if (phase == iphase_liquid || phase == iphase_supercritical_liquid) {
-            const LiquidSeeds& L = H.liquid_seeds();
             for (std::size_t i = 0; i < n; ++i) {
-                const double x = std::min(std::sqrt(std::max(0.0, 1 - T[i] / Tc)) * L.per_unit, L.intervals - 1e-9);
-                const auto j = static_cast<std::size_t>(x);
-                d[i] = (L.rho[j] + (x - static_cast<double>(j)) * (L.rho[j + 1] - L.rho[j])) / rhor;
+                d[i] = T[i] < Tc ? interpolate(S.rhoL, T[i]) : NaN;
+                limit[i] = (1 - margin) * d[i];
             }
             return;
+        }
+        for (std::size_t i = 0; i < n; ++i) {
+            if (T[i] >= Tc)
+                limit[i] = inf;
+            else
+                limit[i] = phase == iphase_gas ? (1 + margin) * interpolate(S.rhoV, T[i]) : NaN;
         }
         // Largest root of the SRK cubic in Z by Newton from 1+B, which lies above it: monotone, no branches
         const double omega = H.acentric_factor(), m = 0.480 + omega * (1.574 - 0.176 * omega);
@@ -521,17 +536,18 @@ struct HelmholtzEOSMixtureBackend::FastEvaluate
     }
 
     /// Replace the pressures in `delta` by reduced densities in the imposed phase, dropping the points without one.
-    /// Halley steps on all unconverged points together; those that do not reach a root with the slope and curvature
-    /// of the phase (the test of solver_rho_Tp) are left to update().
+    /// Halley steps on all unconverged points together.  Left to update() are the points where the phase does not belong
+    /// (equations of state have further roots inside the dome, and which one update() finds depends on its path) and
+    /// those that do not reach a root with the slope and curvature of the phase, the test of solver_rho_Tp.
     void solve_density() {
         if (n == 0) return;
         const bool liquid = phase == iphase_liquid || phase == iphase_supercritical_liquid, gas = phase == iphase_gas;
         const double Tc = H.T_critical(), pc = H.p_critical();
-        Work root, d, y, t;                    // NOLINT(cppcoreguidelines-pro-type-member-init): filled up to n
+        Work root, d, y, t, limit;             // NOLINT(cppcoreguidelines-pro-type-member-init): filled up to n
         std::array<std::size_t, chunk> entry;  // NOLINT(cppcoreguidelines-pro-type-member-init): filled up to n
         for (std::size_t i = 0; i < n; ++i)
             y[i] = delta[i] / (R * T[i] * rhor);
-        seed(d, y);
+        seed(d, limit, y);
         std::size_t m = 0;  // points still iterating, packed at the front of d, y, t and entry
         const auto keep = [&](std::size_t from, double di, std::size_t e) {
             d[m] = di;
@@ -544,7 +560,7 @@ struct HelmholtzEOSMixtureBackend::FastEvaluate
             t[i] = tau[i];
             // update() returns the critical density itself this close to the critical point
             const bool critical = std::abs(T[i] / Tc - 1) < 2e-10 && std::abs(delta[i] / pc - 1) < 2e-10;
-            if (!critical && is_positive_normal(d[i]) && is_positive_normal(y[i])) keep(i, d[i], i);
+            if (!critical && !std::isnan(limit[i]) && is_positive_normal(d[i]) && is_positive_normal(y[i])) keep(i, d[i], i);
         }
         constexpr int max_passes = 15;
         for (int pass = 0; m > 0 && pass < max_passes; ++pass) {
@@ -558,17 +574,21 @@ struct HelmholtzEOSMixtureBackend::FastEvaluate
                 double step = 0;
                 bool third_order = f1 > 0;
                 if (third_order) {
-                    const double den = f1 * f1 - 0.5 * f * f2;
+                    const double den = f1 * f1 - 0.5 * f * f2, newton = -f / f1;
                     step = -f * f1 / den;
-                    if (!(den > 0) || !(std::abs(step) < 0.3 * di)) {  // too far for that: a limited Newton step
-                        step = std::max(-0.3 * di, std::min(0.3 * di, -f / f1));
+                    // Too far for that: a limited Newton step.  A Halley step much shorter than Newton's comes from a
+                    // vanishing slope or a huge curvature, not from a root nearby.
+                    if (!(den > 0) || !(std::abs(step) < 0.3 * di) || !(std::abs(newton) <= 2 * std::abs(step))) {
+                        step = std::max(-0.3 * di, std::min(0.3 * di, newton));
                         third_order = false;
                     }
                 } else {
                     step = (liquid ? 0.1 : -0.2) * di;  // inside the spinodal: toward the imposed phase
                 }
                 if (third_order && std::abs(step) < 1e-6 * di) {  // what is left after the step is below rounding
-                    if (!(liquid && !(f2 > 0)) && !(gas && !(f2 < 0))) root[entry[i]] = di + step;
+                    const double r = di + step;
+                    const bool side = liquid ? r >= limit[entry[i]] : r <= limit[entry[i]];
+                    if (side && !(liquid && !(f2 > 0)) && !(gas && !(f2 < 0))) root[entry[i]] = r;
                 } else if (std::isfinite(step)) {
                     keep(i, di + step, entry[i]);
                 }
@@ -625,24 +645,32 @@ struct HelmholtzEOSMixtureBackend::FastEvaluate
     }
 };
 
-const HelmholtzEOSMixtureBackend::LiquidSeeds& HelmholtzEOSMixtureBackend::liquid_seeds() {
+const HelmholtzEOSMixtureBackend::SaturationTable& HelmholtzEOSMixtureBackend::saturation_table() {
     const double Tc = T_critical(), Tt = Ttriple(), rhoc = rhomolar_critical();
-    // Only a seed, so a change of the EOS that leaves these three alone may keep the old table
-    if (!liquid_seed_table || liquid_seed_table->Tc != Tc || liquid_seed_table->Ttriple != Tt || liquid_seed_table->rhoc != rhoc) {
-        auto L = std::make_unique<LiquidSeeds>();
+    // Seeds and a coarse check of the side, so a change of the EOS that leaves these three alone may keep the old table
+    if (!saturation_densities || saturation_densities->Tc != Tc || saturation_densities->Ttriple != Tt || saturation_densities->rhoc != rhoc) {
+        auto L = std::make_unique<SaturationTable>();
         L->Tc = Tc;
         L->Ttriple = Tt;
         L->rhoc = rhoc;
         // Uniform in sqrt(1-T/Tc), which takes most of the curvature out near the critical point
         const double xmax = std::sqrt(std::max(1e-6, 1 - Tt / Tc));
-        L->per_unit = LiquidSeeds::intervals / xmax;
-        for (std::size_t i = 0; i < L->rho.size(); ++i) {
-            const double x = static_cast<double>(i) / L->per_unit;
-            L->rho[i] = components[0].ancillaries.rhoL.evaluate(Tc * (1 - std::max(x * x, 1e-9)));
-        }
-        liquid_seed_table = std::move(L);
+        L->per_unit = SaturationTable::intervals / xmax;
+        const auto fill = [&](auto& rho, auto& ancillary) {
+            try {
+                for (std::size_t i = 0; i < rho.size(); ++i) {
+                    const double x = static_cast<double>(i) / L->per_unit;
+                    rho[i] = ancillary.evaluate(Tc * (1 - std::max(x * x, 1e-9)));
+                }
+            } catch (const std::exception&) {  // no ancillary: every point that needs it is left to update()
+                rho.fill(std::numeric_limits<double>::quiet_NaN());
+            }
+        };
+        fill(L->rhoL, components[0].ancillaries.rhoL);
+        fill(L->rhoV, components[0].ancillaries.rhoV);
+        saturation_densities = std::move(L);
     }
-    return *liquid_seed_table;
+    return *saturation_densities;
 }
 
 void HelmholtzEOSMixtureBackend::fast_evaluate(CoolProp::input_pairs input_pair, const double* val1, const double* val2, std::size_t N_inputs,

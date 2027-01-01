@@ -115,17 +115,17 @@ class HelmholtzEOSMixtureBackend : public AbstractState
     struct FastEvaluate;                                           ///< One call of fast_evaluate()
     std::size_t fast_evaluate_fallback_count = 0;                  ///< Points fast_evaluate() left to update(PT_INPUTS)
 
-    /// Saturated-liquid density from the ancillary, tabulated against sqrt(1-T/Tc): the seed of fast_evaluate() for
-    /// the density of a liquid
-    struct LiquidSeeds
+    /// Saturation densities from the ancillaries, tabulated against sqrt(1-T/Tc): for the PT_INPUTS of fast_evaluate(),
+    /// the seeds of liquids and a check that a root is on the side of its phase.  NaN without an ancillary.
+    struct SaturationTable
     {
         static constexpr int intervals = 256;
         double Tc = 0, Ttriple = 0, rhoc = 0;
         double per_unit = 0;  ///< intervals per unit of sqrt(1-T/Tc)
-        std::array<double, intervals + 1> rho{};
+        std::array<double, intervals + 1> rhoL{}, rhoV{};
     };
-    std::unique_ptr<LiquidSeeds> liquid_seed_table;
-    const LiquidSeeds& liquid_seeds();
+    std::unique_ptr<SaturationTable> saturation_densities;
+    const SaturationTable& saturation_table();
 
     std::vector<CoolPropFluid> components;  ///< The components that are in use
     bool is_pure_or_pseudopure;             ///< A flag for whether the substance is a pure or pseudo-pure fluid (true) or a mixture (false)
@@ -436,8 +436,9 @@ class HelmholtzEOSMixtureBackend : public AbstractState
      * isotherm where there are isotherms.
      *
      * PT_INPUTS: pure and pseudo-pure fluids only, and a homogeneous phase must be imposed (ValueError otherwise).
-     * The density is the root update() finds with that phase imposed; a point that the batch solver cannot place
-     * in the phase is solved by update() on a copy of this instance.  p is returned as given.
+     * The density is the root update() finds with that phase imposed.  Points where the phase does not belong, such
+     * as a liquid above the critical temperature or well below its saturation pressure, are left to update() on a
+     * copy of this instance, one at a time: right, but slow.  p is returned as given.
      *
      * Mixtures: a homogeneous phase must be imposed (ValueError otherwise), because there is no
      * stability test here: points inside the phase envelope get the metastable or unstable

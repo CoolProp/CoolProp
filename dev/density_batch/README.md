@@ -24,11 +24,11 @@ fluids at 1.1 Tc; mixtures with the phase imposed for both.
 - Water's pressure kernel alone on Zen 5: 473 ns scalar, 61 ns merged terms with SSE2, 34 ns AVX2, 17 ns AVX-512.
 - `Main check`: every fluid within 1e-11 of the scalar code on SSE2, AVX2, AVX-512 and NEON.
 
-## A temperature per state (prototype, kernel only)
+## A temperature per state (kernel only)
 
 `Main mixed` times `mixed_delta_derivatives` with every state at its own random temperature (0.8 to 3 Tc), and
 `Main checkmixed` compares it with `all()`. Pressure, ns per state in batches of 16, against the scalar
-`calc_pressure_nocache`; same machines and build as above. No phase lookup, and not wired into `fast_evaluate`.
+`calc_pressure_nocache`; same machines and build as above. No phase lookup or other overhead of `fast_evaluate`.
 
 | | Zen 5, AVX-512 | Sapphire Rapids, AVX-512 | Zen 3, AVX2 | Graviton4, NEON |
 |---|---|---|---|---|
@@ -40,12 +40,15 @@ fluids at 1.1 Tc; mixtures with the phase imposed for both.
 A block costs the same however full it is (16 states with AVX-512, 8 otherwise), so one state alone runs at 0.2x to
 1.1x the scalar speed; batching pays from 2 or 3 states on x86 and from 3 to 5 on Graviton4 (water: 1 to 3).
 
-## Densities from pressure and temperature (prototype)
+## Densities from pressure and temperature
 
-`PTBatchPrototype.h` solves for the density of many (p, T) of a pure fluid in one imposed phase, each at its own
-temperature, by Halley steps on all unconverged states together (2.0 to 3.1 evaluations per state here). `Main checkpt`
-compares it with polished roots for the 131 pure fluids, `Main pt` times it. ns per state, batches of 60, density only,
-against `update(PT_INPUTS)` with the same imposed phase; same machines and build as above.
+With `PT_INPUTS`, `fast_evaluate` takes Halley steps on all unconverged states together, each at its own temperature.
+`Main checkpt` compares the densities with polished roots for the 131 pure fluids, and `Main pt` times `fast_evaluate`
+with PT and DT inputs against `update()`.
+
+The table is from the prototype at commit f7b38eb4e, the same iteration outside `fast_evaluate` and without its check
+that a root is on the side of its phase: ns per state, batches of 60, density only, against `update(PT_INPUTS)` with the
+same imposed phase; same machines and build as above.
 
 | Scattered temperatures | Zen 5, AVX-512 | Sapphire Rapids, AVX-512 | Zen 3, AVX2 | Graviton4, NEON |
 |---|---|---|---|---|
