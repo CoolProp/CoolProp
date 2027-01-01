@@ -988,7 +988,8 @@ class AbstractState
      * evaluation without the per-call overhead of update()/keyed_output().
      *
      * Backends opt in; the default impl here throws NotImplementedError.
-     * Currently overridden by: TabularBackend (Bicubic, TTSE) and IF97Backend.
+     * Currently overridden by: TabularBackend (Bicubic, TTSE), IF97Backend, SVDSBTLBackend, and
+     * HEOS for pure fluids with density-temperature inputs.
      *
      * Output layout: out_buffer[k * N_outputs + o] is output index o at point k.
      *

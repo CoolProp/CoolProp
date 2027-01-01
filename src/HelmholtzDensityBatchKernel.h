@@ -75,6 +75,22 @@ void exp_array(double* x, std::size_t n) {
     }
 }
 
+/// Elementwise ln of an array of any length
+void log_array(const double* x, std::size_t n, double* out) {
+    std::size_t i = 0;
+    for (; i + W <= n; i += W) {
+        store(out + i, vlog(load(x + i)));
+    }
+    if (i < n) {
+        double tmp[W];
+        for (std::size_t j = 0; j < W; ++j) {
+            tmp[j] = x[std::min(i + j, n - 1)];
+        }
+        store(tmp, vlog(load(tmp)));
+        std::memcpy(out + i, tmp, (n - i) * sizeof(double));
+    }
+}
+
 /// Non-analytic (critical-region) terms: n*delta*Delta^b*exp(-C x^2 - D (tau-1)^2), x = delta-1,
 /// Delta = theta^2 + B|x|^(2a), theta = (1-tau) + A|x|^(1/beta).  Adds UNSCALED derivatives to F
 /// (F[q][u], same q order as the coefficients).  Terms sharing (A,B,a,beta) share Delta, and

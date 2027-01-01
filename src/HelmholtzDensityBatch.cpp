@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -108,7 +109,45 @@ HelmholtzDensityBatch::ISA HelmholtzDensityBatch::best_isa() {
 
 HelmholtzDensityBatch::HelmholtzDensityBatch(const ResidualHelmholtzContainer& alphar) : HelmholtzDensityBatch(alphar, best_isa()) {}
 
-std::size_t HelmholtzDensityBatch::column_of(double exponent, std::vector<double>& reals) const {
+namespace {
+std::array<bool, 6> u_flags(const ResidualHelmholtzGeneralizedExponential& G) {
+    return {G.delta_li_in_u, G.tau_mi_in_u, G.eta1_in_u, G.eta2_in_u, G.beta1_in_u, G.beta2_in_u};
+}
+}  // namespace
+
+bool HelmholtzDensityBatch::supported(const ResidualHelmholtzContainer& alphar) {
+    if (!isa_available(ISA::baseline)) return false;
+    if (!alphar.SAFT.disabled || alphar.cubic.enabled || alphar.XiangDeiters.enabled || alphar.GaoB.enabled) return false;
+    // Bound on the table size: 0..40 by multiplication, plus every other distinct d and l
+    std::vector<double> reals;
+    for (const auto& el : alphar.GenExp.elements) {
+        for (const double x : {static_cast<double>(el.d), static_cast<double>(el.l_double)}) {
+            if (std::isfinite(x)) column_of(x, reals);
+        }
+    }
+    return static_cast<std::size_t>(max_tabulated_int_power) + 1 + reals.size() <= HelmholtzDensityBatch_max_columns;
+}
+
+bool HelmholtzDensityBatch::matches(const ResidualHelmholtzContainer& alphar) const {
+    using E = ResidualHelmholtzGeneralizedExponentialElement;
+    if (!alphar.SAFT.disabled || alphar.cubic.enabled || alphar.XiangDeiters.enabled || alphar.GaoB.enabled) return false;
+    const auto& el = alphar.GenExp.elements;
+    const auto& na = alphar.NonAnalytic.elements;
+    if (el.size() != source_elements.size() || na.size() != source_na.size() || u_flags(alphar.GenExp) != source_flags) return false;
+    // Bitwise, so that a NaN coefficient equals itself.  The leading doubles have no padding between them.
+    static_assert(offsetof(E, l_int) == 15 * sizeof(CoolPropDbl), "ResidualHelmholtzGeneralizedExponentialElement must start with 15 coefficients");
+    static_assert(sizeof(ResidualHelmholtzNonAnalyticElement) == 8 * sizeof(CoolPropDbl),
+                  "ResidualHelmholtzNonAnalyticElement must be 8 coefficients");
+    for (std::size_t i = 0; i < el.size(); ++i) {
+        if (std::memcmp(&el[i], &source_elements[i], offsetof(E, l_int)) != 0 || el[i].l_int != source_elements[i].l_int
+            || el[i].l_is_int != source_elements[i].l_is_int) {
+            return false;
+        }
+    }
+    return na.empty() || std::memcmp(na.data(), source_na.data(), na.size() * sizeof(na[0])) == 0;
+}
+
+std::size_t HelmholtzDensityBatch::column_of(double exponent, std::vector<double>& reals) {
     if (exponent >= 0 && exponent <= max_tabulated_int_power && exponent == std::floor(exponent)) {
         return static_cast<std::size_t>(exponent);
     }
@@ -123,10 +162,13 @@ HelmholtzDensityBatch::HelmholtzDensityBatch(const ResidualHelmholtzContainer& a
     if (!isa_available(isa)) {
         throw NotImplementedError("HelmholtzDensityBatch: instruction set not available on this CPU or in this build");
     }
-    if (!alphar.SAFT.disabled || alphar.cubic.enabled || alphar.XiangDeiters.enabled || alphar.GaoB.enabled) {
-        throw NotImplementedError("HelmholtzDensityBatch supports generalized-exponential and non-analytic terms only");
+    if (!supported(alphar)) {
+        throw NotImplementedError("HelmholtzDensityBatch: this EOS has terms the batch does not support");
     }
     const ResidualHelmholtzGeneralizedExponential& G = alphar.GenExp;
+    source_elements = G.elements;
+    source_na = alphar.NonAnalytic.elements;
+    source_flags = u_flags(G);
 
     struct Slot
     {
@@ -307,6 +349,16 @@ void evaluate(HelmholtzDensityBatch::ISA isa, const HelmholtzDensityBatch& P, co
 #endif
 }
 }  // namespace
+
+void HelmholtzDensityBatch::log(const double* x, std::size_t N, double* out) const {
+#if defined(BATCH_X86)
+    if (isa == ISA::avx512) return batch_avx512::log_array(x, N, out);
+    if (isa == ISA::avx2) return batch_avx2::log_array(x, N, out);
+#endif
+#if defined(BATCH_HAVE_KERNEL)
+    batch_baseline::log_array(x, N, out);
+#endif
+}
 
 void HelmholtzDensityBatch::delta_derivatives(const double* delta, std::size_t N, int kmax, const std::array<double*, 5>& out) const {
     if (!tau_set) throw ValueError("HelmholtzDensityBatch: call set_tau first");

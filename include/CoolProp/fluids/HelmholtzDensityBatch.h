@@ -9,7 +9,7 @@
 
 namespace CoolProp {
 
-/** PROTOTYPE: residual Helmholtz energy of one pure fluid at one tau and many deltas.
+/** Residual Helmholtz energy of one pure fluid at one tau and many deltas.
  *
  * Two things make this faster than calling all()/all_deltaonly() per density:
  *
@@ -19,8 +19,8 @@ namespace CoolProp {
  *  2. The remaining work is done on SIMD vectors of densities, in a kernel compiled for several
  *     instruction sets and picked at run time.
  *
- * The object is a snapshot of the container: rebuild it if the EOS changes.  set_tau() and the
- * evaluations mutate/read internal tables, so use one object per thread.
+ * The object is a snapshot of the container: matches() says whether it is still current.  set_tau()
+ * writes internal tables that the evaluations read, so use one object per thread.
  */
 class HelmholtzDensityBatch
 {
@@ -37,10 +37,17 @@ class HelmholtzDensityBatch
     /// Whether a given instruction set can be used here
     static bool isa_available(ISA isa);
 
-    /// Throws NotImplementedError if the EOS has SAFT, cubic, Xiang-Deiters or GaoB terms, or the
-    /// compiler has no vector extensions (MSVC).
+    /// Whether the constructor accepts this EOS: false if it has SAFT, cubic, Xiang-Deiters or GaoB
+    /// terms or too many distinct powers of delta, and always false if the compiler has no vector
+    /// extensions (MSVC).
+    static bool supported(const ResidualHelmholtzContainer& alphar);
+
+    /// Throws NotImplementedError if !supported(alphar)
     explicit HelmholtzDensityBatch(const ResidualHelmholtzContainer& alphar);
     HelmholtzDensityBatch(const ResidualHelmholtzContainer& alphar, ISA isa);
+
+    /// True if `alphar` still holds exactly the terms this object was built from
+    bool matches(const ResidualHelmholtzContainer& alphar) const;
 
     /// Collapse the terms at this tau.  @param second_order also prepare the tau derivatives
     void set_tau(double tau, bool second_order);
@@ -51,6 +58,9 @@ class HelmholtzDensityBatch
     /// All derivatives to second order, in the order a00, a10, a20, a01, a11, a02 (delta index first).
     /// Requires set_tau(tau, true).
     void second_order(const double* delta, std::size_t N, const std::array<double*, 6>& out) const;
+
+    /// out[i] = ln(x[i]) for positive normal x
+    void log(const double* x, std::size_t N, double* out) const;
 
     std::size_t group_count() const {
         return groups.size();
@@ -103,7 +113,11 @@ class HelmholtzDensityBatch
     ISA isa;
     bool tau_set = false, second_order_set = false;
     std::vector<double> tau_work;
-    std::size_t column_of(double exponent, std::vector<double>& reals) const;
+    // What the tables were built from, for matches()
+    std::vector<ResidualHelmholtzGeneralizedExponentialElement> source_elements;
+    std::vector<ResidualHelmholtzNonAnalyticElement> source_na;
+    std::array<bool, 6> source_flags{};
+    static std::size_t column_of(double exponent, std::vector<double>& reals);
 };
 
 }  // namespace CoolProp

@@ -89,6 +89,11 @@ class GERGMixtureBackend : public HelmholtzEOSMixtureBackend
     /// binds to the base implementation regardless of the dynamic type and a
     /// post_update override here would never run.
     void update(CoolProp::input_pairs input_pair, double value1, double value2) override;
+    /// HEOS's batch path would skip the range checks that update() makes
+    void fast_evaluate(CoolProp::input_pairs, const double*, const double*, std::size_t, const CoolProp::parameters*, std::size_t, double*,
+                       std::size_t, int*, std::size_t, CoolProp::phases = CoolProp::iphase_not_imposed) override {
+        throw NotImplementedError("fast_evaluate is not implemented for this backend");
+    }
 
     /// Same guard as `update` above, on the SEPARATE virtual entry point a
     /// caller reaches by supplying an explicit `GuessesStructure`

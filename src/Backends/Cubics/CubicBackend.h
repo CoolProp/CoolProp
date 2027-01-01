@@ -61,6 +61,12 @@ class AbstractCubicBackend : public HelmholtzEOSMixtureBackend
      *       Newton solvers often diverge.
      */
 
+    /// HEOS's batch path would read the HEOS components, which the cubics do not fill
+    void fast_evaluate(CoolProp::input_pairs, const double*, const double*, std::size_t, const CoolProp::parameters*, std::size_t, double*,
+                       std::size_t, int*, std::size_t, CoolProp::phases = CoolProp::iphase_not_imposed) override {
+        throw NotImplementedError("fast_evaluate is not implemented for this backend");
+    }
+
     /// Set the alpha function based on the alpha function defined in the components vector;
     void set_alpha_from_components();
 

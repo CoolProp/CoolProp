@@ -10,7 +10,9 @@
 #include "CoolProp/fluids/PhaseEnvelope.h"
 #include "CoolProp/DataStructures.h"
 #include "CoolProp/Configuration.h"
+#include "CoolProp/fluids/HelmholtzDensityBatch.h"
 
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -104,6 +106,9 @@ class HelmholtzEOSMixtureBackend : public AbstractState
             linked_states.push_back(transient_pure_state);
         }
     };
+
+    /// Tables for fast_evaluate(), built on first use and rebuilt when they no longer match the EOS
+    std::unique_ptr<HelmholtzDensityBatch> density_batch;
 
     std::vector<CoolPropFluid> components;  ///< The components that are in use
     bool is_pure_or_pseudopure;             ///< A flag for whether the substance is a pure or pseudo-pure fluid (true) or a mixture (false)
@@ -402,6 +407,27 @@ class HelmholtzEOSMixtureBackend : public AbstractState
                 throw ValueError(format("I don't know what to do with this fluid constant: %s", get_parameter_information(param, "short").c_str()));
         }
     }
+
+    /** Batch evaluation of a pure or pseudo-pure fluid at (density, temperature) points; see
+     * AbstractState::fast_evaluate for the contract.
+     *
+     * Inputs: DmolarT_INPUTS or DmassT_INPUTS.  Outputs: T, p, density, h, s, u, g, a, cp, cv (molar
+     * and mass), speed of sound and Q.
+     *
+     * Consecutive points with the same temperature share the temperature-dependent work and go
+     * through the SIMD kernel together, so order the points by isotherm.
+     *
+     * Phase: as update() with the same inputs.  Inside the dome the lever-rule properties are
+     * returned, and cp, cv and speed of sound are NaN with status ok.  Single-phase points return
+     * Q = -1.  With a single phase imposed, by `imposed_phase` or else specify_phase(), every point is
+     * evaluated as homogeneous.  Below the critical temperature without a superancillary (pseudo-pure
+     * fluids) and without an imposed phase, the status is fast_evaluate_unsupported_input.
+     *
+     * The first call, and the first after the EOS changes, allocates; the others do not.  One
+     * instance must not be used from several threads at once. */
+    void fast_evaluate(CoolProp::input_pairs input_pair, const double* val1, const double* val2, std::size_t N_inputs,
+                       const CoolProp::parameters* outputs, std::size_t N_outputs, double* out_buffer, std::size_t out_buffer_size, int* status_flags,
+                       std::size_t status_flags_size, CoolProp::phases imposed_phase = CoolProp::iphase_not_imposed) override;
 
     const std::vector<CoolPropFluid>& get_components() const {
         return components;

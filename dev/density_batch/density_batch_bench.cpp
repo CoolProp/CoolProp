@@ -234,6 +234,44 @@ int main(int argc, char** argv) {
                   Nmax),
                 t_all);
         }
+        // End to end through AbstractState, phase detected by both, on an isotherm at 1.1*Tc and one that crosses the dome
+        H.unspecify_phase();
+        const std::vector<parameters> ponly = {iP}, props = {iP, iHmolar, iSmolar, iCpmolar, ispeed_sound};
+        std::printf("-- AbstractState, best ISA (%s)\n", name(Batch::best_isa()));
+        for (const double t : {1.1, 0.9}) {
+            const std::vector<double> Tv(Nmax, t * Tr);
+            for (const auto* outs : {&ponly, &props}) {
+                if (t < 1 && outs == &props) continue;  // cp and w are undefined in the dome
+                const double t_loop = best_ns(
+                  [&] {
+                      double s = 0;
+                      for (std::size_t i = 0; i < Nmax; ++i) {
+                          AS->update(DmolarT_INPUTS, rho[i], Tv[i]);
+                          for (const auto k : *outs)
+                              s += AS->keyed_output(k);
+                      }
+                      g_sink = g_sink + s;
+                  },
+                  Nmax);
+                char buf[64];
+                std::snprintf(buf, sizeof buf, "update loop, %zu out, T=%.1fTc", outs->size(), t);
+                row(buf, t_loop, t_loop);
+                std::vector<double> out(Nmax * outs->size());
+                std::vector<int> st(Nmax);
+                for (std::size_t N : {std::size_t{1}, std::size_t{8}, std::size_t{60}, Nmax}) {
+                    std::snprintf(buf, sizeof buf, "fast_evaluate, N=%zu", N);
+                    row(buf,
+                        best_ns(
+                          [&] {
+                              AS->fast_evaluate(DmolarT_INPUTS, rho.data(), Tv.data(), N, outs->data(), outs->size(), out.data(), out.size(),
+                                                st.data(), N);
+                              g_sink = g_sink + out[0];
+                          },
+                          static_cast<double>(N)),
+                        t_loop);
+                }
+            }
+        }
     }
     return 0;
 }

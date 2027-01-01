@@ -148,11 +148,14 @@ cdef class AbstractState:
         :cpapi:`CoolProp::AbstractState::fast_evaluate`.
 
         This is a zero-allocation fast path supported on tabular backends
-        (BICUBIC, TTSE) and the IF97 backend. All buffers are caller-allocated
+        (BICUBIC, TTSE), the IF97 backend, and the HEOS backend for pure
+        fluids. For HEOS, order the points by isotherm: consecutive points
+        with the same temperature are evaluated together. All buffers are caller-allocated
         and validated for shape before the call:
 
         :param input_pair: One of ``HmolarP_INPUTS``, ``PT_INPUTS`` (tabular)
-            or ``PT_INPUTS``/``HmolarP_INPUTS``/``HmassP_INPUTS`` (IF97).
+            or ``PT_INPUTS``/``HmolarP_INPUTS``/``HmassP_INPUTS`` (IF97)
+            or ``DmolarT_INPUTS``/``DmassT_INPUTS`` (HEOS).
         :param val1: 1D contiguous array of first inputs, length ``N_inputs``.
         :param val2: 1D contiguous array of second inputs, length ``N_inputs``.
         :param outputs: 1D int32 array of CoolProp output keys (e.g.

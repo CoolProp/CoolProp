@@ -1,0 +1,324 @@
+// HelmholtzDensityBatch (SIMD residual Helmholtz energy over densities) and the HEOS fast_evaluate
+// built on it.  update() and all() are the reference throughout.
+#include "CoolProp/detail/tools.h"
+
+#if defined(ENABLE_CATCH)
+
+#    include "Backends/Helmholtz/HelmholtzEOSMixtureBackend.h"
+#    include "CoolProp/AbstractState.h"
+#    include "CoolProp/CoolProp.h"
+#    include "CoolProp/Exceptions.h"
+#    include "CoolProp/fluids/HelmholtzDensityBatch.h"
+
+#    include <catch2/catch_all.hpp>
+
+#    include <algorithm>
+#    include <array>
+#    include <cmath>
+#    include <limits>
+#    include <memory>
+#    include <string>
+#    include <vector>
+
+using namespace CoolProp;
+
+namespace {
+
+const std::vector<parameters> all_outputs = {iT,      iP,       iDmolar, iDmass,      iQ,     iHmolar,         iHmass,         iSmolar,
+                                             iSmass,  iUmolar,  iUmass,  iGmolar,     iGmass, iHelmholtzmolar, iHelmholtzmass, iCvmolar,
+                                             iCvmass, iCpmolar, iCpmass, ispeed_sound};
+const std::vector<parameters> homogeneous_only = {iCvmolar, iCvmass, iCpmolar, iCpmass, ispeed_sound};
+
+bool contains(const std::vector<parameters>& v, parameters key) {
+    return std::find(v.begin(), v.end(), key) != v.end();
+}
+
+struct BatchResult
+{
+    std::vector<double> out;
+    std::vector<int> status;
+};
+BatchResult evaluate(AbstractState& AS, const std::vector<double>& rho, const std::vector<double>& T,
+                     const std::vector<parameters>& outputs = all_outputs, input_pairs pair = DmolarT_INPUTS, phases phase = iphase_not_imposed) {
+    BatchResult r{std::vector<double>(rho.size() * outputs.size(), 12345.0), std::vector<int>(rho.size(), -1)};
+    AS.fast_evaluate(pair, rho.data(), T.data(), rho.size(), outputs.data(), outputs.size(), r.out.data(), r.out.size(), r.status.data(),
+                     r.status.size(), phase);
+    return r;
+}
+
+/// Size of the terms a property is summed from: the rounding of any evaluation scales with this,
+/// not with the (possibly cancelled, or reference-state dependent) value
+double natural_scale(AbstractState& ref, parameters key) {
+    const double RT = ref.gas_constant() * ref.T(), M = ref.molar_mass();
+    switch (key) {
+        case iP:
+            if (ref.phase() == iphase_twophase) return 0;  // psat, straight from the superancillary
+            return ref.rhomolar() * RT * (1 + std::abs(ref.delta() * ref.dalphar_dDelta()));
+        case iHmolar:
+        case iUmolar:
+        case iGmolar:
+        case iHelmholtzmolar:
+            return 30 * RT;
+        case iHmass:
+        case iUmass:
+        case iGmass:
+        case iHelmholtzmass:
+            return 30 * RT / M;
+        case iSmolar:
+            return 30 * ref.gas_constant();
+        case iSmass:
+            return 30 * ref.gas_constant() / M;
+        default:
+            return 0;
+    }
+}
+
+/// Compare row k of a batch with the state `ref` already holds
+void check_row(const BatchResult& r, std::size_t k, AbstractState& ref, double tol, const std::vector<parameters>& outputs = all_outputs) {
+    REQUIRE(r.status[k] == fast_evaluate_ok);
+    const bool dome = ref.phase() == iphase_twophase;
+    for (std::size_t o = 0; o < outputs.size(); ++o) {
+        const parameters key = outputs[o];
+        const double v = r.out[k * outputs.size() + o];
+        CAPTURE(get_parameter_information(key, "short"), ref.T(), ref.rhomolar(), dome, v);
+        if (key == iQ) {
+            CHECK(std::abs(v - (dome ? ref.Q() : -1.0)) < 1e-12);
+        } else if (dome && contains(homogeneous_only, key)) {
+            CHECK(std::isnan(v));
+        } else {
+            const double expected = ref.keyed_output(key);
+            if (std::isnan(expected)) {  // speed of sound inside the spinodal
+                CHECK(std::isnan(v));
+                continue;
+            }
+            CAPTURE(expected);
+            CHECK(std::abs(v - expected) <= tol * std::max(std::abs(expected), natural_scale(ref, key)));
+        }
+    }
+}
+
+}  // namespace
+
+TEST_CASE("HelmholtzDensityBatch agrees with all() for every instruction set", "[density_batch][helmholtz]") {
+    if (!HelmholtzDensityBatch::isa_available(HelmholtzDensityBatch::ISA::baseline)) SKIP("no vector extensions in this compiler");
+    // Water, CO2: non-analytic; R125: Lemmon2005; Methanol: double exponential; Propane: Gaussians
+    for (const std::string fluid : {"Water", "CarbonDioxide", "R125", "Methanol", "n-Propane", "Hydrogen"}) {
+        std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", fluid));
+        auto& alphar = dynamic_cast<HelmholtzEOSMixtureBackend&>(*AS).get_components().at(0).EOS().alphar;
+        REQUIRE(HelmholtzDensityBatch::supported(alphar));
+        std::vector<double> delta;
+        for (int i = 1; i <= 37; ++i)  // not a multiple of any block size
+            delta.push_back(0.09 * i);
+        delta.push_back(1.0);
+        delta.push_back(1e-5);
+        const std::size_t N = delta.size();
+        for (const auto isa : {HelmholtzDensityBatch::ISA::baseline, HelmholtzDensityBatch::ISA::avx2, HelmholtzDensityBatch::ISA::avx512}) {
+            if (!HelmholtzDensityBatch::isa_available(isa)) continue;
+            HelmholtzDensityBatch B(alphar, isa);
+            CHECK(B.matches(alphar));
+            for (const double tau : {0.5, 0.97, 1.0, 1.6}) {
+                std::vector<std::vector<double>> d(5, std::vector<double>(N)), s(6, std::vector<double>(N));
+                B.set_tau(tau, true);
+                B.delta_derivatives(delta.data(), N, 4, {d[0].data(), d[1].data(), d[2].data(), d[3].data(), d[4].data()});
+                B.second_order(delta.data(), N, {s[0].data(), s[1].data(), s[2].data(), s[3].data(), s[4].data(), s[5].data()});
+                std::vector<std::array<double, 11>> ref(N);
+                std::array<double, 11> scale{};
+                for (std::size_t i = 0; i < N; ++i) {
+                    const HelmholtzDerivatives a = alphar.all(tau, delta[i]);
+                    ref[i] = {a.alphar,         a.dalphar_ddelta,   a.d2alphar_ddelta2, a.d3alphar_ddelta3,     a.d4alphar_ddelta4, a.alphar,
+                              a.dalphar_ddelta, a.d2alphar_ddelta2, a.dalphar_dtau,     a.d2alphar_ddelta_dtau, a.d2alphar_dtau2};
+                    if (delta[i] != 1.0) {  // the critical point's huge derivatives must not loosen the others
+                        for (std::size_t q = 0; q < 11; ++q)
+                            scale[q] = std::max(scale[q], std::abs(ref[i][q]));
+                    }
+                }
+                for (std::size_t i = 0; i < N; ++i) {
+                    for (std::size_t q = 0; q < 11; ++q) {
+                        const double v = q < 5 ? d[q][i] : s[q - 5][i];
+                        CAPTURE(fluid, static_cast<int>(isa), tau, delta[i], q, v, ref[i][q]);
+                        CHECK(std::abs(v - ref[i][q]) <= 1e-12 * std::max(scale[q], std::abs(ref[i][q])));
+                    }
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("HEOS fast_evaluate matches update() for every pure fluid", "[density_batch][fast_evaluate]") {
+    std::size_t compared = 0;
+    for (const std::string& fluid : strsplit(get_global_param_string("FluidsList"), ',')) {
+        CAPTURE(fluid);
+        std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", fluid)), ref(AbstractState::factory("HEOS", fluid));
+        const bool pseudo_pure = !dynamic_cast<HelmholtzEOSMixtureBackend&>(*AS).is_pure();
+        const double Tc = AS->T_critical(), rhoc = AS->rhomolar_critical(), Tt = std::max(AS->Ttriple(), 0.45 * Tc);
+        std::vector<double> rho, T;
+        for (const double t : {Tt + 0.3 * (Tc - Tt), 0.95 * Tc, 1.05 * Tc, 1.6 * Tc}) {
+            if (pseudo_pure && t < Tc) continue;
+            for (const double d : {1e-6, 1e-3, 0.05, 0.3, 0.9, 1.4, 2.0, 2.6}) {
+                rho.push_back(d * rhoc);
+                T.push_back(t);
+            }
+        }
+        const BatchResult r = evaluate(*AS, rho, T);
+        for (std::size_t k = 0; k < rho.size(); ++k) {
+            ref->update(DmolarT_INPUTS, rho[k], T[k]);
+            check_row(r, k, *ref, 1e-11);
+            ++compared;
+        }
+    }
+    CHECK(compared > 3000);
+}
+
+TEST_CASE("HEOS fast_evaluate: results do not depend on batch size or point order", "[density_batch][fast_evaluate]") {
+    std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", "Water")), ref(AbstractState::factory("HEOS", "Water"));
+    // 300 points on one isotherm crosses the internal chunk size; 500 K crosses the dome
+    for (const std::size_t N : {1, 2, 7, 8, 9, 16, 17, 127, 128, 129, 300}) {
+        std::vector<double> rho(N), T(N, 500.0);
+        for (std::size_t k = 0; k < N; ++k)
+            rho[k] = 1.0 + 55000.0 * static_cast<double>(k) / static_cast<double>(N);
+        const BatchResult r = evaluate(*AS, rho, T);
+        for (std::size_t k = 0; k < N; ++k) {
+            CAPTURE(N, k);
+            ref->update(DmolarT_INPUTS, rho[k], T[k]);
+            check_row(r, k, *ref, 1e-11);
+        }
+    }
+    // Temperatures changing at every point, and in short runs
+    std::vector<double> rho, T;
+    for (int k = 0; k < 90; ++k) {
+        rho.push_back(10.0 + 600.0 * k);
+        T.push_back(k < 45 ? 400.0 + 20 * (k % 3) : 700.0 + (k / 7));
+    }
+    const BatchResult r = evaluate(*AS, rho, T);
+    for (std::size_t k = 0; k < rho.size(); ++k) {
+        CAPTURE(k);
+        ref->update(DmolarT_INPUTS, rho[k], T[k]);
+        check_row(r, k, *ref, 1e-11);
+    }
+    // Asking only for the pressure takes a different path through the kernel
+    const BatchResult p = evaluate(*AS, rho, T, {iP});
+    for (std::size_t k = 0; k < rho.size(); ++k) {
+        ref->update(DmolarT_INPUTS, rho[k], T[k]);
+        check_row(p, k, *ref, 1e-11, {iP});
+    }
+    // Mass-based density
+    std::vector<double> rhomass(rho);
+    for (double& x : rhomass)
+        x *= AS->molar_mass();
+    const BatchResult m = evaluate(*AS, rhomass, T, all_outputs, DmassT_INPUTS);
+    for (std::size_t k = 0; k < rho.size(); ++k) {
+        ref->update(DmassT_INPUTS, rhomass[k], T[k]);
+        check_row(m, k, *ref, 1e-10);
+    }
+}
+
+TEST_CASE("HEOS fast_evaluate flags bad points and leaves their neighbors alone", "[density_batch][fast_evaluate]") {
+    std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", "Water")), ref(AbstractState::factory("HEOS", "Water"));
+    const double nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
+    const std::vector<double> rho = {100, nan, 200, 0.0, -5.0, inf, 300, 1e300, 400, 400, 400, 400};
+    const std::vector<double> T = {700, 700, 700, 700, 700, 700, 700, 700, nan, 0.0, -300, 700};
+    const std::vector<bool> good = {true, false, true, false, false, false, true, false, false, false, false, true};
+    const BatchResult r = evaluate(*AS, rho, T);
+    for (std::size_t k = 0; k < rho.size(); ++k) {
+        CAPTURE(k, rho[k], T[k]);
+        if (good[k]) {
+            ref->update(DmolarT_INPUTS, rho[k], T[k]);
+            check_row(r, k, *ref, 1e-11);
+        } else {
+            CHECK(r.status[k] == fast_evaluate_out_of_range);
+            for (std::size_t o = 0; o < all_outputs.size(); ++o)
+                CHECK(std::isnan(r.out[k * all_outputs.size() + o]));
+        }
+    }
+}
+
+TEST_CASE("HEOS fast_evaluate phase handling", "[density_batch][fast_evaluate]") {
+    std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", "Water")), ref(AbstractState::factory("HEOS", "Water"));
+    SECTION("an imposed phase gives the metastable homogeneous state, by argument or specify_phase") {
+        ref->update(QT_INPUTS, 0, 500);
+        const std::vector<double> rho = {0.97 * ref->rhomolar()}, T = {500};
+        ref->specify_phase(iphase_liquid);
+        ref->update(DmolarT_INPUTS, rho[0], T[0]);
+        CHECK(ref->phase() == iphase_liquid);
+        check_row(evaluate(*AS, rho, T, all_outputs, DmolarT_INPUTS, iphase_liquid), 0, *ref, 1e-11);
+        AS->specify_phase(iphase_liquid);
+        check_row(evaluate(*AS, rho, T), 0, *ref, 1e-11);
+        AS->unspecify_phase();
+        CHECK(evaluate(*AS, rho, T, {iQ}).out[0] > 0);
+    }
+    SECTION("the cached state is not touched") {
+        AS->update(PT_INPUTS, 1e5, 300);
+        const double rho0 = AS->rhomolar(), h0 = AS->hmolar();
+        evaluate(*AS, {100, 30000}, {500, 800});
+        CHECK(AS->T() == 300);
+        CHECK(AS->p() == 1e5);
+        CHECK(AS->rhomolar() == rho0);
+        CHECK(AS->hmolar() == h0);
+    }
+    SECTION("pseudo-pure below Tc needs an imposed phase") {
+        std::shared_ptr<AbstractState> air(AbstractState::factory("HEOS", "Air")), airref(AbstractState::factory("HEOS", "Air"));
+        const std::vector<double> rho = {40, 40}, T = {120, 300};
+        const BatchResult r = evaluate(*air, rho, T);
+        CHECK(r.status[0] == fast_evaluate_unsupported_input);
+        CHECK(std::isnan(r.out[1]));
+        airref->update(DmolarT_INPUTS, rho[1], T[1]);
+        check_row(r, 1, *airref, 1e-11);
+        airref->specify_phase(iphase_gas);
+        airref->update(DmolarT_INPUTS, rho[0], T[0]);
+        check_row(evaluate(*air, rho, T, all_outputs, DmolarT_INPUTS, iphase_gas), 0, *airref, 1e-11);
+    }
+}
+
+TEST_CASE("HEOS fast_evaluate follows changes to the EOS", "[density_batch][fast_evaluate]") {
+    const std::vector<double> rho = {500, 5000}, T = {800, 800};
+    std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", "Water")), ref(AbstractState::factory("HEOS", "Water"));
+    const double p_before = evaluate(*AS, rho, T, {iP}).out[1];  // builds the tables
+    const auto both = [&](auto&& change) {
+        change(*AS);
+        change(*ref);
+        const BatchResult r = evaluate(*AS, rho, T);
+        CHECK(r.out[all_outputs.size() + 1] != p_before);
+        for (std::size_t k = 0; k < rho.size(); ++k) {
+            ref->update(DmolarT_INPUTS, rho[k], T[k]);
+            check_row(r, k, *ref, 1e-11);
+        }
+    };
+    SECTION("one coefficient edited in place") {
+        both([](AbstractState& A) {
+            auto& G = dynamic_cast<HelmholtzEOSMixtureBackend&>(A).get_components().at(0).EOS().alphar.GenExp;
+            G.elements.at(3).n *= 1.01;
+            G.finish();  // for update(): the scalar kernel keeps its own copy of the coefficients
+        });
+    }
+    SECTION("one non-analytic exponent edited in place") {
+        const double p = evaluate(*AS, {17900}, {648}, {iP}).out[0];
+        dynamic_cast<HelmholtzEOSMixtureBackend&>(*AS).get_components().at(0).EOS().alphar.NonAnalytic.elements.at(0).n *= 2;
+        CHECK(evaluate(*AS, {17900}, {648}, {iP}).out[0] != p);
+    }
+    SECTION("replaced by a cubic, which has no SIMD kernel") {
+        both([](AbstractState& A) { A.change_EOS(0, "SRK"); });
+    }
+}
+
+TEST_CASE("HEOS fast_evaluate rejects misuse", "[density_batch][fast_evaluate]") {
+    const double rho = 100, T = 500;
+    const parameters P = iP, visc = iviscosity;
+    double out = 0;
+    int st = 0;
+    std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", "Water"));
+    CHECK_THROWS_AS(AS->fast_evaluate(PT_INPUTS, &rho, &T, 1, &P, 1, &out, 1, &st, 1), ValueError);
+    CHECK_THROWS_AS(AS->fast_evaluate(DmolarT_INPUTS, &rho, &T, 1, &visc, 1, &out, 1, &st, 1), ValueError);
+    CHECK_THROWS_AS(AS->fast_evaluate(DmolarT_INPUTS, &rho, &T, 1, &P, 1, &out, 0, &st, 1), ValueError);
+    CHECK_THROWS_AS(AS->fast_evaluate(DmolarT_INPUTS, &rho, &T, 1, &P, 1, &out, 1, &st, 0), ValueError);
+    CHECK_THROWS_AS(AS->fast_evaluate(DmolarT_INPUTS, nullptr, &T, 1, &P, 1, &out, 1, &st, 1), ValueError);
+    CHECK_NOTHROW(AS->fast_evaluate(DmolarT_INPUTS, nullptr, nullptr, 0, &P, 1, nullptr, 0, nullptr, 0));
+
+    std::shared_ptr<AbstractState> mix(AbstractState::factory("HEOS", "Methane&Ethane"));
+    mix->set_mole_fractions({0.5, 0.5});
+    std::shared_ptr<AbstractState> srk(AbstractState::factory("SRK", "Water")), gerg(AbstractState::factory("GERG2008", "Methane"));
+    for (const auto& A : {mix, srk, gerg}) {
+        CHECK_THROWS_AS(A->fast_evaluate(DmolarT_INPUTS, &rho, &T, 1, &P, 1, &out, 1, &st, 1), NotImplementedError);
+    }
+}
+
+#endif

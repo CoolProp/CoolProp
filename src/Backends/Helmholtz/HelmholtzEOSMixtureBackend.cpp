@@ -5,7 +5,11 @@
  *      Author: jowr
  */
 
+#include <algorithm>
+#include <array>
+#include <cfloat>
 #include <cmath>
+#include <limits>
 #include <memory>
 
 #if defined(_MSC_VER)
@@ -41,7 +45,6 @@
 #include "MixtureParameters.h"
 #include "CoolProp/expression/ExpressionCorrelation.h"
 #include "ChebDensitySolver.h"
-#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <list>
@@ -1848,6 +1851,312 @@ void HelmholtzEOSMixtureBackend::post_update(bool optional_checks) {
     // Update the terms in the excess contribution
     if (!is_pure_or_pseudopure) {
         residual_helmholtz->Excess.update(_tau, _delta);
+    }
+}
+
+namespace {
+/// What an output of HelmholtzEOSMixtureBackend::fast_evaluate needs
+enum class BatchOutput : unsigned char
+{
+    unsupported,
+    pressure_only,  ///< nothing beyond dalphar/ddelta
+    lever_rule,     ///< second-order set; blended with Q inside the dome
+    homogeneous     ///< second-order set; undefined (NaN) inside the dome
+};
+BatchOutput classify_batch_output(parameters key) {
+    switch (key) {
+        case iT:
+        case iP:
+        case iDmolar:
+        case iDmass:
+        case iQ:
+            return BatchOutput::pressure_only;
+        case iHmolar:
+        case iHmass:
+        case iSmolar:
+        case iSmass:
+        case iUmolar:
+        case iUmass:
+        case iGmolar:
+        case iGmass:
+        case iHelmholtzmolar:
+        case iHelmholtzmass:
+            return BatchOutput::lever_rule;
+        case iCpmolar:
+        case iCpmass:
+        case iCvmolar:
+        case iCvmass:
+        case ispeed_sound:
+            return BatchOutput::homogeneous;
+        default:
+            return BatchOutput::unsupported;
+    }
+}
+}  // namespace
+
+void HelmholtzEOSMixtureBackend::fast_evaluate(CoolProp::input_pairs input_pair, const double* val1, const double* val2, std::size_t N_inputs,
+                                               const CoolProp::parameters* outputs, std::size_t N_outputs, double* out_buffer,
+                                               std::size_t out_buffer_size, int* status_flags, std::size_t status_flags_size,
+                                               CoolProp::phases imposed_phase) {
+    if (!is_pure_or_pseudopure) {
+        throw NotImplementedError("fast_evaluate (HEOS) is implemented for pure and pseudo-pure fluids only");
+    }
+    if (N_outputs != 0 && N_inputs > std::numeric_limits<std::size_t>::max() / N_outputs) {
+        throw ValueError(format("fast_evaluate: N_inputs * N_outputs would overflow size_t (N_inputs=%zu, N_outputs=%zu)", N_inputs, N_outputs));
+    }
+    const std::size_t required_out = N_inputs * N_outputs;
+    if (out_buffer_size < required_out) {
+        throw ValueError(format("fast_evaluate: out_buffer_size=%zu < required %zu (N_inputs * N_outputs)", out_buffer_size, required_out));
+    }
+    if (status_flags_size < N_inputs) {
+        throw ValueError(format("fast_evaluate: status_flags_size=%zu < required %zu (N_inputs)", status_flags_size, N_inputs));
+    }
+    if (N_inputs == 0) return;
+    if (val1 == nullptr || val2 == nullptr || outputs == nullptr || out_buffer == nullptr || status_flags == nullptr) {
+        throw ValueError("fast_evaluate: null pointer argument");
+    }
+    if (input_pair != DmolarT_INPUTS && input_pair != DmassT_INPUTS) {
+        throw ValueError(format("fast_evaluate (HEOS): input_pair %s not supported (use DmolarT_INPUTS or DmassT_INPUTS)",
+                                get_input_pair_short_desc(input_pair).c_str()));
+    }
+    bool second_order = false;
+    for (std::size_t o = 0; o < N_outputs; ++o) {
+        const BatchOutput kind = classify_batch_output(outputs[o]);
+        if (kind == BatchOutput::unsupported) {
+            throw ValueError(format("fast_evaluate (HEOS): output[%zu]=%s not supported", o, get_parameter_information(outputs[o], "short").c_str()));
+        }
+        second_order = second_order || kind != BatchOutput::pressure_only;
+    }
+
+    ResidualHelmholtzContainer& alphar_terms = components[0].EOS().alphar;
+    if (density_batch && !density_batch->matches(alphar_terms)) density_batch.reset();
+    if (!density_batch && HelmholtzDensityBatch::supported(alphar_terms)) {
+        density_batch = std::make_unique<HelmholtzDensityBatch>(alphar_terms);
+    }
+
+    const SimpleState reducing = calc_reducing_state_nocache(mole_fractions);
+    const double Tr = reducing.T, rhor = reducing.rhomolar, R = calc_gas_constant(), M = calc_molar_mass(), Tcrit = T_critical();
+    const double to_molar = (input_pair == DmassT_INPUTS) ? 1 / M : 1.0;
+    const double NaN = std::numeric_limits<double>::quiet_NaN();
+    const phases phase = (imposed_phase != iphase_not_imposed) ? imposed_phase : imposed_phase_index;
+    const bool impose_homogeneous = phase != iphase_not_imposed && phase != iphase_twophase && phase != iphase_unknown;
+
+    constexpr std::size_t chunk = 128;
+    std::array<double, chunk> delta{}, lndelta{}, Q{};
+    std::array<std::array<double, chunk>, 6> a{};  // a00, a10, a20, a01, a11, a02
+
+    // Residual derivatives at the current tau for the first n entries of `delta`
+    const auto residual = [&](double tau, std::size_t n) {
+        if (density_batch) {
+            if (second_order) {
+                density_batch->second_order(delta.data(), n, {a[0].data(), a[1].data(), a[2].data(), a[3].data(), a[4].data(), a[5].data()});
+                density_batch->log(delta.data(), n, lndelta.data());
+            } else {
+                density_batch->delta_derivatives(delta.data(), n, 1, {a[0].data(), a[1].data(), nullptr, nullptr, nullptr});
+            }
+            return;
+        }
+        for (std::size_t i = 0; i < n; ++i) {
+            const HelmholtzDerivatives d = alphar_terms.all(tau, delta[i]);
+            a[0][i] = d.alphar;
+            a[1][i] = d.dalphar_ddelta;
+            a[2][i] = d.d2alphar_ddelta2;
+            a[3][i] = d.dalphar_dtau;
+            a[4][i] = d.d2alphar_ddelta_dtau;
+            a[5][i] = d.d2alphar_dtau2;
+            lndelta[i] = std::log(delta[i]);
+        }
+    };
+
+    std::size_t k0 = 0;
+    while (k0 < N_inputs) {
+        const double T = val2[k0];
+        std::size_t k1 = k0 + 1;
+        while (k1 < N_inputs && val2[k1] == T)
+            ++k1;
+        const auto fail = [&](std::size_t k, int status) {
+            status_flags[k] = status;
+            std::fill_n(out_buffer + k * N_outputs, N_outputs, NaN);
+        };
+        const auto fail_isotherm = [&](int status) {
+            for (std::size_t k = k0; k < k1; ++k)
+                fail(k, status);
+            k0 = k1;
+        };
+        if (!std::isfinite(T) || T <= 0) {
+            fail_isotherm(fast_evaluate_out_of_range);
+            continue;
+        }
+
+        // Saturation state for the phase check, by the same rule as T_phase_determination_pure_or_pseudopure
+        std::optional<SuperancSatPoint> sat;
+        if (!impose_homogeneous && T < Tcrit && std::abs(T - Tcrit) >= 10 * DBL_EPSILON) {
+            try {
+                sat = superanc_saturation_at_T(T);
+            } catch (const std::exception&) {
+                // Between the numerical critical point of the superancillary and Tcrit; update() throws here too
+                fail_isotherm(fast_evaluate_out_of_range);
+                continue;
+            }
+            if (!sat) {
+                fail_isotherm(fast_evaluate_unsupported_input);
+                continue;
+            }
+        }
+
+        const double tau = Tr / T, RT = R * T;
+        if (density_batch) density_batch->set_tau(tau, second_order);
+        // alpha0 = f(tau) + k*ln(delta), with k = d(alpha0)/d(ln delta) (1 unless the EOS scales alpha0)
+        double a0 = 0, a0_lndelta = 0, a0t = 0, a0tt = 0;
+        if (second_order) {
+            const HelmholtzDerivatives id = calc_all_alpha0_derivs_nocache(mole_fractions, tau, 1.0, Tr, rhor);
+            a0 = id.alphar;
+            a0_lndelta = id.dalphar_ddelta;
+            a0t = id.dalphar_dtau;
+            a0tt = id.d2alphar_dtau2;
+        }
+
+        // Molar properties of entry i of the work arrays, as the calc_*molar() functions
+        const auto h = [&](std::size_t i) { return RT * (1 + tau * (a0t + a[3][i]) + delta[i] * a[1][i]); };
+        const auto s = [&](std::size_t i) { return R * (tau * (a0t + a[3][i]) - (a0 + a0_lndelta * lndelta[i]) - a[0][i]); };
+        const auto u = [&](std::size_t i) { return RT * tau * (a0t + a[3][i]); };
+        const auto helm = [&](std::size_t i) { return RT * (a0 + a0_lndelta * lndelta[i] + a[0][i]); };
+        const auto gibbs = [&](std::size_t i) { return RT * (1 + a0 + a0_lndelta * lndelta[i] + a[0][i] + delta[i] * a[1][i]); };
+        const auto cv_R = [&](std::size_t i) { return -tau * tau * (a[5][i] + a0tt); };
+        const auto dpdrho_RT = [&](std::size_t i) { return 1 + 2 * delta[i] * a[1][i] + delta[i] * delta[i] * a[2][i]; };
+        const auto dpdT_rhoR = [&](std::size_t i) { return 1 + delta[i] * a[1][i] - delta[i] * tau * a[4][i]; };
+
+        // Saturated liquid [0] and vapor [1] values of the lever-rule properties, filled if a point is in the dome
+        struct
+        {
+            bool filled = false;
+            std::array<double, 2> h{}, s{}, u{}, helm{}, gibbs{};
+        } ends;
+
+        for (std::size_t c0 = k0; c0 < k1; c0 += chunk) {
+            const std::size_t n = std::min(chunk, k1 - c0);
+            bool any_dome = false;
+            for (std::size_t i = 0; i < n; ++i) {
+                const double rho = val1[c0 + i] * to_molar;
+                Q[i] = -1;
+                if (!std::isfinite(rho) || rho <= 0) {
+                    status_flags[c0 + i] = fast_evaluate_out_of_range;
+                    continue;
+                }
+                status_flags[c0 + i] = fast_evaluate_ok;
+                if (sat) {
+                    const double q = (1 / rho - 1 / sat->rhomolarL) / (1 / sat->rhomolarV - 1 / sat->rhomolarL);
+                    if (q > 0 && q < 1) {
+                        Q[i] = q;
+                        any_dome = true;
+                    }
+                }
+            }
+            if (any_dome && second_order && !ends.filled) {
+                delta[0] = sat->rhomolarL / rhor;
+                delta[1] = sat->rhomolarV / rhor;
+                residual(tau, 2);
+                for (std::size_t i = 0; i < 2; ++i) {
+                    ends.h[i] = h(i);
+                    ends.s[i] = s(i);
+                    ends.u[i] = u(i);
+                    ends.helm[i] = helm(i);
+                    ends.gibbs[i] = gibbs(i);
+                }
+                ends.filled = true;
+            }
+            for (std::size_t i = 0; i < n; ++i) {
+                // A failed point still occupies a lane: give it a harmless density
+                delta[i] = (status_flags[c0 + i] == fast_evaluate_ok) ? val1[c0 + i] * to_molar / rhor : 1.5;
+            }
+            residual(tau, n);
+
+            for (std::size_t o = 0; o < N_outputs; ++o) {
+                const auto fill = [&](const auto& value) {
+                    for (std::size_t i = 0; i < n; ++i)
+                        out_buffer[(c0 + i) * N_outputs + o] = value(i);
+                };
+                const auto lever = [&](const auto& single, const std::array<double, 2>& end, double scale) {
+                    fill([&](std::size_t i) { return scale * (Q[i] >= 0 ? Q[i] * end[1] + (1 - Q[i]) * end[0] : single(i)); });
+                };
+                const auto homogeneous = [&](const auto& single) { fill([&](std::size_t i) { return Q[i] >= 0 ? NaN : single(i); }); };
+                const auto cp_R = [&](std::size_t i) { return cv_R(i) + dpdT_rhoR(i) * dpdT_rhoR(i) / dpdrho_RT(i); };
+                switch (outputs[o]) {
+                    case iT:
+                        fill([&](std::size_t) { return T; });
+                        break;
+                    case iP:
+                        fill(
+                          [&](std::size_t i) { return Q[i] >= 0 ? static_cast<double>(sat->p) : delta[i] * rhor * RT * (1 + delta[i] * a[1][i]); });
+                        break;
+                    case iDmolar:
+                        fill([&](std::size_t i) { return val1[c0 + i] * to_molar; });
+                        break;
+                    case iDmass:
+                        fill([&](std::size_t i) { return input_pair == DmassT_INPUTS ? val1[c0 + i] : val1[c0 + i] * M; });
+                        break;
+                    case iQ:
+                        fill([&](std::size_t i) { return Q[i]; });
+                        break;
+                    case iHmolar:
+                        lever(h, ends.h, 1);
+                        break;
+                    case iHmass:
+                        lever(h, ends.h, 1 / M);
+                        break;
+                    case iSmolar:
+                        lever(s, ends.s, 1);
+                        break;
+                    case iSmass:
+                        lever(s, ends.s, 1 / M);
+                        break;
+                    case iUmolar:
+                        lever(u, ends.u, 1);
+                        break;
+                    case iUmass:
+                        lever(u, ends.u, 1 / M);
+                        break;
+                    case iGmolar:
+                        lever(gibbs, ends.gibbs, 1);
+                        break;
+                    case iGmass:
+                        lever(gibbs, ends.gibbs, 1 / M);
+                        break;
+                    case iHelmholtzmolar:
+                        lever(helm, ends.helm, 1);
+                        break;
+                    case iHelmholtzmass:
+                        lever(helm, ends.helm, 1 / M);
+                        break;
+                    case iCvmolar:
+                        homogeneous([&](std::size_t i) { return R * cv_R(i); });
+                        break;
+                    case iCvmass:
+                        homogeneous([&](std::size_t i) { return R / M * cv_R(i); });
+                        break;
+                    case iCpmolar:
+                        homogeneous([&](std::size_t i) { return R * cp_R(i); });
+                        break;
+                    case iCpmass:
+                        homogeneous([&](std::size_t i) { return R / M * cp_R(i); });
+                        break;
+                    case ispeed_sound:
+                        homogeneous([&](std::size_t i) { return std::sqrt(RT / M * (dpdrho_RT(i) + dpdT_rhoR(i) * dpdT_rhoR(i) / cv_R(i))); });
+                        break;
+                    default:  // excluded by the check before the loop
+                        fill([&](std::size_t) { return NaN; });
+                        break;
+                }
+            }
+            for (std::size_t i = 0; i < n; ++i) {
+                if (status_flags[c0 + i] != fast_evaluate_ok) {
+                    fail(c0 + i, status_flags[c0 + i]);
+                } else if (Q[i] < 0 && !std::isfinite(a[1][i])) {
+                    fail(c0 + i, fast_evaluate_out_of_range);  // the EOS overflowed: no pressure
+                }
+            }
+        }
+        k0 = k1;
     }
 }
 
