@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <memory>
 
 // Indexes run over tables sized together by the constructor, next to or inside hot loops; the macros
 // parametrize a header that is included once per instruction set, which constants cannot do.
@@ -447,8 +448,9 @@ std::size_t HelmholtzDensityBatch::lanes() const {
 double* HelmholtzDensityBatch::mixed_scratch() {
     constexpr std::size_t max_lanes = 16, align = 8;  // doubles
     mixed_work.resize(slot_column.size() * 3 * max_lanes + align);
-    const auto addr = reinterpret_cast<std::uintptr_t>(mixed_work.data()) / sizeof(double);
-    return mixed_work.data() + (align - addr % align) % align;
+    void* p = mixed_work.data();
+    std::size_t space = mixed_work.size() * sizeof(double);
+    return static_cast<double*>(std::align(align * sizeof(double), (mixed_work.size() - align) * sizeof(double), p, space));
 }
 
 void HelmholtzDensityBatch::set_tau(double tau_in, bool second_order) {

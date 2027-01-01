@@ -436,9 +436,11 @@ class HelmholtzEOSMixtureBackend : public AbstractState
      * isotherm where there are isotherms.
      *
      * PT_INPUTS: pure and pseudo-pure fluids only, and a homogeneous phase must be imposed (ValueError otherwise).
-     * The density is the root update() finds with that phase imposed.  Points where the phase does not belong, such
-     * as a liquid above the critical temperature or well below its saturation pressure, are left to update() on a
-     * copy of this instance, one at a time: right, but slow.  p is returned as given.
+     * The density is the root update() finds with that phase imposed, except that very near the critical
+     * temperature some points are solved for which update() fails or takes the root of the other phase.  Points
+     * where the phase does not belong, such as a liquid above the critical temperature or well below its saturation
+     * pressure, are left to update() on a copy of this instance, one at a time, which is slow.  p is returned as
+     * given.
      *
      * Mixtures: a homogeneous phase must be imposed (ValueError otherwise), because there is no
      * stability test here: points inside the phase envelope get the metastable or unstable

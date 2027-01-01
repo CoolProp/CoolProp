@@ -59,7 +59,7 @@ BatchResult evaluate_shuffled(AbstractState& AS, const std::vector<double>& rho,
     std::vector<std::size_t> at(rho.size());
     for (std::size_t i = 0; i < at.size(); ++i)
         at[i] = i;
-    std::mt19937 gen(7);
+    std::mt19937 gen(7);  // NOLINT(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp): the same points every run
     std::shuffle(at.begin(), at.end(), gen);
     std::vector<double> rho2(rho.size()), T2(rho.size());
     for (std::size_t i = 0; i < at.size(); ++i) {
@@ -754,16 +754,17 @@ TEST_CASE("HEOS fast_evaluate with PT_INPUTS matches update() for every pure flu
 
 TEST_CASE("HEOS fast_evaluate with PT_INPUTS does what update() does wherever the phase is imposed", "[density_batch][fast_evaluate]") {
     // Inside the dome multiparameter equations have further roots with the slope and curvature of a gas or a liquid
-    std::size_t nok = 0, nfail = 0;
+    std::size_t nok = 0, nfail = 0, only_batch = 0;
     for (const std::string& fluid : strsplit(get_global_param_string("FluidsList"), ',')) {
         std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", fluid)), ref(AbstractState::factory("HEOS", fluid));
         const double Tc = AS->T_critical(), pc = AS->p_critical(), Tt = std::max(AS->Ttriple(), 0.45 * Tc);
-        std::mt19937 gen(3);
-        std::uniform_real_distribution<double> u(0, 1);
+        std::mt19937 gen(3);  // NOLINT(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp): the same points every run
+        // std::uniform_real_distribution differs between standard libraries
+        const auto u = [&gen] { return static_cast<double>(gen()) / 4294967296.0; };
         std::vector<double> p, T;
         for (int i = 0; i < 40; ++i) {
-            T.push_back(Tt + u(gen) * (1.3 * Tc - Tt));
-            p.push_back(pc * std::pow(10.0, -4 + 5 * u(gen)));
+            T.push_back(Tt + u() * (1.3 * Tc - Tt));
+            p.push_back(pc * std::pow(10.0, -4 + 5 * u()));
         }
         for (const phases ph : {iphase_gas, iphase_liquid, iphase_supercritical, iphase_supercritical_gas, iphase_supercritical_liquid}) {
             const BatchResult r = evaluate(*AS, p, T, {iDmolar}, PT_INPUTS, ph);
@@ -776,14 +777,24 @@ TEST_CASE("HEOS fast_evaluate with PT_INPUTS does what update() does wherever th
                 } catch (const std::exception&) {
                     ok = false;
                 }
-                CHECK((r.status[k] == fast_evaluate_ok) == ok);
-                CHECK(std::isfinite(r.out[k]) == ok);
-                if (ok) CHECK(std::abs(r.out[k] / ref->rhomolar() - 1) < 1e-7);
+                const bool batch_ok = r.status[k] == fast_evaluate_ok;
+                CHECK(std::isfinite(r.out[k]) == batch_ok);
+                if (batch_ok && !ok) {
+                    // Near the critical temperature update() gives up on a few points that do have a root
+                    ++only_batch;
+                    CHECK(std::abs(T[k] / Tc - 1) < 0.02);
+                    ref->update(DmolarT_INPUTS, r.out[k], T[k]);
+                    CHECK(std::abs(ref->p() / p[k] - 1) < 1e-9);
+                } else {
+                    CHECK(batch_ok == ok);
+                }
+                if (ok && batch_ok) CHECK(std::abs(r.out[k] / ref->rhomolar() - 1) < 1e-7);
                 ++(ok ? nok : nfail);
             }
         }
     }
     CHECK(nok > 10000);
+    CHECK(only_batch <= 5);
     CHECK(nfail > 100);  // the cases this test is about do occur
 }
 
@@ -800,7 +811,7 @@ TEST_CASE("HEOS fast_evaluate with PT_INPUTS never takes a short step for a root
                            Point{582.38639999998861, 17313216.624839507, iphase_gas}}) {
         CAPTURE(x.T, x.p, static_cast<int>(x.phase));
         const BatchResult r = evaluate(*AS, {x.p}, {x.T}, {iDmolar}, PT_INPUTS, x.phase);
-        if (r.status[0] != fast_evaluate_ok) continue;
+        REQUIRE(r.status[0] == fast_evaluate_ok);
         ref->specify_phase(iphase_gas);  // homogeneous, whatever the density
         ref->update(DmolarT_INPUTS, r.out[0], x.T);
         CHECK(std::abs(ref->p() / x.p - 1) < 1e-7);

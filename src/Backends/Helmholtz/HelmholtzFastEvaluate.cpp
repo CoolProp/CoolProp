@@ -81,6 +81,7 @@ struct HelmholtzEOSMixtureBackend::FastEvaluate
         int* status;
     };
 
+    // NOLINTBEGIN(cppcoreguidelines-avoid-const-or-ref-data-members): lives for one call, never copied
     HelmholtzEOSMixtureBackend& H;
     const Call c;
     const phases phase;
@@ -88,6 +89,7 @@ struct HelmholtzEOSMixtureBackend::FastEvaluate
     HelmholtzDensityBatch* const batch;
     const double Tr, rhor, R, M, Tcrit, to_molar;
     const double NaN = std::numeric_limits<double>::quiet_NaN();
+    // NOLINTEND(cppcoreguidelines-avoid-const-or-ref-data-members)
 
     // The current block: n good points, entry i being point k[i] of the call
     std::size_t n = 0;
@@ -215,31 +217,31 @@ struct HelmholtzEOSMixtureBackend::FastEvaluate
     }
 
     // Molar properties of entry i, as the calc_*molar() functions
-    double h(std::size_t i) const {
+    [[nodiscard]] double h(std::size_t i) const {
         return R * T[i] * (1 + tau[i] * (a0t[i] + a[3][i]) + delta[i] * a[1][i]);
     }
-    double s(std::size_t i) const {
+    [[nodiscard]] double s(std::size_t i) const {
         return R * (tau[i] * (a0t[i] + a[3][i]) - (a0[i] + a0_lndelta[i] * lndelta[i]) - a[0][i]);
     }
-    double u(std::size_t i) const {
+    [[nodiscard]] double u(std::size_t i) const {
         return R * T[i] * tau[i] * (a0t[i] + a[3][i]);
     }
-    double helm(std::size_t i) const {
+    [[nodiscard]] double helm(std::size_t i) const {
         return R * T[i] * (a0[i] + a0_lndelta[i] * lndelta[i] + a[0][i]);
     }
-    double gibbs(std::size_t i) const {
+    [[nodiscard]] double gibbs(std::size_t i) const {
         return R * T[i] * (1 + a0[i] + a0_lndelta[i] * lndelta[i] + a[0][i] + delta[i] * a[1][i]);
     }
-    double cv_R(std::size_t i) const {
+    [[nodiscard]] double cv_R(std::size_t i) const {
         return -tau[i] * tau[i] * (a[5][i] + a0tt[i]);
     }
-    double dpdrho_RT(std::size_t i) const {
+    [[nodiscard]] double dpdrho_RT(std::size_t i) const {
         return 1 + 2 * delta[i] * a[1][i] + delta[i] * delta[i] * a[2][i];
     }
-    double dpdT_rhoR(std::size_t i) const {
+    [[nodiscard]] double dpdT_rhoR(std::size_t i) const {
         return 1 + delta[i] * a[1][i] - delta[i] * tau[i] * a[4][i];
     }
-    double cp_R(std::size_t i) const {
+    [[nodiscard]] double cp_R(std::size_t i) const {
         return cv_R(i) + dpdT_rhoR(i) * dpdT_rhoR(i) / dpdrho_RT(i);
     }
 

@@ -520,8 +520,8 @@ void time_pt(const std::string& fluid) {
     const double Tc = AS->T_critical(), pc = AS->p_critical(), Tlo = std::max(AS->Ttriple() * 1.01, 0.6 * Tc);
     struct Region
     {
-        phases phase;
-        double T0, T1;
+        phases phase = iphase_not_imposed;
+        double T0 = 0, T1 = 0;
     };
     for (const Region& reg :
          {Region{iphase_gas, Tlo, 0.99 * Tc}, Region{iphase_liquid, Tlo, 0.99 * Tc}, Region{iphase_supercritical, 1.02 * Tc, 2 * Tc}}) {
