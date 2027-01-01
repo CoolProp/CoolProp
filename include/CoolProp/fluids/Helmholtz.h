@@ -390,6 +390,38 @@ class ResidualHelmholtzGeneralizedExponential : public BaseHelmholtzTerm
     //Eigen::ArrayXd uE, du_ddeltaE, du_dtauE, d2u_ddelta2E, d2u_dtau2E, d3u_ddelta3E, d3u_dtau3E;
 
     std::vector<ResidualHelmholtzGeneralizedExponentialElement> elements;
+
+    /** Precomputed form of the "power-exponential" terms, built by finish(): those whose u is at most
+     * -c*delta^l - omega*tau^m (Power, Exponential, Lemmon2005, double-exponential).  Each term's delta
+     * factors B_k are stored as degree-k polynomials in y = c*delta^l, and its tau factors as the same
+     * polynomials in z = omega*tau^m (append_B_polynomials in Helmholtz.cpp).  Terms with a tau^m part
+     * go in `power_exp_tau`, the rest in `power_exp`.  The remaining terms (Gaussians, and any term past
+     * the distinct-exponent limit) are in `generic_terms` and evaluated per term.
+     *
+     * The kernel is a copy of `elements`: after changing `elements` or the *_in_u flags, call finish()
+     * again.  add_* clear `finished`, so all() and all_deltaonly() rebuild lazily; anything else that
+     * reads the kernel must check `finished`.  The lazy rebuild reassigns these vectors, so one object
+     * must not be used from several threads (the one-AbstractState-per-thread contract).  All storage
+     * and arithmetic in the kernel is in CoolPropDbl. */
+    struct PowerExpTerms
+    {
+        /// Slots per exponent table (l, and separately m); slot 0 is exponent 0 (no such part in u),
+        /// so up to 15 distinct nonzero exponents per table.
+        static constexpr std::size_t max_distinct_exponents = 16;
+        struct Exponents
+        {
+            std::vector<CoolPropDbl> value;
+            std::vector<int> as_int;
+            std::vector<char> is_int;
+        };
+        std::vector<CoolPropDbl> n, d, t, c, omega;
+        std::vector<std::size_t> l_slot, m_slot;     ///< per term: index into l / m
+        Exponents l, m;                              ///< per distinct exponent
+        std::array<std::vector<CoolPropDbl>, 14> a;  ///< delta polynomials: a10,a11 | a20..a22 | a30..a33 | a40..a44
+        std::array<std::vector<CoolPropDbl>, 14> b;  ///< tau polynomials, same layout; constants when m = 0
+    } power_exp, power_exp_tau;
+    std::vector<std::size_t> generic_terms;
+
     // Default Constructor
     ResidualHelmholtzGeneralizedExponential()
       : delta_li_in_u(false), tau_mi_in_u(false), eta1_in_u(false), eta2_in_u(false), beta1_in_u(false), beta2_in_u(false), finished(false), N(0) {};
@@ -414,6 +446,7 @@ class ResidualHelmholtzGeneralizedExponential : public BaseHelmholtzTerm
                 el.c = 0.0;
             elements.push_back(el);
         }
+        finished = false;
         delta_li_in_u = true;
     };
     /** \brief Add and convert an old-style exponential term to generalized form
@@ -434,6 +467,7 @@ class ResidualHelmholtzGeneralizedExponential : public BaseHelmholtzTerm
             el.l_int = (int)el.l_double;
             elements.push_back(el);
         }
+        finished = false;
         delta_li_in_u = true;
     }
     /** \brief Add and convert an old-style Gaussian term to generalized form
@@ -457,6 +491,7 @@ class ResidualHelmholtzGeneralizedExponential : public BaseHelmholtzTerm
             el.gamma2 = gamma[i];
             elements.push_back(el);
         }
+        finished = false;
         eta2_in_u = true;
         beta2_in_u = true;
     };
@@ -481,6 +516,7 @@ class ResidualHelmholtzGeneralizedExponential : public BaseHelmholtzTerm
             el.epsilon1 = gamma[i];
             elements.push_back(el);
         }
+        finished = false;
         eta2_in_u = true;
         eta1_in_u = true;
     };
@@ -505,6 +541,7 @@ class ResidualHelmholtzGeneralizedExponential : public BaseHelmholtzTerm
             el.m_int = (int)el.m_double;
             elements.push_back(el);
         }
+        finished = false;
         delta_li_in_u = true;
         tau_mi_in_u = true;
     };
@@ -530,11 +567,15 @@ class ResidualHelmholtzGeneralizedExponential : public BaseHelmholtzTerm
             el.m_double = lt[i];
             elements.push_back(el);
         }
+        finished = false;
         delta_li_in_u = true;
         tau_mi_in_u = true;
     };
 
     void finish() {
+        // Invalidate first: if the rebuild below throws (allocation), the next all() rebuilds rather
+        // than reading a half-built kernel.
+        finished = false;
         n.resize(elements.size());
         d.resize(elements.size());
         t.resize(elements.size());
@@ -567,6 +608,7 @@ class ResidualHelmholtzGeneralizedExponential : public BaseHelmholtzTerm
             // See if l is an integer, and store a flag if it is
             elements[i].l_is_int = (std::abs(static_cast<long>(elements[i].l_double) - elements[i].l_double) < 1e-14);
         }
+        build_power_exp_kernel();
         //        uE.resize(elements.size());
         //        du_ddeltaE.resize(elements.size());
         //        du_dtauE.resize(elements.size());
@@ -577,6 +619,9 @@ class ResidualHelmholtzGeneralizedExponential : public BaseHelmholtzTerm
 
         finished = true;
     };
+
+    /// Split `elements` into the precomputed power-exponential kernel and `generic_terms`; called by finish().
+    void build_power_exp_kernel();
 
     void all(const CoolPropDbl& tau, const CoolPropDbl& delta, HelmholtzDerivatives& derivs) override;
     void all_deltaonly(const CoolPropDbl& tau, const CoolPropDbl& delta, HelmholtzDerivatives& derivs) override;

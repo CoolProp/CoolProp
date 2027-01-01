@@ -482,7 +482,9 @@ void MatInv_2(double A[2][2], double B[2][2]);
 
 double root_sum_square(const std::vector<double>& x);
 double interp1d(const std::vector<double>* x, const std::vector<double>* y, double x0);
-double powInt(double x, int y);
+/// x^y by repeated multiplication, in the type of x (instantiated for double and long double)
+template <class T>
+T powInt(T x, int y);
 
 template <class T>
 T POW2(const T& x) {

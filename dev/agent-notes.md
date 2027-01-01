@@ -198,6 +198,21 @@ recorded history of finished or abandoned work were dropped (they remain in
 
 ## Thermodynamics and flash routines
 
+- **`ResidualHelmholtzGeneralizedExponential::all()`: never evaluate the
+  chain B_{k+1} = delta*B_k' + (B_1 - k)*B_k numerically per term.**  For
+  d < k it builds a small B_k from O(1) differences and lost all digits of
+  d4alphar_ddelta4 at delta = 1e-6.  The kernel applies it to polynomial
+  coefficients in `finish()` (exact); Gaussians use `scaled_factors`.  Don't
+  expand Gaussian factors in one polynomial variable either (powers of delta
+  cancel near the peak, powers of delta - epsilon at small delta).  Anything
+  that edits `elements` or the `*_in_u` flags after `finish()` must call it
+  again; `finish()` recomputes `l_is_int` but not `l_int`, so edit both.
+- **Multicomplex derivatives inherit the cancellation of the expression.**
+  `one_mcx` forms integer powers 0..64 by multiplication (`mcx_pow`), but
+  its product rule still cancels where a B factor vanishes, so compare with
+  a piece-size tolerance (`piece_scale`); for accuracy use 50-digit mpmath
+  (`dev/scripts/gen_genexp_reference.py`).  `diff_mcxN` with all orders zero
+  segfaults: use `one_mcx(x).real()`.
 - **HS single-phase non-uniqueness is spurious.** A second (h,s)-matching
   root can be mechanically and adiabatically stable yet thermally unstable
   (cv < 0) — seen on dense supercritical hydrogen.  Accept a root only if it

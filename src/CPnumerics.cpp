@@ -39,36 +39,23 @@ double interp1d(const std::vector<double>* x, const std::vector<double>* y, doub
         return QuadInterp((*x)[i], (*x)[i - 1], (*x)[i - 2], (*y)[i], (*y)[i - 1], (*y)[i - 2], x0);
     }
 }
-double powInt(double x, int y) {
-    // Raise a double to an integer power
+template <class T>
+T powInt(T x, int y) {
+    // Raise a floating-point number to an integer power
     // Overload not provided in math.h
-    int i = 0;
-    double product = 1.0;
-    double x_in = NAN;
-    int y_in = 0;
-
     if (y == 0) {
-        return 1.0;
+        return 1;
     }
-
-    if (y < 0) {
-        x_in = 1 / x;
-        y_in = -y;
-    } else {
-        x_in = x;
-        y_in = y;
-    }
-
-    if (y_in == 1) {
-        return x_in;
-    }
-
-    product = x_in;
-    for (i = 1; i < y_in; i++) {
+    const T x_in = (y < 0) ? 1 / x : x;
+    const int y_in = (y < 0) ? -y : y;
+    T product = x_in;
+    for (int i = 1; i < y_in; i++) {
         product = product * x_in;
     }
     return product;
 }
+template double powInt<double>(double, int);
+template long double powInt<long double>(long double, int);
 
 void MatInv_2(double A[2][2], double B[2][2]) {
     double Det = NAN;
