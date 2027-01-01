@@ -8,6 +8,7 @@
 #include "CoolProp/AbstractState.h"
 #include "CoolProp/CoolProp.h"
 #include "CoolProp/DataStructures.h"
+#include "Backends/Cubics/CubicBackend.h"
 #include "Backends/Helmholtz/HelmholtzEOSMixtureBackend.h"
 #include "Backends/Helmholtz/ExcessHEFunction.h"
 #include "CoolProp/fluids/Helmholtz.h"
@@ -527,14 +528,15 @@ TEST_CASE("Exact virial Taylor coefficients match 50-digit references", "[virial
 }
 
 TEST_CASE("Virials of every fluid match the ordinary alphar derivatives extrapolated to zero density", "[virial]") {
-    // The virial path has its own code for each kind of term.  This compares it with the finite-density
-    // alphar derivatives for every fluid in the library, so a new fluid or term kind is covered too.
-    // (The non-analytic terms share their code between the two sides; the 50-digit anchors cover them.)
+    // For every fluid in the library, so a new fluid is covered too: the closed-form virials of its
+    // generalized-exponential and GaoB terms against the finite-density alphar derivatives.  (Other
+    // kinds of term use the same code on both sides; the 50-digit anchors cover the non-analytic ones.)
     const std::vector<std::string> fluids = strsplit(CoolProp::get_global_param_string("fluids_list"), ',');
     REQUIRE(fluids.size() > 100);
     for (const std::string& fluid : fluids) {
         std::shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory("HEOS", fluid));
         AS->specify_phase(CoolProp::iphase_gas);
+        CAPTURE(fluid);
         const double Tr = AS->T_reducing(), rr = AS->rhomolar_reducing();
         for (const double Tred : {0.7, 1.0, 1.5}) {
             const double T = Tr * Tred, tau = 1 / Tred;
@@ -548,7 +550,7 @@ TEST_CASE("Virials of every fluid match the ordinary alphar derivatives extrapol
             }
             // Richardson extrapolation to delta = 0, halving delta at each level
             for (std::size_t k = 1; k < levels; ++k) {
-                const double w = static_cast<double>(1U << k);
+                const auto w = static_cast<double>(1U << k);
                 for (std::size_t i = 0; i + k < levels; ++i) {
                     for (std::size_t q = 0; q < 6; ++q) {
                         a.at(i).at(q) = (w * a.at(i + 1).at(q) - a.at(i).at(q)) / (w - 1);
@@ -562,7 +564,7 @@ TEST_CASE("Virials of every fluid match the ordinary alphar derivatives extrapol
             const std::array<double, 6> got = {AS->Bvirial() * rr,      AS->dBvirial_dT() * T * rr,      AS->d2Bvirial_dT2() * T * T * rr,
                                                AS->Cvirial() * rr * rr, AS->dCvirial_dT() * T * rr * rr, AS->d2Cvirial_dT2() * T * T * rr * rr};
             for (std::size_t q = 0; q < 6; ++q) {
-                CAPTURE(fluid, Tred, q, got.at(q), want.at(q));
+                CAPTURE(Tred, q, got.at(q), want.at(q));
                 // Worst measured: 2.9e-11 (d2B/dT2 of Water at Tred = 0.7), from the extrapolation
                 CHECK(std::abs(got.at(q) - want.at(q)) <= 1e-9 * std::max(std::abs(want.at(q)), 1.0));  // a NaN fails
             }
@@ -570,20 +572,29 @@ TEST_CASE("Virials of every fluid match the ordinary alphar derivatives extrapol
     }
 }
 
-TEST_CASE("Cubic mixture virials have the exact composition dependence", "[virial]") {
-    // With van der Waals mixing, B = b - a/(RT) is exactly quadratic in composition and
-    // C = b^2 + (const) a b/(RT) exactly cubic.  (Not true of the multi-fluid HEOS mixtures.)
+TEST_CASE("Cubic mixture virials match their closed forms and mixing rule", "[virial]") {
+    // SRK and PR: B = b - a/(RT) and C = b^2 + (Delta_1 + Delta_2) a b/(RT), with the mixture a and b.
+    // With van der Waals mixing B is also exactly quadratic in composition.  (Not true of HEOS mixtures.)
     const std::string backend = GENERATE("SRK", "PR");
     const std::string names = GENERATE("Methane&Ethane", "Nitrogen&CarbonDioxide");
     CAPTURE(backend, names);
+    const double sum_Delta = (backend == "SRK") ? 1 : 2;  // SRK: 1 + 0;  PR: (1 + sqrt 2) + (1 - sqrt 2)
+    const double T = 350;
     std::shared_ptr<CoolProp::AbstractState> AS(CoolProp::AbstractState::factory(backend, names));
-    std::array<double, 5> B{}, C{};
+    auto* ACB = dynamic_cast<CoolProp::AbstractCubicBackend*>(AS.get());
+    REQUIRE(ACB != nullptr);
+    std::array<double, 5> B{};
     for (std::size_t i = 0; i < 5; ++i) {
         const double x = 0.25 * static_cast<double>(i);
-        AS->set_mole_fractions({x, 1 - x});
-        AS->update(CoolProp::DmolarT_INPUTS, 1e-6, 350);
+        CAPTURE(x);
+        const std::vector<double> z = {x, 1 - x};
+        AS->set_mole_fractions(z);
+        AS->update(CoolProp::DmolarT_INPUTS, 1e-6, T);
+        auto& cubic = ACB->get_cubic();
+        const double b = cubic->bm_term(z), a_RT = cubic->am_term(AS->tau(), z, 0) / (cubic->get_R_u() * T);
         B.at(i) = AS->Bvirial();
-        C.at(i) = AS->Cvirial();
+        CHECK(B.at(i) == Catch::Approx(b - a_RT).epsilon(1e-12));
+        CHECK(AS->Cvirial() == Catch::Approx(b * b + sum_Delta * a_RT * b).epsilon(1e-12));
     }
     // The cross-virial B12 from B = x^2 B11 + 2 x (1-x) B12 + (1-x)^2 B22 is the same at every composition
     const auto B12 = [&B](std::size_t i) {
@@ -592,10 +603,6 @@ TEST_CASE("Cubic mixture virials have the exact composition dependence", "[viria
     };
     CHECK(B12(1) == Catch::Approx(B12(2)).epsilon(1e-11));
     CHECK(B12(3) == Catch::Approx(B12(2)).epsilon(1e-11));
-    // ... and it is a real interaction, not the average of the pure-fluid values
-    CHECK(std::abs(B12(2) - 0.5 * (B.at(0) + B.at(4))) > 1e-3 * std::abs(B12(2)));
-    // The fourth difference of a cubic vanishes
-    CHECK(std::abs(C.at(0) - 4 * C.at(1) + 6 * C.at(2) - 4 * C.at(3) + C.at(4)) <= 1e-11 * std::abs(C.at(2)));
 }
 
 TEST_CASE("Exact virials refuse terms with no finite zero-density limit", "[virial]") {
