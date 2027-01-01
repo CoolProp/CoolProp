@@ -996,6 +996,44 @@ TEST_CASE("HEOS fast_evaluate with PT_INPUTS: phase tables follow the EOS and th
         check_detection(*W, *Wref, pw, Tw, metastable);
         CHECK(metastable.ok > frozen.ok);
     }
+    SECTION("melting line checked again after tables were built without the check") {
+        // Without the check a Simon curve of several parts is extrapolated from its first part
+        std::shared_ptr<AbstractState> P(AbstractState::factory("HEOS", "ParaHydrogen")), Pref(AbstractState::factory("HEOS", "ParaHydrogen"));
+        std::vector<double> ps, Ts;
+        for (const double pm : {1.2e8, 1.6e8, 1.94e8}) {
+            const double Tm = P->melting_line(iT, iP, pm);
+            for (const double t : {0.97, 0.99, 0.999, 1.01}) {
+                ps.push_back(pm);
+                Ts.push_back(t * Tm);
+            }
+        }
+        {
+            const Restore restore{DONT_CHECK_PROPERTY_LIMITS, get_config_bool(DONT_CHECK_PROPERTY_LIMITS)};
+            set_config_bool(DONT_CHECK_PROPERTY_LIMITS, true);
+            evaluate(*P, ps, Ts, {iDmolar}, PT_INPUTS);
+        }
+        DetectionCount checked;
+        check_detection(*P, *Pref, ps, Ts, checked);
+        CHECK(checked.failed == 9);
+        CHECK(checked.ok == 3);
+    }
+    SECTION("superancillaries off, at the stored triple-point pressure") {
+        // Where that is not quite on the saturation curve, update() takes a liquid just above it
+        const Restore restore{ENABLE_SUPERANCILLARIES, get_config_bool(ENABLE_SUPERANCILLARIES)};
+        set_config_bool(ENABLE_SUPERANCILLARIES, false);
+        for (const char* fluid : {"Fluorine", "Helium", "R1132(E)"}) {
+            std::shared_ptr<AbstractState> A(AbstractState::factory("HEOS", fluid)), Aref(AbstractState::factory("HEOS", fluid));
+            const double ptriple = dynamic_cast<HelmholtzEOSMixtureBackend&>(*A).get_components().at(0).EOS().ptriple;
+            std::vector<double> ps, Ts;
+            for (const double t : {1.01, 1.03, 1.05, 1.1, 1.15}) {
+                for (const double pr : {0.99, 0.99995, 1.00007, 1.001, 1.003, 1.02}) {
+                    Ts.push_back(t * A->Ttriple());
+                    ps.push_back(pr * ptriple);
+                }
+            }
+            check_detection(*A, *Aref, ps, Ts, count);
+        }
+    }
     CHECK(count.ok > 100);
 }
 

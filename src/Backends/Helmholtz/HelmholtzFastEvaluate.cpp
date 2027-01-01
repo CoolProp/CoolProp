@@ -561,6 +561,8 @@ struct HelmholtzEOSMixtureBackend::FastEvaluate
             }
             // So far out equations can have other roots, or none, unless the melting line says that it is a liquid (water)
             if (Ti < (melting_checked ? 0.9 : 0.98) * S.Ttriple) continue;
+            // update() changes its rules at the stored triple-point pressure, which can be off the saturation curve
+            if (!S.superancillary && Ti < S.T_low && std::abs(p / S.p_triple - 1) < 0.01) continue;
             if (Ti < S.T_low && p > S.pmax_lo && p < S.pmax_hi) continue;
             if (p > S.pc) {
                 kind[i] = Kind::dense;
@@ -785,8 +787,9 @@ const HelmholtzEOSMixtureBackend::SaturationTable& HelmholtzEOSMixtureBackend::s
 const HelmholtzEOSMixtureBackend::PhaseTable& HelmholtzEOSMixtureBackend::phase_table() {
     const double Tc = T_critical(), pc = p_critical(), Tt = Ttriple();
     const bool super = get_config_bool(ENABLE_SUPERANCILLARIES) && is_pure() && get_superanc();
+    const bool limits = !get_config_bool(DONT_CHECK_PROPERTY_LIMITS);
     if (phase_detection && phase_detection->Tc == Tc && phase_detection->pc == pc && phase_detection->Ttriple == Tt
-        && phase_detection->superancillary == super)
+        && phase_detection->superancillary == super && phase_detection->limits_checked == limits)
         return *phase_detection;
     constexpr double NaN = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
     auto S = std::make_unique<PhaseTable>();
@@ -794,6 +797,7 @@ const HelmholtzEOSMixtureBackend::PhaseTable& HelmholtzEOSMixtureBackend::phase_
     S->pc = pc;
     S->Ttriple = Tt;
     S->superancillary = super;
+    S->limits_checked = limits;
     S->T_low = 0.9 * Tt + 0.1 * static_cast<double>(calc_Tmax_sat());
     S->T_least = std::max(Tt, static_cast<double>(Tmin()));
     S->p_triple = components[0].EOS().ptriple;

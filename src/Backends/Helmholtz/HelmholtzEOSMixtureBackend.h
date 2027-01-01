@@ -133,6 +133,7 @@ class HelmholtzEOSMixtureBackend : public AbstractState
     {
         static constexpr int intervals = 256, melting_bins = 64;
         double Tc = 0, pc = 0, Ttriple = 0;
+        bool limits_checked = false;  ///< the melting line depends on DONT_CHECK_PROPERTY_LIMITS
         bool superancillary = false;  ///< psat is from the superancillary, and not from the ancillaries
         double per_unit = 0;          ///< intervals per unit of sqrt(1-T/Tc)
         /// ln(p) of the saturated liquid and vapor at the nodes, and the bound on the error in each interval
@@ -457,16 +458,18 @@ class HelmholtzEOSMixtureBackend : public AbstractState
      * consecutive points with the same one also share the temperature-dependent work, so order the points by
      * isotherm where there are isotherms.
      *
-     * PT_INPUTS: pure and pseudo-pure fluids only (ValueError for mixtures, and for an imposed iphase_twophase).
-     * Without an imposed phase it is detected as by update(), from tables where that is clear and by update() itself
-     * close to saturation (within about 0.1 % in p for most fluids, 2 % without a superancillary), to the melting line
+     * PT_INPUTS: pure and pseudo-pure fluids only (ValueError for mixtures, and for an imposed
+     * iphase_twophase). Without an imposed phase (iphase_not_imposed or iphase_unknown) it is detected as by
+     * update(), from tables where that is clear and by update() itself close to saturation (within about 0.1
+     * % in p over most of the range, more close to Tc, and 2 % without a superancillary), to the melting line
      * and to the critical point.  Points that update() rejects, such as those below the melting line, fail.
      *
-     * The density is the root update() finds with that phase, imposed or not, except that very near the critical
-     * temperature some points are solved for which update() fails or takes the root of the other phase.  Points
-     * where the phase does not belong, such as a liquid above the critical temperature or well below its saturation
-     * pressure, are left to update() on a copy of this instance, one at a time, which is slow.  p is returned as
-     * given.
+     * The density is the root update() finds with that phase, imposed or not, except that very near the
+     * critical temperature some points are solved for which update() fails or takes the root of the other
+     * phase.  With EOS put in by change_EOS there are a few such points elsewhere too.  Points where the
+     * phase does not belong, such as a liquid above the critical temperature or well below its saturation
+     * pressure, are left to update() on a copy of this instance, one at a time, which is slow.  p is returned
+     * as given.
      *
      * Mixtures: a homogeneous phase must be imposed (ValueError otherwise), because there is no
      * stability test here: points inside the phase envelope get the metastable or unstable
