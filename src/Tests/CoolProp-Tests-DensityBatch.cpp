@@ -188,8 +188,11 @@ TEST_CASE("HEOS fast_evaluate uses the SIMD kernel and keeps its tables", "[dens
             fallback.push_back(fluid);
             continue;
         }
-        // The next call rebuilds only if this is false
-        CHECK(H.get_density_batch()->matches(H.get_components().at(0).EOS().alphar));
+        evaluate(*AS, {H.rhomolar_critical()}, {1.6 * H.T_critical()});
+        CHECK(H.get_density_batch_builds() == 1);
+        H.get_components().at(0).EOS().alphar.GenExp.elements.at(0).n *= 1.01;
+        evaluate(*AS, {H.rhomolar_critical()}, {1.6 * H.T_critical()});
+        CHECK(H.get_density_batch_builds() == 2);
     }
     CHECK(fallback == std::vector<std::string>{"Ammonia"});
 }
@@ -229,6 +232,23 @@ TEST_CASE("HEOS fast_evaluate fails where update() throws, down to very low temp
                 for (std::size_t o = 0; o < outputs.size(); ++o)
                     CHECK(std::isfinite(r.out[k * outputs.size() + o]) == ok);
             }
+        }
+    }
+    // An invalid saturation state must fail the dome points of every internal chunk, and only those
+    std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", "R134a"));
+    const double T0 = 0.1 * AS->T_critical(), rhor = AS->rhomolar_reducing();
+    std::vector<double> rho(300), T(300, T0);
+    for (std::size_t k = 0; k < rho.size(); ++k)
+        rho[k] = (k < 140 || k % 3 == 0) ? 1e4 * rhor : (k % 3 == 1 ? 6 * rhor : -1.0);
+    const BatchResult many = evaluate(*AS, rho, T, {iP, iHmolar});
+    for (std::size_t k = 0; k < rho.size(); ++k) {
+        const BatchResult one = evaluate(*AS, {rho[k]}, {T0}, {iP, iHmolar});
+        CAPTURE(k, rho[k]);
+        CHECK(many.status[k] == one.status[0]);
+        if (rho[k] == 6 * rhor) CHECK(many.status[k] == fast_evaluate_out_of_range);
+        for (std::size_t o = 0; o < 2; ++o) {
+            const double m = many.out[2 * k + o], s = one.out[o];
+            CHECK(((std::isnan(m) && std::isnan(s)) || std::abs(m - s) <= 1e-12 * std::abs(s)));
         }
     }
     CHECK(nfail > 20);  // the case this test is about does occur

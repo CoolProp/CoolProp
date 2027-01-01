@@ -1932,6 +1932,7 @@ void HelmholtzEOSMixtureBackend::fast_evaluate(CoolProp::input_pairs input_pair,
     if (density_batch && !density_batch->matches(alphar_terms)) density_batch.reset();
     if (!density_batch && HelmholtzDensityBatch::supported(alphar_terms)) {
         density_batch = std::make_unique<HelmholtzDensityBatch>(alphar_terms);
+        ++density_batch_builds;
     }
 
     const SimpleState reducing = calc_reducing_state_nocache(mole_fractions);

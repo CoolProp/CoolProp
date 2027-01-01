@@ -366,6 +366,22 @@ recorded history of finished or abandoned work were dropped (they remain in
   branch, 0/909 on master, scattered in k).  Trace the solver from the seed
   backward.
 
+### Batched evaluation over densities (HEOS `fast_evaluate`)
+
+- At fixed tau, generalized-exponential terms with the same delta part collapse
+  into one coefficient, and terms sharing `exp(-c*delta^l - ...)` form one
+  polynomial in delta (water: 54 terms, 7 groups).  Vectorizing over the terms of
+  one state gained little in teqp; vectorizing over densities gains a lot.
+- `HelmholtzDensityBatch::matches()` compares the coefficients on every call, so
+  editing `elements` in place is picked up.  The scalar kernel (COO-235) is not:
+  call `finish()` after such an edit before using `update()` as the reference.
+- The superancillary is extrapolated below the triple point and can give negative
+  or overflowing saturation densities.  `update()` throws there; batch code must
+  validate the endpoints itself or it returns NaN/inf with status ok.
+- Time on an idle machine only: `dev/density_batch/time_when_idle.sh` rejects runs
+  that overlapped with other load.  Contention once doubled the scalar time and so
+  inflated the apparent speedup.
+
 ## Fluid data, superancillaries and transport
 
 - **Validate E/Z SMILES against the stored InChI.** Slash directions depend

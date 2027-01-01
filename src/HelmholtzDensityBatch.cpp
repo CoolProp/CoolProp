@@ -41,8 +41,8 @@ namespace {
 }  // namespace batch_baseline
 
 // GCC for Windows does not align the stack to 32 or 64 bytes (GCC bug 54412), which the wider vectors
-// need, so MinGW gets the baseline kernel only.
-#    if defined(__x86_64__) && (!defined(_WIN32) || defined(__clang__))
+// need, so MinGW and Cygwin get the baseline kernel only.
+#    if defined(__x86_64__) && (!(defined(_WIN32) || defined(__CYGWIN__)) || defined(__clang__))
 #        define BATCH_X86 1
 #        if defined(__clang__)
 #            pragma clang attribute push(__attribute__((target("avx2,fma"))), apply_to = function)

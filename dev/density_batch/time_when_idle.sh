@@ -4,7 +4,12 @@
 set -uo pipefail
 core=2
 out=dev/density_batch
-sibs=$(tr ',-' '  ' < "/sys/devices/system/cpu/cpu$core/topology/thread_siblings_list") || exit 1
+sibs=$(tr ',' ' ' < "/sys/devices/system/cpu/cpu$core/topology/thread_siblings_list") || exit 1
+case " $sibs " in
+    *-*) echo "cannot parse sibling list '$sibs'" >&2; exit 1 ;;
+    *" $core "*) ;;
+    *) echo "sibling list '$sibs' does not contain cpu$core" >&2; exit 1 ;;
+esac
 
 # Every reading goes through num(): a missing one must stop the script, not count as "no load"
 num() { case "$1" in '' | *[!0-9]*) echo "bad reading '$1' for $2" >&2; exit 1 ;; *) echo "$1" ;; esac; }
@@ -31,20 +36,20 @@ for round in 1 2; do
     for v in generic native; do
         while :; do
             until quiet; do sleep 20; done
-            a=$(busy cpu) && o=$(own) && s=$(sibling) || exit 1
+            a=$(busy cpu) && c=$(busy "cpu$core") && o=$(own) && s=$(sibling) || exit 1
             t=$(date +%s)
             taskset -c "$core" "./build_batch_$v/Main" Water R134a > "$out/tmp.txt" || exit 1
-            a2=$(busy cpu) && o2=$(own) && s2=$(sibling) || exit 1
+            a2=$(busy cpu) && c2=$(busy "cpu$core") && o2=$(own) && s2=$(sibling) || exit 1
             el=$(($(date +%s) - t))
             [ "$a2" -gt "$a" ] && [ "$o2" -gt "$o" ] || { echo "CPU counters did not advance" >&2; exit 1; }
-            other=$((a2 - a - o2 + o)) sib=$((s2 - s))
-            # Jiffies are 1/100 s: allow others 0.3 CPUs on average, and 2% of our core's other thread
-            if [ "$other" -lt $((30 * (el + 1))) ] && [ "$sib" -le $((2 * (el + 1))) ]; then
+            other=$((a2 - a - o2 + o)) sib=$((s2 - s)) same=$((c2 - c - o2 + o))
+            # Jiffies are 1/100 s: allow others 0.3 CPUs on average, and 2% of our core or its other thread
+            if [ "$other" -lt $((30 * (el + 1))) ] && [ "$sib" -le $((2 * (el + 1))) ] && [ "$same" -le $((2 * (el + 1))) ]; then
                 mv "$out/tmp.txt" "$out/boltzmann_${v}_$round.txt"
-                echo "$v round $round: kept (${el}s, other load $other, sibling thread $sib jiffies)"
+                echo "$v round $round: kept (${el}s, other load $other, same core $same, sibling thread $sib jiffies)"
                 break
             fi
-            echo "$v round $round: discarded (other load $other, sibling thread $sib jiffies in ${el}s)"
+            echo "$v round $round: discarded (other load $other, same core $same, sibling thread $sib jiffies in ${el}s)"
         done
     done
 done

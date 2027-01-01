@@ -109,6 +109,7 @@ class HelmholtzEOSMixtureBackend : public AbstractState
 
     /// Tables for fast_evaluate(), built on first use and rebuilt when they no longer match the EOS
     std::unique_ptr<HelmholtzDensityBatch> density_batch;
+    std::size_t density_batch_builds = 0;  ///< How many times density_batch was built
 
     std::vector<CoolPropFluid> components;  ///< The components that are in use
     bool is_pure_or_pseudopure;             ///< A flag for whether the substance is a pure or pseudo-pure fluid (true) or a mixture (false)
@@ -425,7 +426,8 @@ class HelmholtzEOSMixtureBackend : public AbstractState
      * fluids) and without an imposed phase, the status is fast_evaluate_unsupported_input.
      *
      * A point fails (fast_evaluate_out_of_range) if it has no finite pressure, or if it is in the dome
-     * and a saturation state is not valid.  As with update(), a property can be NaN with status ok
+     * and a saturation state is not valid (its h and s are checked only if an output other than T, p,
+     * density or Q is requested).  As with update(), a property can be NaN with status ok
      * where it does not exist, such as the speed of sound inside the spinodal.
      *
      * The first call, and the first after the EOS changes, allocates; the others do not.  One
@@ -437,6 +439,10 @@ class HelmholtzEOSMixtureBackend : public AbstractState
     /// The tables fast_evaluate() last used, or nullptr if it has not run or used the scalar fallback
     const HelmholtzDensityBatch* get_density_batch() const {
         return density_batch.get();
+    }
+    /// How many times this instance has built those tables
+    std::size_t get_density_batch_builds() const {
+        return density_batch_builds;
     }
 
     const std::vector<CoolPropFluid>& get_components() const {
