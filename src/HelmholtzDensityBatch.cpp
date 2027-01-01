@@ -164,6 +164,10 @@ bool HelmholtzDensityBatch::supported(const std::vector<Part>& parts) {
             }
         }
         if (part.gaob != nullptr && part.gaob->enabled) {
+            const ResidualHelmholtzGaoB& B = *part.gaob;  // its coefficients are public: check what only its constructor did
+            for (const auto* v : {&B.t, &B.d, &B.eta, &B.beta, &B.gamma, &B.epsilon, &B.b}) {
+                if (v->size() != B.n.size()) throw ValueError("HelmholtzDensityBatch: GaoB coefficients differ in length");
+            }
             for (const double d : part.gaob->d) {
                 if (!std::isfinite(d)) return false;
                 column_of(d, reals);

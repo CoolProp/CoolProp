@@ -2037,10 +2037,13 @@ void HelmholtzEOSMixtureBackend::fast_evaluate(CoolProp::input_pairs input_pair,
         double a0 = 0, a0_lndelta = 0, a0t = 0, a0tt = 0;
         if (second_order) {
             const HelmholtzDerivatives id = calc_all_alpha0_derivs_nocache(mole_fractions, tau, 1.0, Tr, rhor);
-            a0 = id.alphar;
-            a0_lndelta = id.dalphar_ddelta;
-            a0t = id.dalphar_dtau;
-            a0tt = id.d2alphar_dtau2;
+            // For mixtures alpha0 is a sum of x_i*(R_i/Rmix)*alpha0_i with the cached Rmix, which is stale if the
+            // gas-constant configuration changed since the last update(); put it on the R used here.
+            const double scale = is_pure_or_pseudopure ? 1.0 : static_cast<double>(gas_constant()) / R;
+            a0 = scale * id.alphar;
+            a0_lndelta = scale * id.dalphar_ddelta;
+            a0t = scale * id.dalphar_dtau;
+            a0tt = scale * id.d2alphar_dtau2;
         }
 
         // Molar properties of entry i of the work arrays, as the calc_*molar() functions

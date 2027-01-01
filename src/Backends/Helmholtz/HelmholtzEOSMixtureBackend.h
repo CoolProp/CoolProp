@@ -441,7 +441,8 @@ class HelmholtzEOSMixtureBackend : public AbstractState
                        const CoolProp::parameters* outputs, std::size_t N_outputs, double* out_buffer, std::size_t out_buffer_size, int* status_flags,
                        std::size_t status_flags_size, CoolProp::phases imposed_phase = CoolProp::iphase_not_imposed) override;
 
-    /// The tables fast_evaluate() last used, or nullptr if it has not run or used the scalar fallback
+    /// The tables fast_evaluate() last used, or nullptr if it has not run or used the
+    /// scalar fallback (same results, no speedup; see HelmholtzDensityBatch::supported)
     [[nodiscard]] const HelmholtzDensityBatch* get_density_batch() const {
         return density_batch.get();
     }

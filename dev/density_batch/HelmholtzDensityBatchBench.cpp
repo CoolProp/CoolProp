@@ -228,8 +228,12 @@ int check() {
 
 int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "check") == 0) return check();
-    const std::vector<std::string> fluids = argc > 1 ? std::vector<std::string>(argv + 1, argv + argc)
-                                                     : std::vector<std::string>{"Water", "CarbonDioxide", "R134a", "n-Propane", "Ammonia"};
+    // Names of pure fluids to time, and "mixtures" for the built-in mixtures; everything by default
+    std::vector<std::string> fluids(argv + 1, argv + argc);
+    if (fluids.empty()) fluids = {"Water", "CarbonDioxide", "R134a", "n-Propane", "Ammonia", "mixtures"};
+    const auto last = std::remove(fluids.begin(), fluids.end(), "mixtures");
+    const bool mixtures_too = last != fluids.end();
+    fluids.erase(last, fluids.end());
     for (const std::string& fluid : fluids) {
         std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", fluid));
         auto& H = dynamic_cast<HelmholtzEOSMixtureBackend&>(*AS);
@@ -373,6 +377,6 @@ int main(int argc, char** argv) {
             }
         }
     }
-    if (argc == 1) time_mixtures();
+    if (mixtures_too) time_mixtures();
     return 0;
 }

@@ -10,7 +10,7 @@
 
 namespace CoolProp {
 
-/** Residual Helmholtz energy of one pure fluid at one tau and many deltas.
+/** Residual Helmholtz energy of a pure fluid, or of a mixture at fixed composition, at one tau and many deltas.
  *
  * Two things make this faster than calling all()/all_deltaonly() per density:
  *

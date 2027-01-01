@@ -6,6 +6,7 @@
 
 #    include "Backends/Helmholtz/HelmholtzEOSMixtureBackend.h"
 #    include "CoolProp/AbstractState.h"
+#    include "CoolProp/Configuration.h"
 #    include "CoolProp/CoolProp.h"
 #    include "CoolProp/Exceptions.h"
 #    include "CoolProp/fluids/HelmholtzDensityBatch.h"
@@ -400,13 +401,13 @@ TEST_CASE("HEOS fast_evaluate follows changes to the EOS", "[density_batch][fast
              {&ResidualHelmholtzGaoB::n, &ResidualHelmholtzGaoB::t, &ResidualHelmholtzGaoB::d, &ResidualHelmholtzGaoB::eta,
               &ResidualHelmholtzGaoB::beta, &ResidualHelmholtzGaoB::gamma, &ResidualHelmholtzGaoB::epsilon, &ResidualHelmholtzGaoB::b}) {
             std::shared_ptr<AbstractState> A(AbstractState::factory("HEOS", "Ammonia")), Aref(AbstractState::factory("HEOS", "Ammonia"));
-            const double before = evaluate(*A, rn, tn, {iP}).out[0];
+            const double before = evaluate(*A, rn, tn).out[1];
             for (AbstractState* S : {A.get(), Aref.get()})
                 (dynamic_cast<HelmholtzEOSMixtureBackend&>(*S).get_components().at(0).EOS().alphar.GaoB.*member).at(0) *= 1.05;
             const BatchResult r = evaluate(*A, rn, tn);
             CHECK(dynamic_cast<HelmholtzEOSMixtureBackend&>(*A).get_density_batch_builds() == 2);
             CHECK(std::isfinite(r.out[1]));
-            CHECK(r.out[1] != before);
+            CHECK(std::abs(r.out[1] / before - 1) > 1e-9);
             for (std::size_t k = 0; k < rn.size(); ++k) {
                 Aref->update(DmolarT_INPUTS, rn[k], tn[k]);
                 check_row(r, k, *Aref, 1e-10);
@@ -446,8 +447,8 @@ TEST_CASE("HEOS fast_evaluate matches update() for homogeneous mixtures", "[dens
         std::string fluids;
         std::vector<double> x1, x2;
     };
-    // Departure functions; non-analytic terms in both components; GaoB; a pair without a departure function;
-    // ten components; and a component that is absent
+    // A departure function; non-analytic terms in both components; GaoB, and a pair with F_ij = 0; another
+    // departure function; ten components; and a component that is absent
     const std::vector<Mix> mixes = {
       {"Methane&Ethane", {0.4, 0.6}, {0.9, 0.1}},
       {"CarbonDioxide&Water", {0.3, 0.7}, {0.95, 0.05}},
@@ -494,6 +495,9 @@ TEST_CASE("HEOS fast_evaluate follows changes to a mixture model", "[density_bat
     SECTION("F_ij set to zero") {
         both([](AbstractState& A) { A.set_binary_interaction_double(0, 1, "Fij", 0.0); });
     }
+    SECTION("another departure function") {
+        both([](AbstractState& A) { A.set_binary_interaction_string(0, 1, "function", "Methane-Nitrogen"); });
+    }
     SECTION("a reducing parameter") {
         both([](AbstractState& A) { A.set_binary_interaction_double(0, 1, "gammaT", 1.1); });
     }
@@ -511,6 +515,36 @@ TEST_CASE("HEOS fast_evaluate follows changes to a mixture model", "[density_bat
             E.DepartureFunctionMatrix.at(1).at(0) = fresh;
         });
     }
+}
+
+TEST_CASE("HEOS fast_evaluate follows the gas-constant configuration", "[density_batch][fast_evaluate][mixture]") {
+    struct Restore
+    {
+        bool normalize = get_config_bool(NORMALIZE_GAS_CONSTANTS);
+        double R = get_config_double(R_U_CODATA);
+        Restore() = default;
+        Restore(const Restore&) = delete;
+        Restore& operator=(const Restore&) = delete;
+        Restore(Restore&&) = delete;
+        Restore& operator=(Restore&&) = delete;
+        ~Restore() {
+            set_config_bool(NORMALIZE_GAS_CONSTANTS, normalize);
+            set_config_double(R_U_CODATA, R);
+        }
+    } restore;
+    std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", "Methane&Water")), ref(AbstractState::factory("HEOS", "Methane&Water"));
+    for (AbstractState* A : {AS.get(), ref.get()})
+        A->set_mole_fractions({0.4, 0.6});
+    set_config_bool(NORMALIZE_GAS_CONSTANTS, true);
+    check_mixture(*AS, *ref, 1e-11);  // caches the gas constant
+    SECTION("component gas constants") {
+        set_config_bool(NORMALIZE_GAS_CONSTANTS, false);
+    }
+    SECTION("another universal constant") {
+        set_config_double(R_U_CODATA, 8.4);
+    }
+    check_mixture(*AS, *ref, 1e-11);
+    check_mixture(*AS, *ref, 1e-11);  // and again, with update() not called on AS in between
 }
 
 TEST_CASE("HEOS fast_evaluate rejects misuse", "[density_batch][fast_evaluate]") {
