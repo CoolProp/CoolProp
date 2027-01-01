@@ -957,10 +957,17 @@ TEST_CASE("HEOS fast_evaluate with PT_INPUTS: detected phases, all outputs", "[d
 }
 
 TEST_CASE("HEOS fast_evaluate with PT_INPUTS: phase tables follow the EOS and the configuration", "[density_batch][fast_evaluate]") {
-    struct Restore
+    class Restore
     {
         configuration_keys key;
         bool value;
+
+       public:
+        explicit Restore(configuration_keys key) : key(key), value(get_config_bool(key)) {}
+        Restore(const Restore&) = delete;
+        Restore& operator=(const Restore&) = delete;
+        Restore(Restore&&) = delete;
+        Restore& operator=(Restore&&) = delete;
         ~Restore() {
             set_config_bool(key, value);
         }
@@ -968,9 +975,9 @@ TEST_CASE("HEOS fast_evaluate with PT_INPUTS: phase tables follow the EOS and th
     DetectionCount count;
     std::vector<double> p, T;
     for (const double t : {200.0, 250.0, 300.0, 340.0, 360.0, 373.0, 400.0}) {
-        for (double pr = 1e3; pr < 2e7; pr *= 1.5) {
+        for (int i = 0; i < 25; ++i) {
             T.push_back(t);
-            p.push_back(pr);
+            p.push_back(1e3 * std::pow(1.5, i));
         }
     }
     std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", "R134a")), ref(AbstractState::factory("HEOS", "R134a"));
@@ -981,7 +988,7 @@ TEST_CASE("HEOS fast_evaluate with PT_INPUTS: phase tables follow the EOS and th
         check_detection(*AS, *ref, p, T, count);
     }
     SECTION("superancillaries off") {
-        const Restore restore{ENABLE_SUPERANCILLARIES, get_config_bool(ENABLE_SUPERANCILLARIES)};
+        const Restore restore(ENABLE_SUPERANCILLARIES);
         set_config_bool(ENABLE_SUPERANCILLARIES, false);
         check_detection(*AS, *ref, p, T, count);
     }
@@ -991,7 +998,7 @@ TEST_CASE("HEOS fast_evaluate with PT_INPUTS: phase tables follow the EOS and th
         DetectionCount frozen, metastable;
         check_detection(*W, *Wref, pw, Tw, frozen);
         CHECK(frozen.failed > 0);
-        const Restore restore{DONT_CHECK_PROPERTY_LIMITS, get_config_bool(DONT_CHECK_PROPERTY_LIMITS)};
+        const Restore restore(DONT_CHECK_PROPERTY_LIMITS);
         set_config_bool(DONT_CHECK_PROPERTY_LIMITS, true);
         check_detection(*W, *Wref, pw, Tw, metastable);
         CHECK(metastable.ok > frozen.ok);
@@ -1008,7 +1015,7 @@ TEST_CASE("HEOS fast_evaluate with PT_INPUTS: phase tables follow the EOS and th
             }
         }
         {
-            const Restore restore{DONT_CHECK_PROPERTY_LIMITS, get_config_bool(DONT_CHECK_PROPERTY_LIMITS)};
+            const Restore restore(DONT_CHECK_PROPERTY_LIMITS);
             set_config_bool(DONT_CHECK_PROPERTY_LIMITS, true);
             evaluate(*P, ps, Ts, {iDmolar}, PT_INPUTS);
         }
@@ -1019,7 +1026,7 @@ TEST_CASE("HEOS fast_evaluate with PT_INPUTS: phase tables follow the EOS and th
     }
     SECTION("superancillaries off, at the stored triple-point pressure") {
         // Where that is not quite on the saturation curve, update() takes a liquid just above it
-        const Restore restore{ENABLE_SUPERANCILLARIES, get_config_bool(ENABLE_SUPERANCILLARIES)};
+        const Restore restore(ENABLE_SUPERANCILLARIES);
         set_config_bool(ENABLE_SUPERANCILLARIES, false);
         for (const char* fluid : {"Fluorine", "Helium", "R1132(E)"}) {
             std::shared_ptr<AbstractState> A(AbstractState::factory("HEOS", fluid)), Aref(AbstractState::factory("HEOS", fluid));

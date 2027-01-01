@@ -2351,6 +2351,7 @@ TEST_CASE("fast_evaluate works with IF97 backend", "[fast_evaluate][IF97]") {
     }
 }
 
+// NOLINTNEXTLINE(cert-err58-cpp,bugprone-throwing-static-initialization): a Catch2 registration
 TEST_CASE("fast_evaluate is not implemented for HEOS with enthalpy and pressure", "[fast_evaluate][HEOS]") {
     using namespace CoolProp;
     std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", "Water"));
