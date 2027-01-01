@@ -16,6 +16,7 @@
 #    include <algorithm>
 #    include <array>
 #    include <cmath>
+#    include <cstdlib>
 #    include <limits>
 #    include <memory>
 #    include <string>
@@ -103,6 +104,13 @@ void check_row(const BatchResult& r, std::size_t k, AbstractState& ref, double t
 
 }  // namespace
 
+TEST_CASE("The AVX2 density batch is available where CI requires it", "[density_batch][helmholtz]") {
+    // The tests below leave out instruction sets this CPU lacks; CI sets the variable so that cannot happen unnoticed
+    const char* require = std::getenv("COOLPROP_REQUIRE_AVX2");
+    if (require == nullptr || std::string(require) != "1") SKIP("COOLPROP_REQUIRE_AVX2 is not 1");
+    CHECK(HelmholtzDensityBatch::isa_available(HelmholtzDensityBatch::ISA::avx2));
+}
+
 TEST_CASE("HelmholtzDensityBatch agrees with all() for every instruction set", "[density_batch][helmholtz]") {
     if (!HelmholtzDensityBatch::isa_available(HelmholtzDensityBatch::ISA::baseline)) SKIP("no vector extensions in this compiler");
     // Water, CO2: non-analytic; R125: Lemmon2005; Methanol: double exponential; Propane: Gaussians; Ammonia: GaoB
@@ -127,6 +135,20 @@ TEST_CASE("HelmholtzDensityBatch agrees with all() for every instruction set", "
                 std::vector<std::vector<double>> d(5, std::vector<double>(N)), s(6, std::vector<double>(N));
                 B.set_tau(tau, true);
                 B.delta_derivatives(delta.data(), N, 4, {d[0].data(), d[1].data(), d[2].data(), d[3].data(), d[4].data()});
+                for (int kmax = 1; kmax < 4; ++kmax) {  // the lower orders have their own instantiations
+                    std::vector<std::vector<double>> low(5, std::vector<double>(N, -99.0));
+                    B.delta_derivatives(delta.data(), N, kmax, {low[0].data(), low[1].data(), low[2].data(), low[3].data(), low[4].data()});
+                    for (int k = 0; k < 5; ++k) {
+                        for (std::size_t i = 0; i < N; ++i) {
+                            CAPTURE(fluid, static_cast<int>(isa), tau, delta[i], kmax, k);
+                            if (k > kmax) {
+                                CHECK(low[k][i] == -99.0);  // not written
+                            } else {
+                                CHECK(std::abs(low[k][i] - d[k][i]) <= 1e-13 * std::abs(d[k][i]));
+                            }
+                        }
+                    }
+                }
                 B.second_order(delta.data(), N, {s[0].data(), s[1].data(), s[2].data(), s[3].data(), s[4].data(), s[5].data()});
                 std::vector<std::array<double, 11>> ref(N);
                 std::array<double, 11> scale{};

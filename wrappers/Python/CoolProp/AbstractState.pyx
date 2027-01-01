@@ -147,12 +147,22 @@ cdef class AbstractState:
         Vectorized cache-bypassing batch evaluation - wrapper of c++ function
         :cpapi:`CoolProp::AbstractState::fast_evaluate`.
 
-        This is a zero-allocation fast path supported on tabular backends
-        (BICUBIC, TTSE), the IF97 backend, and the HEOS backend for pure
-        fluids. For HEOS, order the points by isotherm: consecutive points
-        with the same temperature are evaluated together; pseudo-pure fluids
-        need an imposed phase below their critical temperature. All buffers are caller-allocated
-        and validated for shape before the call:
+        This is a fast path supported on tabular backends (BICUBIC, TTSE),
+        the IF97 backend, and the HEOS backend. All buffers are
+        caller-allocated and validated for shape before the call. One
+        AbstractState must not be used from several threads at once.
+
+        For HEOS:
+
+        * Order the points by isotherm: consecutive points with the same
+          temperature are evaluated together.
+        * Mixtures need a homogeneous ``imposed_phase`` (e.g. ``iphase_gas``),
+          otherwise ``ValueError`` is raised. Stability is not checked.
+        * Pseudo-pure fluids need an imposed phase below their critical
+          temperature.
+        * The first call allocates internal tables that later calls reuse.
+
+        Parameters:
 
         :param input_pair: One of ``HmolarP_INPUTS``, ``PT_INPUTS`` (tabular)
             or ``PT_INPUTS``/``HmolarP_INPUTS``/``HmassP_INPUTS`` (IF97)

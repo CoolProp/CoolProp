@@ -164,6 +164,8 @@ jobs:
       shell: bash
       env:
         COOLPROP_REQUIRE_LOCALE_TESTS: "1"
+        # Fail, rather than leave out the AVX2 kernel, if the runner's CPU lacks it
+        COOLPROP_REQUIRE_AVX2: "1"
       # Execute tests defined by the CMake configuration.
       # See https://cmake.org/cmake/help/latest/manual/ctest.1.html for more detail
       run: |

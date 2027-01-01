@@ -95,7 +95,9 @@ bool HelmholtzDensityBatch::isa_available(ISA isa) {
         case ISA::avx2:
             return __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma");
         case ISA::avx512:
-            return __builtin_cpu_supports("avx512f") && __builtin_cpu_supports("avx512dq");
+            // The kernel is compiled for all four, and a hypervisor can mask them separately
+            return __builtin_cpu_supports("avx512f") && __builtin_cpu_supports("avx512dq") && __builtin_cpu_supports("avx2")
+                   && __builtin_cpu_supports("fma");
     }
     return false;
 #elif defined(BATCH_HAVE_KERNEL)

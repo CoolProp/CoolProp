@@ -75,11 +75,12 @@ class HelmholtzDensityBatch
     /// Collapse the terms at this tau.  @param second_order also prepare the tau derivatives
     void set_tau(double tau, bool second_order);
 
-    /// alphar and its first `kmax` (1 to 4) delta derivatives; out[k] has room for N values.
+    /// alphar and its first `kmax` (1 to 4) delta derivatives; out[0..kmax] each have room for N values.
+    /// Every delta must be positive and normal: this is not checked, and a negative one gives a finite, meaningless result.
     void delta_derivatives(const double* delta, std::size_t N, int kmax, const std::array<double*, 5>& out) const;
 
     /// All derivatives to second order, in the order a00, a10, a20, a01, a11, a02 (delta index first).
-    /// Requires set_tau(tau, true).
+    /// Requires set_tau(tau, true).  Every delta must be positive and normal, which is not checked.
     void second_order(const double* delta, std::size_t N, const std::array<double*, 6>& out) const;
 
     /// out[i] = ln(x[i]) for positive normal x
