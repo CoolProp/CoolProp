@@ -156,8 +156,10 @@ cdef class AbstractState:
 
         For HEOS:
 
-        * Order the points by isotherm: consecutive points with the same
-          temperature are evaluated together.
+        * Points may have any temperatures, but consecutive points with the
+          same one are faster: order the points by isotherm if there are any.
+        * ``PT_INPUTS`` needs a pure or pseudo-pure fluid and a homogeneous
+          phase, from ``imposed_phase`` or :meth:`specify_phase`.
         * Mixtures need a homogeneous phase, from ``imposed_phase`` (e.g.
           ``iphase_gas``) or :meth:`specify_phase`, otherwise ``ValueError``
           is raised. Stability is not checked.
@@ -169,7 +171,7 @@ cdef class AbstractState:
 
         :param input_pair: One of ``HmolarP_INPUTS``, ``PT_INPUTS`` (tabular)
             or ``PT_INPUTS``/``HmolarP_INPUTS``/``HmassP_INPUTS`` (IF97)
-            or ``DmolarT_INPUTS``/``DmassT_INPUTS`` (HEOS).
+            or ``DmolarT_INPUTS``/``DmassT_INPUTS``/``PT_INPUTS`` (HEOS).
         :param val1: 1D contiguous array of first inputs, length ``N_inputs``.
         :param val2: 1D contiguous array of second inputs, length ``N_inputs``.
         :param outputs: 1D int32 array of CoolProp output keys (e.g.

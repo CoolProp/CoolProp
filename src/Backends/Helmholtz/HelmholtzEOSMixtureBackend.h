@@ -12,6 +12,7 @@
 #include "CoolProp/Configuration.h"
 #include "CoolProp/fluids/HelmholtzDensityBatch.h"
 
+#include <array>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -111,6 +112,20 @@ class HelmholtzEOSMixtureBackend : public AbstractState
     std::unique_ptr<HelmholtzDensityBatch> density_batch;
     std::vector<HelmholtzDensityBatch::Part> density_batch_parts;  ///< Scratch for fast_evaluate()
     std::size_t density_batch_builds = 0;                          ///< How many times density_batch was built
+    struct FastEvaluate;                                           ///< One call of fast_evaluate()
+    std::size_t fast_evaluate_fallback_count = 0;                  ///< Points fast_evaluate() left to update(PT_INPUTS)
+
+    /// Saturated-liquid density from the ancillary, tabulated against sqrt(1-T/Tc): the seed of fast_evaluate() for
+    /// the density of a liquid
+    struct LiquidSeeds
+    {
+        static constexpr int intervals = 256;
+        double Tc = 0, Ttriple = 0, rhoc = 0;
+        double per_unit = 0;  ///< intervals per unit of sqrt(1-T/Tc)
+        std::array<double, intervals + 1> rho{};
+    };
+    std::unique_ptr<LiquidSeeds> liquid_seed_table;
+    const LiquidSeeds& liquid_seeds();
 
     std::vector<CoolPropFluid> components;  ///< The components that are in use
     bool is_pure_or_pseudopure;             ///< A flag for whether the substance is a pure or pseudo-pure fluid (true) or a mixture (false)
@@ -410,14 +425,19 @@ class HelmholtzEOSMixtureBackend : public AbstractState
         }
     }
 
-    /** Batch evaluation at (density, temperature) points, for a fixed composition; see
+    /** Batch evaluation at (density, temperature) or (pressure, temperature) points, for a fixed composition; see
      * AbstractState::fast_evaluate for the contract.
      *
-     * Inputs: DmolarT_INPUTS or DmassT_INPUTS.  Outputs: T, p, density, h, s, u, g, a, cp, cv (molar
+     * Inputs: DmolarT_INPUTS, DmassT_INPUTS or PT_INPUTS.  Outputs: T, p, density, h, s, u, g, a, cp, cv (molar
      * and mass), speed of sound and Q.
      *
-     * Consecutive points with the same temperature share the temperature-dependent work and go
-     * through the SIMD kernel together, so order the points by isotherm.
+     * Points are evaluated together through a SIMD kernel, in the order given.  Any temperatures will do, but
+     * consecutive points with the same one also share the temperature-dependent work, so order the points by
+     * isotherm where there are isotherms.
+     *
+     * PT_INPUTS: pure and pseudo-pure fluids only, and a homogeneous phase must be imposed (ValueError otherwise).
+     * The density is the root update() finds with that phase imposed; a point that the batch solver cannot place
+     * in the phase is solved by update() on a copy of this instance.  p is returned as given.
      *
      * Mixtures: a homogeneous phase must be imposed (ValueError otherwise), because there is no
      * stability test here: points inside the phase envelope get the metastable or unstable
@@ -445,6 +465,10 @@ class HelmholtzEOSMixtureBackend : public AbstractState
     /// scalar fallback (same results, no speedup; see HelmholtzDensityBatch::supported)
     [[nodiscard]] const HelmholtzDensityBatch* get_density_batch() const {
         return density_batch.get();
+    }
+    /// How many points fast_evaluate() has left to update(PT_INPUTS), over all calls
+    [[nodiscard]] std::size_t get_fast_evaluate_fallback_count() const {
+        return fast_evaluate_fallback_count;
     }
     /// How many times this instance has built those tables
     [[nodiscard]] std::size_t get_density_batch_builds() const {

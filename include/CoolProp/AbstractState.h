@@ -992,14 +992,15 @@ class AbstractState
      * property from the instance.
      *
      * A backend may keep internal tables on the instance: HEOS builds them on
-     * the first call, or after the model changes, and sets them for each
-     * isotherm; that allocates, later calls normally do not. So one instance
+     * the first call, or after the model changes, and sets them for the
+     * temperatures of the points; that allocates, later calls normally do not. So one instance
      * must not be used from several threads at once, not even for
      * fast_evaluate() alone.
      *
      * Backends opt in; the default impl here throws NotImplementedError.
      * Currently overridden by: TabularBackend (Bicubic, TTSE), IF97Backend, SVDSBTLBackend, and
-     * HEOS with density-temperature inputs (mixtures: with a homogeneous phase imposed).
+     * HEOS with density-temperature inputs (mixtures: with a homogeneous phase imposed) or, for
+     * pure fluids with a homogeneous phase imposed, pressure-temperature inputs.
      *
      * Output layout: out_buffer[k * N_outputs + o] is output index o at point k.
      *

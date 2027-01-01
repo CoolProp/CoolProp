@@ -37,6 +37,8 @@ class HelmholtzDensityBatch
     static ISA best_isa();
     /// Whether a given instruction set can be used here
     static bool isa_available(ISA isa);
+    /// States the kernel evaluates at a time; fewer cost as much
+    [[nodiscard]] std::size_t lanes() const;
 
     /** One set of terms in a weighted sum sharing tau and delta.  A pure fluid is one part of weight 1; a
      * mixture has x_i for each component and x_i*x_j*F_ij for each departure function.  The pointers are

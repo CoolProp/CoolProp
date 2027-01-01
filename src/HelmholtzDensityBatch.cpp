@@ -432,6 +432,18 @@ void HelmholtzDensityBatch::build_tau_factors() {
     }
 }
 
+std::size_t HelmholtzDensityBatch::lanes() const {
+#if defined(BATCH_X86)
+    if (isa == ISA::avx512) return batch_avx512::LANES;
+    if (isa == ISA::avx2) return batch_avx2::LANES;
+#endif
+#if defined(BATCH_HAVE_KERNEL)
+    return batch_baseline::LANES;
+#else
+    return 1;
+#endif
+}
+
 double* HelmholtzDensityBatch::mixed_scratch() {
     constexpr std::size_t max_lanes = 16, align = 8;  // doubles
     mixed_work.resize(slot_column.size() * 3 * max_lanes + align);

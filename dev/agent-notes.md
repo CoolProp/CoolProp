@@ -382,6 +382,16 @@ recorded history of finished or abandoned work were dropped (they remain in
 - The superancillary is extrapolated below the triple point and can give negative
   or overflowing saturation densities.  `update()` throws there; batch code must
   validate the endpoints itself or it returns NaN/inf with status ok.
+- Points whose neighbors have other temperatures go through the mixed-temperature
+  kernel (`mixed_*`): coefficients per lane, one vector exp per distinct tau factor.
+  Runs of at least `lanes()` equal temperatures keep the isotherm kernel.
+- PT inputs iterate on density for all unconverged points together.  A root is
+  taken only with the slope and curvature `solver_rho_Tp` asks of the phase; the
+  rest goes to `update()` on a copy, because HEOS promises not to touch its state.
+  Compare such densities through p(rho) or p's rounding over dp/drho, not with a
+  flat tolerance: near the critical point the density is ill-conditioned.
+- Near zero density the delta^0 terms of Bender-type equations cancel by up to
+  1e10, so kernel and `all()` differ there by more than 1e-11; neither is wrong.
 - Time on an idle machine only: `dev/density_batch/time_when_idle.sh` rejects runs
   that overlapped with other load.  Contention once doubled the scalar time and so
   inflated the apparent speedup.

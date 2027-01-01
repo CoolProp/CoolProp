@@ -1,0 +1,724 @@
+// HelmholtzEOSMixtureBackend::fast_evaluate: batch evaluation on top of HelmholtzDensityBatch
+
+#include "HelmholtzEOSMixtureBackend.h"
+#include "CoolProp/DataStructures.h"
+#include "CoolProp/Exceptions.h"
+
+#include <algorithm>
+#include <array>
+#include <cfloat>
+#include <cmath>
+#include <cstddef>
+#include <limits>
+#include <memory>
+#include <optional>
+
+namespace CoolProp {
+
+namespace {
+/// What an output of HelmholtzEOSMixtureBackend::fast_evaluate needs
+enum class BatchOutput : unsigned char
+{
+    unsupported,
+    pressure_only,  ///< nothing beyond dalphar/ddelta
+    lever_rule,     ///< second-order set; blended with Q inside the dome
+    homogeneous     ///< second-order set; undefined (NaN) inside the dome
+};
+BatchOutput classify_batch_output(parameters key) {
+    switch (key) {
+        case iT:
+        case iP:
+        case iDmolar:
+        case iDmass:
+        case iQ:
+            return BatchOutput::pressure_only;
+        case iHmolar:
+        case iHmass:
+        case iSmolar:
+        case iSmass:
+        case iUmolar:
+        case iUmass:
+        case iGmolar:
+        case iGmass:
+        case iHelmholtzmolar:
+        case iHelmholtzmass:
+            return BatchOutput::lever_rule;
+        case iCpmolar:
+        case iCpmass:
+        case iCvmolar:
+        case iCvmass:
+        case ispeed_sound:
+            return BatchOutput::homogeneous;
+        default:
+            return BatchOutput::unsupported;
+    }
+}
+/// The kernel takes logarithms, which need a normal number
+bool is_positive_normal(double x) {
+    return x >= std::numeric_limits<double>::min() && x <= std::numeric_limits<double>::max();
+}
+}  // namespace
+
+/// One call of fast_evaluate().  Points are evaluated in blocks of up to `chunk`: runs of equal
+/// temperature with the isotherm kernel, and shorter runs gathered into blocks where every point has
+/// a temperature of its own.
+// The work arrays have `chunk` entries and every index is below n <= chunk; checked access would stop
+// these loops from vectorizing.
+// NOLINTBEGIN(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
+struct HelmholtzEOSMixtureBackend::FastEvaluate
+{
+    static constexpr std::size_t chunk = 128;
+    using Work = std::array<double, chunk>;
+
+    /// The caller's arrays
+    struct Call
+    {
+        input_pairs pair;
+        const double *val1, *T;
+        const parameters* outputs;
+        std::size_t N_outputs;
+        double* out;
+        int* status;
+    };
+
+    HelmholtzEOSMixtureBackend& H;
+    const Call c;
+    const phases phase;
+    const bool impose_homogeneous, second_order, from_pressure;
+    HelmholtzDensityBatch* const batch;
+    const double Tr, rhor, R, M, Tcrit, to_molar;
+    const double NaN = std::numeric_limits<double>::quiet_NaN();
+
+    // The current block: n good points, entry i being point k[i] of the call
+    std::size_t n = 0;
+    std::array<std::size_t, chunk> k{};
+    bool one_T = true;  ///< every entry has the temperature T[0], which set_tau() was called for
+    Work T{}, tau{}, delta{}, lndelta{}, Q{};
+    Work a0{}, a0_lndelta{}, a0t{}, a0tt{};  ///< alpha0 = a0 + a0_lndelta*ln(delta) and its tau derivatives
+    std::array<Work, 6> a{};                 ///< a00, a10, a20, a01, a11, a02
+
+    /// Saturated liquid [0] and vapor [1] values of the lever-rule properties, for points in the dome
+    struct
+    {
+        bool filled = false;
+        bool valid = false;  ///< update() would accept both saturation states
+        double p = 0;
+        std::array<double, 2> h{}, s{}, u{}, helm{}, gibbs{};
+    } ends;
+
+    std::unique_ptr<HelmholtzEOSMixtureBackend> spare;  ///< where update() runs, so that the state of H is left alone
+
+    FastEvaluate(HelmholtzEOSMixtureBackend& H, const Call& c, phases phase, bool impose_homogeneous, bool second_order, const SimpleState& reducing)
+      : H(H),
+        c(c),
+        phase(phase),
+        impose_homogeneous(impose_homogeneous),
+        second_order(second_order),
+        from_pressure(c.pair == PT_INPUTS),
+        batch(H.density_batch.get()),
+        Tr(reducing.T),
+        rhor(reducing.rhomolar),
+        R(H.calc_gas_constant()),
+        M(H.calc_molar_mass()),
+        Tcrit(H.is_pure_or_pseudopure ? static_cast<double>(H.T_critical()) : 0.0),  // mixtures have an imposed phase
+        to_molar(c.pair == DmassT_INPUTS ? 1 / M : 1.0) {}
+
+    void fail(std::size_t point, int status) const {
+        c.status[point] = status;
+        std::fill_n(c.out + point * c.N_outputs, c.N_outputs, NaN);
+    }
+
+    void run(std::size_t N) {
+        const auto end_of_run = [&](std::size_t from) {
+            std::size_t to = from + 1;
+            while (to < N && c.T[to] == c.T[from])
+                ++to;
+            return to;
+        };
+        // From one full block of the kernel on, sharing the temperature is faster
+        const std::size_t long_run = batch != nullptr ? batch->lanes() : 1;
+        for (std::size_t k0 = 0; k0 < N;) {
+            const std::size_t first = end_of_run(k0);
+            std::size_t k1 = first;
+            if (first - k0 < long_run) {
+                while (k1 < N) {
+                    const std::size_t next = end_of_run(k1);
+                    if (next - k1 >= long_run) break;
+                    k1 = next;
+                }
+            }
+            if (k1 == first) {
+                isotherm(k0, k1);
+            } else {
+                for (std::size_t c0 = k0; c0 < k1; c0 += chunk)
+                    mixed(c0, std::min(k1, c0 + chunk));
+            }
+            k0 = k1;
+        }
+    }
+
+    /// Saturation state for the phase check, by the same rule as T_phase_determination_pure_or_pseudopure
+    int saturation(double Ti, std::optional<SuperancSatPoint>& sat) const {
+        sat.reset();
+        if (impose_homogeneous || !(Ti < Tcrit) || std::abs(Ti - Tcrit) < 10 * DBL_EPSILON) return fast_evaluate_ok;
+        try {
+            sat = H.superanc_saturation_at_T(Ti);
+        } catch (const std::exception&) {
+            // Between the numerical critical point of the superancillary and Tcrit; update() throws here too
+            return fast_evaluate_out_of_range;
+        }
+        return sat ? fast_evaluate_ok : fast_evaluate_unsupported_input;
+    }
+
+    /// Ideal-gas part at the temperature of entry i
+    void set_ideal(std::size_t i) {
+        const HelmholtzDerivatives id = H.calc_all_alpha0_derivs_nocache(H.mole_fractions, tau[i], 1.0, Tr, rhor);
+        // For mixtures alpha0 is a sum of x_i*(R_i/Rmix)*alpha0_i with the cached Rmix, which is stale if the
+        // gas-constant configuration changed since the last update(); put it on the R used here.
+        const double scale = H.is_pure_or_pseudopure ? 1.0 : static_cast<double>(H.gas_constant()) / R;
+        a0[i] = scale * id.alphar;
+        a0_lndelta[i] = scale * id.dalphar_ddelta;
+        a0t[i] = scale * id.dalphar_dtau;
+        a0tt[i] = scale * id.d2alphar_dtau2;
+    }
+
+    /// Residual derivatives of the first m entries of `delta`
+    void residual(std::size_t m) {
+        if (batch != nullptr) {
+            const std::array<double*, 6> all = {a[0].data(), a[1].data(), a[2].data(), a[3].data(), a[4].data(), a[5].data()};
+            const std::array<double*, 5> first = {a[0].data(), a[1].data(), nullptr, nullptr, nullptr};
+            if (second_order) {
+                if (one_T)
+                    batch->second_order(delta.data(), m, all);
+                else
+                    batch->mixed_second_order(tau.data(), delta.data(), m, all);
+                batch->log(delta.data(), m, lndelta.data());
+            } else if (one_T) {
+                batch->delta_derivatives(delta.data(), m, 1, first);
+            } else {
+                batch->mixed_delta_derivatives(tau.data(), delta.data(), m, 1, first);
+            }
+            return;
+        }
+        for (std::size_t i = 0; i < m; ++i) {
+            const double t = tau[one_T ? 0 : i];
+            const HelmholtzDerivatives d = H.is_pure_or_pseudopure ? H.components[0].EOS().alphar.all(t, delta[i])
+                                                                   : H.residual_helmholtz->all(H, H.mole_fractions, t, delta[i], false);
+            a[0][i] = d.alphar;
+            a[1][i] = d.dalphar_ddelta;
+            a[2][i] = d.d2alphar_ddelta2;
+            a[3][i] = d.dalphar_dtau;
+            a[4][i] = d.d2alphar_ddelta_dtau;
+            a[5][i] = d.d2alphar_dtau2;
+            lndelta[i] = std::log(delta[i]);
+        }
+    }
+
+    // Molar properties of entry i, as the calc_*molar() functions
+    double h(std::size_t i) const {
+        return R * T[i] * (1 + tau[i] * (a0t[i] + a[3][i]) + delta[i] * a[1][i]);
+    }
+    double s(std::size_t i) const {
+        return R * (tau[i] * (a0t[i] + a[3][i]) - (a0[i] + a0_lndelta[i] * lndelta[i]) - a[0][i]);
+    }
+    double u(std::size_t i) const {
+        return R * T[i] * tau[i] * (a0t[i] + a[3][i]);
+    }
+    double helm(std::size_t i) const {
+        return R * T[i] * (a0[i] + a0_lndelta[i] * lndelta[i] + a[0][i]);
+    }
+    double gibbs(std::size_t i) const {
+        return R * T[i] * (1 + a0[i] + a0_lndelta[i] * lndelta[i] + a[0][i] + delta[i] * a[1][i]);
+    }
+    double cv_R(std::size_t i) const {
+        return -tau[i] * tau[i] * (a[5][i] + a0tt[i]);
+    }
+    double dpdrho_RT(std::size_t i) const {
+        return 1 + 2 * delta[i] * a[1][i] + delta[i] * delta[i] * a[2][i];
+    }
+    double dpdT_rhoR(std::size_t i) const {
+        return 1 + delta[i] * a[1][i] - delta[i] * tau[i] * a[4][i];
+    }
+    double cp_R(std::size_t i) const {
+        return cv_R(i) + dpdT_rhoR(i) * dpdT_rhoR(i) / dpdrho_RT(i);
+    }
+
+    /// Points k0..k1-1, which have the same temperature
+    void isotherm(std::size_t k0, std::size_t k1) {
+        const double Ti = c.T[k0], taui = Tr / Ti;
+        const auto fail_all = [&](int status) {
+            for (std::size_t j = k0; j < k1; ++j)
+                fail(j, status);
+        };
+        if (!is_positive_normal(Ti) || !is_positive_normal(taui)) return fail_all(fast_evaluate_out_of_range);
+        std::optional<SuperancSatPoint> sat;
+        const int status = saturation(Ti, sat);
+        if (status != fast_evaluate_ok) return fail_all(status);
+
+        one_T = true;
+        const std::size_t width = std::min(chunk, std::max<std::size_t>(k1 - k0, 2));  // 2 for the ends of the dome
+        std::fill_n(T.begin(), width, Ti);
+        std::fill_n(tau.begin(), width, taui);
+        if (batch != nullptr) batch->set_tau(taui, second_order);
+        if (second_order) {
+            set_ideal(0);
+            for (Work* w : {&a0, &a0_lndelta, &a0t, &a0tt})
+                std::fill_n(w->begin() + 1, width - 1, (*w)[0]);
+        }
+        ends.filled = false;
+
+        for (std::size_t c0 = k0; c0 < k1; c0 += chunk) {
+            const std::size_t c1 = std::min(k1, c0 + chunk);
+            n = 0;
+            for (std::size_t j = c0; j < c1; ++j) {
+                if (!add(j)) continue;
+                if (!sat || from_pressure) continue;
+                const double rho = delta[n - 1] * rhor;
+                const double q = (1 / rho - 1 / sat->rhomolarL) / (1 / sat->rhomolarV - 1 / sat->rhomolarL);
+                if (std::isnan(q)) {
+                    --n;
+                    fail(j, fast_evaluate_out_of_range);
+                } else if (q > 0 && q < 1) {
+                    if (!ends.filled) fill_ends(*sat);
+                    if (ends.valid) {
+                        Q[n - 1] = q;
+                    } else {
+                        --n;
+                        fail(j, fast_evaluate_out_of_range);
+                    }
+                }
+            }
+            finish();
+        }
+    }
+
+    /// Points k0..k1-1, at most `chunk` of them, of any temperatures
+    void mixed(std::size_t k0, std::size_t k1) {
+        std::array<std::size_t, chunk> dome;  // NOLINT(cppcoreguidelines-pro-type-member-init): filled up to ndome
+        std::size_t ndome = 0;
+        std::optional<SuperancSatPoint> sat;
+        double Tsat = NaN;
+        int status = fast_evaluate_ok;
+        n = 0;
+        for (std::size_t j = k0; j < k1; ++j) {
+            const double Ti = c.T[j];
+            if (!is_positive_normal(Ti) || !is_positive_normal(Tr / Ti)) {
+                fail(j, fast_evaluate_out_of_range);
+                continue;
+            }
+            if (Ti != Tsat) {
+                status = saturation(Ti, sat);
+                Tsat = Ti;
+            }
+            if (status != fast_evaluate_ok) {
+                fail(j, status);
+                continue;
+            }
+            if (!add(j)) continue;
+            if (sat && !from_pressure) {
+                const double rho = delta[n - 1] * rhor;
+                const double q = (1 / rho - 1 / sat->rhomolarL) / (1 / sat->rhomolarV - 1 / sat->rhomolarL);
+                if (!(q <= 0 || q >= 1)) {  // in the dome, or NaN: on its own below
+                    --n;
+                    dome[ndome++] = j;
+                    continue;
+                }
+            }
+            const std::size_t i = n - 1;
+            T[i] = Ti;
+            tau[i] = Tr / Ti;
+            if (!second_order) continue;
+            if (i > 0 && T[i - 1] == Ti) {
+                for (Work* w : {&a0, &a0_lndelta, &a0t, &a0tt})
+                    (*w)[i] = (*w)[i - 1];
+            } else {
+                set_ideal(i);
+            }
+        }
+        one_T = false;
+        finish();
+        for (std::size_t j = 0; j < ndome; ++j)
+            isotherm(dome[j], dome[j] + 1);
+    }
+
+    /// Append point j to the block if its first input is usable; for a pressure, delta is solved for later
+    bool add(std::size_t j) {
+        const double x = from_pressure ? c.val1[j] : c.val1[j] * to_molar / rhor;
+        if (!is_positive_normal(x)) {
+            fail(j, fast_evaluate_out_of_range);
+            return false;
+        }
+        k[n] = j;
+        delta[n] = x;
+        Q[n] = -1;
+        ++n;
+        return true;
+    }
+
+    /// Saturation ends of the dome.  Uses entries 0 and 1 of the property arrays, but leaves `delta` as it is.
+    void fill_ends(const SuperancSatPoint& sat) {
+        // Far below the triple point the extrapolated superancillary can give densities that are
+        // negative or where the EOS overflows; update() throws for such a saturation state.
+        const double d0 = delta[0], d1 = delta[1];
+        delta[0] = sat.rhomolarL / rhor;
+        delta[1] = sat.rhomolarV / rhor;
+        ends.p = sat.p;
+        ends.valid = std::isfinite(ends.p);
+        for (std::size_t i = 0; i < 2; ++i) {
+            if (!is_positive_normal(delta[i])) {
+                ends.valid = false;
+                delta[i] = 1.5;
+            }
+        }
+        residual(2);
+        for (std::size_t i = 0; i < 2; ++i) {
+            ends.valid = ends.valid && std::isfinite(a[1][i]);
+            if (!second_order) continue;
+            ends.h[i] = h(i);
+            ends.s[i] = s(i);
+            ends.u[i] = u(i);
+            ends.helm[i] = helm(i);
+            ends.gibbs[i] = gibbs(i);
+            ends.valid = ends.valid && std::isfinite(ends.h[i]) && std::isfinite(ends.s[i]);
+        }
+        ends.filled = true;
+        delta[0] = d0;
+        delta[1] = d1;
+    }
+
+    /// Density (if the input was pressure), residual part and outputs of the block
+    void finish() {
+        if (from_pressure) solve_density();
+        if (n == 0) return;
+        if (!from_pressure || second_order) residual(n);
+        for (std::size_t i = 0; i < n; ++i)
+            c.status[k[i]] = fast_evaluate_ok;
+        write();
+        if (from_pressure && !second_order) return;
+        for (std::size_t i = 0; i < n; ++i) {
+            if (Q[i] < 0 && !std::isfinite(a[1][i])) fail(k[i], fast_evaluate_out_of_range);  // the EOS overflowed: no pressure
+        }
+    }
+
+    void write() {
+        const bool dense = k[n - 1] - k[0] == n - 1;  // k increases, so then it is k[0] + i
+        for (std::size_t o = 0; o < c.N_outputs; ++o) {
+            const auto fill = [&](const auto& value) {
+                if (dense) {
+                    double* const first = c.out + k[0] * c.N_outputs + o;
+                    for (std::size_t i = 0; i < n; ++i)
+                        first[i * c.N_outputs] = value(i);
+                } else {
+                    for (std::size_t i = 0; i < n; ++i)
+                        c.out[k[i] * c.N_outputs + o] = value(i);
+                }
+            };
+            const auto lever = [&](const auto& single, const std::array<double, 2>& end, double scale) {
+                fill([&](std::size_t i) { return scale * (Q[i] >= 0 ? Q[i] * end[1] + (1 - Q[i]) * end[0] : single(i)); });
+            };
+            const auto homogeneous = [&](const auto& single) { fill([&](std::size_t i) { return Q[i] >= 0 ? NaN : single(i); }); };
+            switch (c.outputs[o]) {
+                case iT:
+                    fill([&](std::size_t i) { return T[i]; });
+                    break;
+                case iP:
+                    if (from_pressure)
+                        fill([&](std::size_t i) { return c.val1[k[i]]; });
+                    else
+                        fill([&](std::size_t i) { return Q[i] >= 0 ? ends.p : delta[i] * rhor * R * T[i] * (1 + delta[i] * a[1][i]); });
+                    break;
+                case iDmolar:
+                    if (from_pressure)
+                        fill([&](std::size_t i) { return delta[i] * rhor; });
+                    else
+                        fill([&](std::size_t i) { return c.val1[k[i]] * to_molar; });
+                    break;
+                case iDmass:
+                    if (from_pressure)
+                        fill([&](std::size_t i) { return delta[i] * rhor * M; });
+                    else
+                        fill([&](std::size_t i) { return c.pair == DmassT_INPUTS ? c.val1[k[i]] : c.val1[k[i]] * M; });
+                    break;
+                case iQ:
+                    fill([&](std::size_t i) { return Q[i]; });
+                    break;
+                case iHmolar:
+                    lever([&](std::size_t i) { return h(i); }, ends.h, 1);
+                    break;
+                case iHmass:
+                    lever([&](std::size_t i) { return h(i); }, ends.h, 1 / M);
+                    break;
+                case iSmolar:
+                    lever([&](std::size_t i) { return s(i); }, ends.s, 1);
+                    break;
+                case iSmass:
+                    lever([&](std::size_t i) { return s(i); }, ends.s, 1 / M);
+                    break;
+                case iUmolar:
+                    lever([&](std::size_t i) { return u(i); }, ends.u, 1);
+                    break;
+                case iUmass:
+                    lever([&](std::size_t i) { return u(i); }, ends.u, 1 / M);
+                    break;
+                case iGmolar:
+                    lever([&](std::size_t i) { return gibbs(i); }, ends.gibbs, 1);
+                    break;
+                case iGmass:
+                    lever([&](std::size_t i) { return gibbs(i); }, ends.gibbs, 1 / M);
+                    break;
+                case iHelmholtzmolar:
+                    lever([&](std::size_t i) { return helm(i); }, ends.helm, 1);
+                    break;
+                case iHelmholtzmass:
+                    lever([&](std::size_t i) { return helm(i); }, ends.helm, 1 / M);
+                    break;
+                case iCvmolar:
+                    homogeneous([&](std::size_t i) { return R * cv_R(i); });
+                    break;
+                case iCvmass:
+                    homogeneous([&](std::size_t i) { return R / M * cv_R(i); });
+                    break;
+                case iCpmolar:
+                    homogeneous([&](std::size_t i) { return R * cp_R(i); });
+                    break;
+                case iCpmass:
+                    homogeneous([&](std::size_t i) { return R / M * cp_R(i); });
+                    break;
+                case ispeed_sound:
+                    homogeneous([&](std::size_t i) { return std::sqrt(R * T[i] / M * (dpdrho_RT(i) + dpdT_rhoR(i) * dpdT_rhoR(i) / cv_R(i))); });
+                    break;
+                default:  // excluded by the check before the loop
+                    fill([&](std::size_t) { return NaN; });
+                    break;
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ density from pressure (pure fluids)
+
+    /// Seeds: `delta` holds the pressures.  d[i] may come out useless (NaN); the iteration does not rely on it.
+    void seed(Work& d, const Work& target) const {
+        const double Tc = H.T_critical(), pc = H.p_critical();
+        if (phase == iphase_liquid || phase == iphase_supercritical_liquid) {
+            const LiquidSeeds& L = H.liquid_seeds();
+            for (std::size_t i = 0; i < n; ++i) {
+                const double x = std::min(std::sqrt(std::max(0.0, 1 - T[i] / Tc)) * L.per_unit, L.intervals - 1e-9);
+                const auto j = static_cast<std::size_t>(x);
+                d[i] = (L.rho[j] + (x - static_cast<double>(j)) * (L.rho[j + 1] - L.rho[j])) / rhor;
+            }
+            return;
+        }
+        // Largest root of the SRK cubic in Z by Newton from 1+B, which lies above it: monotone, no branches
+        const double omega = H.acentric_factor(), m = 0.480 + omega * (1.574 - 0.176 * omega);
+        for (std::size_t i = 0; i < n; ++i) {
+            const double al = 1 + m * (1 - std::sqrt(T[i] / Tc)), t = Tc / T[i], pr = delta[i] / pc;
+            const double A = 0.42748023354 * al * al * pr * t * t, B = 0.08664034997 * pr * t, c1 = A - B - B * B, c0 = A * B;
+            double Z = 1 + B;
+            for (int it = 0; it < 5; ++it)
+                Z -= (((Z - 1) * Z + c1) * Z - c0) / ((3 * Z - 2) * Z + c1);
+            d[i] = target[i] / Z;
+        }
+    }
+
+    /// Replace the pressures in `delta` by reduced densities in the imposed phase, dropping the points without one.
+    /// Halley steps on all unconverged points together; those that do not reach a root with the slope and curvature
+    /// of the phase (the test of solver_rho_Tp) are left to update().
+    void solve_density() {
+        if (n == 0) return;
+        const bool liquid = phase == iphase_liquid || phase == iphase_supercritical_liquid, gas = phase == iphase_gas;
+        const double Tc = H.T_critical(), pc = H.p_critical();
+        Work root, d, y, t;                    // NOLINT(cppcoreguidelines-pro-type-member-init): filled up to n
+        std::array<std::size_t, chunk> entry;  // NOLINT(cppcoreguidelines-pro-type-member-init): filled up to n
+        for (std::size_t i = 0; i < n; ++i)
+            y[i] = delta[i] / (R * T[i] * rhor);
+        seed(d, y);
+        std::size_t m = 0;  // points still iterating, packed at the front of d, y, t and entry
+        const auto keep = [&](std::size_t from, double di, std::size_t e) {
+            d[m] = di;
+            y[m] = y[from];
+            t[m] = t[from];
+            entry[m++] = e;
+        };
+        for (std::size_t i = 0; i < n; ++i) {
+            root[i] = NaN;
+            t[i] = tau[i];
+            // update() returns the critical density itself this close to the critical point
+            const bool critical = std::abs(T[i] / Tc - 1) < 2e-10 && std::abs(delta[i] / pc - 1) < 2e-10;
+            if (!critical && is_positive_normal(d[i]) && is_positive_normal(y[i])) keep(i, d[i], i);
+        }
+        constexpr int max_passes = 15;
+        for (int pass = 0; m > 0 && pass < max_passes; ++pass) {
+            const std::size_t active = m;
+            density_derivatives(t, d, active);
+            m = 0;
+            for (std::size_t i = 0; i < active; ++i) {
+                const double di = d[i], a1 = a[1][i], a2 = a[2][i], a3 = a[3][i];
+                // p/(R*T*rhor) less its target, and its derivatives in delta
+                const double f = di * (1 + di * a1) - y[i], f1 = 1 + di * (2 * a1 + di * a2), f2 = 2 * a1 + di * (4 * a2 + di * a3);
+                double step = 0;
+                bool third_order = f1 > 0;
+                if (third_order) {
+                    const double den = f1 * f1 - 0.5 * f * f2;
+                    step = -f * f1 / den;
+                    if (!(den > 0) || !(std::abs(step) < 0.3 * di)) {  // too far for that: a limited Newton step
+                        step = std::max(-0.3 * di, std::min(0.3 * di, -f / f1));
+                        third_order = false;
+                    }
+                } else {
+                    step = (liquid ? 0.1 : -0.2) * di;  // inside the spinodal: toward the imposed phase
+                }
+                if (third_order && std::abs(step) < 1e-6 * di) {  // what is left after the step is below rounding
+                    if (!(liquid && !(f2 > 0)) && !(gas && !(f2 < 0))) root[entry[i]] = di + step;
+                } else if (std::isfinite(step)) {
+                    keep(i, di + step, entry[i]);
+                }
+            }
+        }
+        std::size_t good = 0;
+        for (std::size_t i = 0; i < n; ++i) {
+            if (std::isnan(root[i])) root[i] = fallback(delta[i], T[i]) / rhor;
+            if (!is_positive_normal(root[i])) {
+                fail(k[i], fast_evaluate_out_of_range);
+                continue;
+            }
+            k[good] = k[i];
+            delta[good] = root[i];
+            for (Work* w : {&T, &tau, &a0, &a0_lndelta, &a0t, &a0tt})
+                (*w)[good] = (*w)[i];
+            ++good;
+        }
+        n = good;
+    }
+
+    /// dalphar/ddelta to the third order, into a[1..3]
+    void density_derivatives(const Work& t, const Work& d, std::size_t m) {
+        if (batch != nullptr) {
+            const std::array<double*, 5> to = {a[0].data(), a[1].data(), a[2].data(), a[3].data(), nullptr};
+            if (one_T)
+                batch->delta_derivatives(d.data(), m, 3, to);
+            else
+                batch->mixed_delta_derivatives(t.data(), d.data(), m, 3, to);
+            return;
+        }
+        for (std::size_t i = 0; i < m; ++i) {
+            const HelmholtzDerivatives r = H.components[0].EOS().alphar.all(t[i], d[i]);
+            a[1][i] = r.dalphar_ddelta;
+            a[2][i] = r.d2alphar_ddelta2;
+            a[3][i] = r.d3alphar_ddelta3;
+        }
+    }
+
+    /// Molar density from update(PT_INPUTS) on a copy, or NaN if it throws
+    double fallback(double p, double Ti) {
+        ++H.fast_evaluate_fallback_count;
+        try {
+            if (!spare) {
+                spare.reset(H.get_copy(false));
+                spare->set_mole_fractions(H.mole_fractions);
+                spare->specify_phase(phase);
+            }
+            spare->update(PT_INPUTS, p, Ti);
+            return spare->rhomolar();
+        } catch (const std::exception&) {
+            return NaN;
+        }
+    }
+};
+
+const HelmholtzEOSMixtureBackend::LiquidSeeds& HelmholtzEOSMixtureBackend::liquid_seeds() {
+    const double Tc = T_critical(), Tt = Ttriple(), rhoc = rhomolar_critical();
+    // Only a seed, so a change of the EOS that leaves these three alone may keep the old table
+    if (!liquid_seed_table || liquid_seed_table->Tc != Tc || liquid_seed_table->Ttriple != Tt || liquid_seed_table->rhoc != rhoc) {
+        auto L = std::make_unique<LiquidSeeds>();
+        L->Tc = Tc;
+        L->Ttriple = Tt;
+        L->rhoc = rhoc;
+        // Uniform in sqrt(1-T/Tc), which takes most of the curvature out near the critical point
+        const double xmax = std::sqrt(std::max(1e-6, 1 - Tt / Tc));
+        L->per_unit = LiquidSeeds::intervals / xmax;
+        for (std::size_t i = 0; i < L->rho.size(); ++i) {
+            const double x = static_cast<double>(i) / L->per_unit;
+            L->rho[i] = components[0].ancillaries.rhoL.evaluate(Tc * (1 - std::max(x * x, 1e-9)));
+        }
+        liquid_seed_table = std::move(L);
+    }
+    return *liquid_seed_table;
+}
+
+void HelmholtzEOSMixtureBackend::fast_evaluate(CoolProp::input_pairs input_pair, const double* val1, const double* val2, std::size_t N_inputs,
+                                               const CoolProp::parameters* outputs, std::size_t N_outputs, double* out_buffer,
+                                               std::size_t out_buffer_size, int* status_flags, std::size_t status_flags_size,
+                                               CoolProp::phases imposed_phase) {
+    if (N_outputs != 0 && N_inputs > std::numeric_limits<std::size_t>::max() / N_outputs) {
+        throw ValueError(format("fast_evaluate: N_inputs * N_outputs would overflow size_t (N_inputs=%zu, N_outputs=%zu)", N_inputs, N_outputs));
+    }
+    const std::size_t required_out = N_inputs * N_outputs;
+    if (out_buffer_size < required_out) {
+        throw ValueError(format("fast_evaluate: out_buffer_size=%zu < required %zu (N_inputs * N_outputs)", out_buffer_size, required_out));
+    }
+    if (status_flags_size < N_inputs) {
+        throw ValueError(format("fast_evaluate: status_flags_size=%zu < required %zu (N_inputs)", status_flags_size, N_inputs));
+    }
+    if (N_inputs == 0) return;
+    if (val1 == nullptr || val2 == nullptr || outputs == nullptr || out_buffer == nullptr || status_flags == nullptr) {
+        throw ValueError("fast_evaluate: null pointer argument");
+    }
+    if (input_pair != DmolarT_INPUTS && input_pair != DmassT_INPUTS && input_pair != PT_INPUTS) {
+        throw ValueError(format("fast_evaluate (HEOS): input_pair %s not supported (use DmolarT_INPUTS, DmassT_INPUTS or PT_INPUTS)",
+                                get_input_pair_short_desc(input_pair).c_str()));
+    }
+    bool second_order = false;
+    for (std::size_t o = 0; o < N_outputs; ++o) {
+        const BatchOutput kind = classify_batch_output(outputs[o]);
+        if (kind == BatchOutput::unsupported) {
+            throw ValueError(format("fast_evaluate (HEOS): output[%zu]=%s not supported", o, get_parameter_information(outputs[o], "short").c_str()));
+        }
+        second_order = second_order || kind != BatchOutput::pressure_only;
+    }
+
+    const phases phase = (imposed_phase != iphase_not_imposed) ? imposed_phase : imposed_phase_index;
+    const bool impose_homogeneous = phase != iphase_not_imposed && phase != iphase_twophase && phase != iphase_unknown;
+    if (input_pair == PT_INPUTS) {
+        if (!is_pure_or_pseudopure) throw ValueError("fast_evaluate (HEOS): PT_INPUTS is not supported for mixtures");
+        if (!impose_homogeneous || phase == iphase_critical_point) {
+            throw ValueError("fast_evaluate (HEOS): a homogeneous phase must be imposed for PT_INPUTS");
+        }
+    }
+    if (!is_pure_or_pseudopure) {
+        if (mole_fractions.size() != components.size()) throw ValueError("fast_evaluate (HEOS): mole fractions must be set");
+        if (!impose_homogeneous) {
+            throw ValueError("fast_evaluate (HEOS): a homogeneous phase must be imposed for mixtures, whose stability is not checked");
+        }
+    }
+
+    // The residual Helmholtz energy as a weighted sum of term sets, at the current composition
+    density_batch_parts.clear();
+    bool batchable = true;
+    if (is_pure_or_pseudopure) {
+        batchable = HelmholtzDensityBatch::add_part(components[0].EOS().alphar, 1.0, density_batch_parts);
+    } else {
+        const ExcessTerm& excess = residual_helmholtz->Excess;
+        for (std::size_t i = 0; i < components.size() && batchable; ++i) {
+            batchable = HelmholtzDensityBatch::add_part(components[i].EOS().alphar, mole_fractions[i], density_batch_parts);
+            for (std::size_t j = i + 1; j < excess.N; ++j) {
+                if (excess.F[i][j] == 0) continue;
+                density_batch_parts.push_back(
+                  {&excess.DepartureFunctionMatrix[i][j]->phi, nullptr, nullptr, mole_fractions[i] * mole_fractions[j] * excess.F[i][j]});
+            }
+        }
+    }
+    if (density_batch && !(batchable && density_batch->matches(density_batch_parts))) density_batch.reset();
+    if (!density_batch && batchable && HelmholtzDensityBatch::supported(density_batch_parts)) {
+        density_batch = std::make_unique<HelmholtzDensityBatch>(density_batch_parts);
+        ++density_batch_builds;
+    }
+    if (density_batch) density_batch->set_weights(density_batch_parts);
+    density_batch_parts.clear();  // do not keep the pointers
+
+    FastEvaluate work(*this, {input_pair, val1, val2, outputs, N_outputs, out_buffer, status_flags}, phase, impose_homogeneous, second_order,
+                      calc_reducing_state_nocache(mole_fractions));
+    work.run(N_inputs);
+}
+// NOLINTEND(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
+
+}  // namespace CoolProp
