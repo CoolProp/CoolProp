@@ -42,7 +42,10 @@ A block costs the same however full it is (16 states with AVX-512, 8 otherwise),
 
 ## Densities from pressure and temperature
 
-With `PT_INPUTS`, `fast_evaluate` takes Halley steps on all unconverged states together, each at its own temperature.
+With `PT_INPUTS`, `fast_evaluate` takes Halley steps on all unconverged states together, each at its own temperature. If no
+phase is imposed, tables of the saturation pressure and the melting line find it, and `update()` handles the states close
+to those lines. The timings below predate that and have the phase imposed; the benchmark's "phase found" rows compare
+against `update()` with no phase imposed.
 `Main checkpt` compares the densities with polished roots for the 131 pure fluids, and `Main pt` times `fast_evaluate`
 with PT and DT inputs against `update()`.
 

@@ -395,6 +395,14 @@ recorded history of finished or abandoned work were dropped (they remain in
 - Time on an idle machine only: `dev/density_batch/time_when_idle.sh` rejects runs
   that overlapped with other load.  Contention once doubled the scalar time and so
   inflated the apparent speedup.
+- **PT phase detection must agree with `update()`, including its quirks.**
+  Below `0.9*Ttriple + 0.1*Tmax_sat`, `update()` calls every pressure under
+  the *stored* triple-point pressure a gas; below the melting line's lowest
+  pressure it does not check melting at all; and a few percent below the
+  triple temperature its density solver can fail or return another root.
+  `FastEvaluate::detect` decides only clear cases from tables and leaves the
+  rest to `update()` on a private copy. That copy needs its saturation states
+  (`get_copy(true)`): finding the phase without them segfaults.
 
 ## Fluid data, superancillaries and transport
 

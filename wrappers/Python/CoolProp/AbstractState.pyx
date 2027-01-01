@@ -158,13 +158,13 @@ cdef class AbstractState:
 
         * Points may have any temperatures, but consecutive points with the
           same one are faster: order the points by isotherm if there are any.
-        * ``PT_INPUTS`` needs a pure or pseudo-pure fluid and a homogeneous
-          phase, from ``imposed_phase`` or :meth:`specify_phase`.
+        * ``PT_INPUTS`` needs a pure or pseudo-pure fluid. The phase is found
+          as by :meth:`update` unless one is imposed.
         * Mixtures need a homogeneous phase, from ``imposed_phase`` (e.g.
           ``iphase_gas``) or :meth:`specify_phase`, otherwise ``ValueError``
           is raised. Stability is not checked.
-        * Pseudo-pure fluids need an imposed phase below their critical
-          temperature.
+        * Pseudo-pure fluids with density-temperature inputs need an imposed
+          phase below their critical temperature.
         * The first call allocates internal tables that later calls reuse.
 
         Parameters:

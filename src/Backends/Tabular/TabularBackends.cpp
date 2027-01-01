@@ -2351,15 +2351,15 @@ TEST_CASE("fast_evaluate works with IF97 backend", "[fast_evaluate][IF97]") {
     }
 }
 
-TEST_CASE("fast_evaluate is not implemented for HEOS backend", "[fast_evaluate][HEOS]") {
+TEST_CASE("fast_evaluate is not implemented for HEOS with enthalpy and pressure", "[fast_evaluate][HEOS]") {
     using namespace CoolProp;
     std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", "Water"));
-    const double v1[1] = {1e6};
-    const double v2[1] = {400};
+    const double v1[1] = {1e4};
+    const double v2[1] = {1e6};
     const parameters outs[1] = {iDmolar};
     double buf[1] = {0};
     int status[1] = {0};
-    CHECK_THROWS(AS->fast_evaluate(PT_INPUTS, v1, v2, 1, outs, 1, buf, 1, status, 1));
+    CHECK_THROWS(AS->fast_evaluate(HmolarP_INPUTS, v1, v2, 1, outs, 1, buf, 1, status, 1));
 }
 #    endif  // ENABLE_CATCH
 

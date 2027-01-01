@@ -551,6 +551,8 @@ void HelmholtzEOSMixtureBackend::set_binary_interaction_string(const std::size_t
 
 void HelmholtzEOSMixtureBackend::calc_change_EOS(const std::size_t i, const std::string& EOS_name) {
     cheb_density_resolved = false;  // a different EOS: resolve the Chebyshev solver again
+    saturation_densities.reset();   // the tables of fast_evaluate()
+    phase_detection.reset();
 
     if (i < components.size()) {
         CoolPropFluid& fluid = components[i];

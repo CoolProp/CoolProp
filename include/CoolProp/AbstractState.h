@@ -1000,7 +1000,7 @@ class AbstractState
      * Backends opt in; the default impl here throws NotImplementedError.
      * Currently overridden by: TabularBackend (Bicubic, TTSE), IF97Backend, SVDSBTLBackend, and
      * HEOS with density-temperature inputs (mixtures: with a homogeneous phase imposed) or, for
-     * pure fluids with a homogeneous phase imposed, pressure-temperature inputs.
+     * pure fluids, pressure-temperature inputs.
      *
      * Output layout: out_buffer[k * N_outputs + o] is output index o at point k.
      *

@@ -512,7 +512,7 @@ int check_pt() {
     return (nbad != 0 || empty) ? 1 : 0;
 }
 
-/// fast_evaluate against an update() loop with PT and DT inputs, phase imposed on both
+/// fast_evaluate against an update() loop with PT and DT inputs, phase imposed or detected
 void time_pt(const std::string& fluid) {
     std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", fluid));
     auto& H = dynamic_cast<HelmholtzEOSMixtureBackend&>(*AS);
@@ -539,7 +539,7 @@ void time_pt(const std::string& fluid) {
             p1[i] = pressure(T1[i]);
         }
         const auto row = [&](const std::string& what, double ns, double ref) {
-            std::printf("%-10s %-14s %-44s %9.1f ns %7.2fx\n", fluid.c_str(), phase_name(reg.phase), what.c_str(), ns, ref / ns);
+            std::printf("%-10s %-14s %-54s %9.1f ns %7.2fx\n", fluid.c_str(), phase_name(reg.phase), what.c_str(), ns, ref / ns);
         };
         H.specify_phase(reg.phase);
         std::vector<double> r(Nmax), r1(Nmax);  // the densities, as the inputs of DT
@@ -547,13 +547,22 @@ void time_pt(const std::string& fluid) {
         const parameters D = iDmolar;
         AS->fast_evaluate(PT_INPUTS, p.data(), T.data(), Nmax, &D, 1, r.data(), Nmax, st.data(), Nmax);
         AS->fast_evaluate(PT_INPUTS, p1.data(), T1.data(), Nmax, &D, 1, r1.data(), Nmax, st.data(), Nmax);
-        for (const input_pairs pair : {PT_INPUTS, DmolarT_INPUTS}) {
-            const bool PT = pair == PT_INPUTS;
+        // The phase is imposed on both, or found by both
+        for (const int kind : {0, 1, 2}) {
+            const bool PT = kind != 2;
+            const input_pairs pair = PT ? PT_INPUTS : DmolarT_INPUTS;
+            if (kind == 1)
+                H.unspecify_phase();
+            else
+                H.specify_phase(reg.phase);
             for (const bool many : {false, true}) {
                 const std::vector<parameters> outs = many ? std::vector<parameters>{PT ? iDmolar : iP, iHmolar, iSmolar, iCpmolar, ispeed_sound}
                                                           : std::vector<parameters>{PT ? iDmolar : iP};
                 std::vector<double> out(Nmax * outs.size());
-                const std::string label = std::string(PT ? "PT" : "DT") + (many ? ", 5 outputs" : ", 1 output");
+                const std::string label = std::string(kind == 0   ? "PT"
+                                                      : kind == 1 ? "PT, phase found"
+                                                                  : "DT")
+                                          + (many ? ", 5 outputs" : ", 1 output");
                 for (const bool one_T : {false, true}) {
                     const std::vector<double>&x = PT ? (one_T ? p1 : p) : (one_T ? r1 : r), &t = one_T ? T1 : T;
                     const double t_u = best_ns(

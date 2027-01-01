@@ -127,6 +127,28 @@ class HelmholtzEOSMixtureBackend : public AbstractState
     std::unique_ptr<SaturationTable> saturation_densities;
     const SaturationTable& saturation_table();
 
+    /// What the phase detection for the PT_INPUTS of fast_evaluate() needs, so that it agrees with the phase
+    /// determination of update(): tables that decide the clear cases, each with its error bound.
+    struct PhaseTable
+    {
+        static constexpr int intervals = 256, melting_bins = 64;
+        double Tc = 0, pc = 0, Ttriple = 0;
+        bool superancillary = false;  ///< psat is from the superancillary, and not from the ancillaries
+        double per_unit = 0;          ///< intervals per unit of sqrt(1-T/Tc)
+        /// ln(p) of the saturated liquid and vapor at the nodes, and the bound on the error in each interval
+        std::array<double, intervals + 1> lnpL{}, lnpV{};
+        std::array<double, intervals> error{};
+        double T_low = 0;    ///< below this, update() compares T with Tsat(p), and not p with psat(T)
+        double T_least = 0;  ///< at and below this, update() rejects a gas
+        double p_triple = 0, pmax_lo = 0, pmax_hi = 0;
+        bool melting = false;
+        double melting_pmin = 0, melting_lnp0 = 0, melting_per_unit = 0;
+        /// No melting temperature in the bin is above this; infinite where that is not known
+        std::array<double, melting_bins> melting_T{};
+    };
+    std::unique_ptr<PhaseTable> phase_detection;
+    const PhaseTable& phase_table();
+
     std::vector<CoolPropFluid> components;  ///< The components that are in use
     bool is_pure_or_pseudopure;             ///< A flag for whether the substance is a pure or pseudo-pure fluid (true) or a mixture (false)
     MoleFractions mole_fractions;           ///< The bulk mole fractions of the mixture
@@ -435,8 +457,12 @@ class HelmholtzEOSMixtureBackend : public AbstractState
      * consecutive points with the same one also share the temperature-dependent work, so order the points by
      * isotherm where there are isotherms.
      *
-     * PT_INPUTS: pure and pseudo-pure fluids only, and a homogeneous phase must be imposed (ValueError otherwise).
-     * The density is the root update() finds with that phase imposed, except that very near the critical
+     * PT_INPUTS: pure and pseudo-pure fluids only (ValueError for mixtures, and for an imposed iphase_twophase).
+     * Without an imposed phase it is detected as by update(), from tables where that is clear and by update() itself
+     * close to saturation (within about 0.1 % in p for most fluids, 2 % without a superancillary), to the melting line
+     * and to the critical point.  Points that update() rejects, such as those below the melting line, fail.
+     *
+     * The density is the root update() finds with that phase, imposed or not, except that very near the critical
      * temperature some points are solved for which update() fails or takes the root of the other phase.  Points
      * where the phase does not belong, such as a liquid above the critical temperature or well below its saturation
      * pressure, are left to update() on a copy of this instance, one at a time, which is slow.  p is returned as

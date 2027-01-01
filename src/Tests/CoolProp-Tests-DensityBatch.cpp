@@ -798,6 +798,207 @@ TEST_CASE("HEOS fast_evaluate with PT_INPUTS does what update() does wherever th
     CHECK(nfail > 100);  // the cases this test is about do occur
 }
 
+namespace {
+struct DetectionCount
+{
+    std::size_t ok = 0, failed = 0, only_batch = 0;
+};
+/// PT points without an imposed phase: update() and the batch must succeed for the same ones, with the same density
+void check_detection(AbstractState& AS, AbstractState& ref, const std::vector<double>& p, const std::vector<double>& T, DetectionCount& count) {
+    const double Tc = AS.T_critical(), pc = AS.p_critical();
+    const BatchResult r = evaluate(AS, p, T, {iDmolar}, PT_INPUTS), mixed = evaluate_shuffled(AS, p, T, {iDmolar}, PT_INPUTS);
+    for (std::size_t k = 0; k < p.size(); ++k) {
+        double rho = -1;
+        std::string error;
+        try {
+            ref.update(PT_INPUTS, p[k], T[k]);
+            rho = ref.rhomolar();
+        } catch (const std::exception& e) {
+            error = e.what();
+        }
+        for (const BatchResult* b : {&r, &mixed}) {
+            CAPTURE(T[k], p[k], T[k] / Tc, p[k] / pc, b->out[k], rho, error);
+            const bool batch_ok = b->status[k] == fast_evaluate_ok;
+            CHECK(std::isfinite(b->out[k]) == batch_ok);
+            if (!error.empty() && batch_ok) {  // a few points near Tc that update() gives up on
+                ++count.only_batch;
+                CHECK(std::abs(T[k] / Tc - 1) < 0.02);
+            } else if (error.empty()) {
+                CHECK(batch_ok);
+                // p and the slope instead of the density itself close to the critical point
+                const double slope = std::abs(ref.first_partial_deriv(iP, iDmolar, iT));
+                CHECK(std::abs(b->out[k] - rho) <= 1e-7 * rho + 1e-7 * p[k] / slope);
+            }
+        }
+        ++(error.empty() ? count.ok : count.failed);
+    }
+}
+}  // namespace
+
+TEST_CASE("HEOS fast_evaluate with PT_INPUTS finds the phase update() finds", "[density_batch][fast_evaluate]") {
+    DetectionCount random, saturation, cold;
+    std::size_t nclear = 0, nfallback = 0;
+    for (const std::string& fluid : strsplit(get_global_param_string("FluidsList"), ',')) {
+        CAPTURE(fluid);
+        std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", fluid)), ref(AbstractState::factory("HEOS", fluid));
+        auto& H = dynamic_cast<HelmholtzEOSMixtureBackend&>(*AS);
+        const double Tc = AS->T_critical(), pc = AS->p_critical(), Tt = AS->Ttriple();
+        std::mt19937 gen(11);  // NOLINT(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp): the same points every run
+        const auto u = [&gen] { return static_cast<double>(gen()) / 4294967296.0; };
+        {
+            std::vector<double> p, T;
+            for (int i = 0; i < 150; ++i) {
+                T.push_back(Tt + u() * (1.5 * Tc - Tt));
+                p.push_back(pc * std::pow(10.0, -5 + 6.3 * u()));
+            }
+            const std::size_t before = H.get_fast_evaluate_fallback_count();
+            const DetectionCount c0 = random;
+            check_detection(*AS, *ref, p, T, random);
+            nclear += 2 * (random.ok - c0.ok);
+            nfallback += H.get_fast_evaluate_fallback_count() - before;
+        }
+        {  // both sides of saturation, as close as update() goes and where the tables stop deciding
+            std::vector<double> p, T;
+            for (int i = 0; i < 25; ++i) {
+                const double t = Tt + (0.999 * Tc - Tt) * (i == 0 ? 0 : u());
+                for (const int Q : {0, 1}) {
+                    double ps = 0;
+                    try {
+                        ref->update(QT_INPUTS, Q, t);
+                        ps = ref->p();
+                    } catch (const std::exception&) {
+                        continue;
+                    }
+                    for (const double e : {3e-7, 1e-5, 1e-4, 1e-3, 1e-2, 0.05}) {
+                        p.insert(p.end(), {ps * (1 - e), ps * (1 + e)});
+                        T.insert(T.end(), 2, t);
+                    }
+                }
+            }
+            check_detection(*AS, *ref, p, T, saturation);
+        }
+        {  // around the triple point, and along the melting line
+            std::vector<double> p, T;
+            const double ptriple = H.get_components().at(0).EOS().ptriple;
+            for (const double t : {0.8, 0.91, 0.95, 0.999, 1 - 1e-5, 1.0, 1 + 1e-5, 1.001, 1.02}) {
+                for (const double pr : {0.1, 0.99, 0.99995, 1.0, 1.0005, 1.01, 3.0, 1e3}) {
+                    T.push_back(t * Tt);
+                    p.push_back(pr * ptriple);
+                }
+                for (const double pr : {0.5, 0.9995, 1.0, 1.0005, 2.0}) {
+                    T.push_back(t * Tt);
+                    p.push_back(pr * pc);
+                }
+            }
+            if (AS->has_melting_line()) {
+                const double p0 = std::max(1.0, AS->melting_line(iP_min, iT, 0)), p1 = AS->melting_line(iP_max, iT, 0);
+                for (int i = 0; i < 40; ++i) {
+                    const double pm = p0 * std::pow(p1 / p0, i == 0 ? 0 : 1.02 * u());
+                    double Tm = Tt;
+                    try {
+                        Tm = AS->melting_line(iT, iP, pm);
+                    } catch (const std::exception&) {  // between its parts or past its end: update() fails at any T
+                        Tm = Tt;
+                    }
+                    for (const double t : {Tm - 1, Tm - 0.002, Tm, Tm + 0.01, Tm * 1.0019, Tm * 1.0021, Tm * 1.2}) {
+                        if (pm > 20 * pc) continue;  // far outside of most equations, where several roots exist
+                        T.push_back(t);
+                        p.push_back(pm);
+                    }
+                }
+            }
+            check_detection(*AS, *ref, p, T, cold);
+        }
+    }
+    CAPTURE(random.ok, random.failed, random.only_batch, saturation.ok, saturation.failed, saturation.only_batch, cold.ok, cold.failed,
+            cold.only_batch, nclear, nfallback);
+    CHECK(random.ok > 15000);
+    CHECK(saturation.ok > 30000);
+    CHECK(saturation.failed > 1000);
+    CHECK(cold.ok > 5000);
+    CHECK(cold.failed > 1000);
+    CHECK(random.only_batch + saturation.only_batch + cold.only_batch < 60);
+    // The random points are nearly all decided by the tables.  The ones that update() rejects also count here.
+    CHECK(nfallback < 2 * random.failed + nclear / 50);
+}
+
+TEST_CASE("HEOS fast_evaluate with PT_INPUTS: detected phases, all outputs", "[density_batch][fast_evaluate]") {
+    std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", "Water")), ref(AbstractState::factory("HEOS", "Water"));
+    AS->update(PT_INPUTS, 1e5, 300);
+    const double h = AS->hmolar();
+    std::vector<double> p, T;
+    for (const double t : {275.0, 300.0, 450.0, 600.0, 640.0, 650.0, 900.0}) {
+        for (const double pr : {1e2, 1e5, 1e6, 1.5e7, 3e7, 1e8}) {
+            T.push_back(t);
+            p.push_back(pr);
+        }
+    }
+    for (const phases ph : {iphase_not_imposed, iphase_unknown}) {
+        const BatchResult r = evaluate(*AS, p, T, all_outputs, PT_INPUTS, ph), mixed = evaluate_shuffled(*AS, p, T, all_outputs, PT_INPUTS, ph);
+        for (std::size_t k = 0; k < p.size(); ++k) {
+            for (const BatchResult* b : {&r, &mixed}) {
+                ref->update(PT_INPUTS, p[k], T[k]);
+                check_pt_row(*b, k, *ref, p[k]);
+            }
+        }
+    }
+    CHECK(AS->T() == 300);
+    CHECK(AS->hmolar() == h);
+    SECTION("an unknown phase as the argument overrides a phase specified before, also where update() is used") {
+        AS->specify_phase(iphase_gas);
+        AS->update(QT_INPUTS, 0, 400);
+        const double ps = AS->p();
+        for (const double e : {1e-5, 0.1}) {
+            const BatchResult r = evaluate(*AS, {ps * (1 + e)}, {400}, {iDmolar}, PT_INPUTS, iphase_unknown);
+            REQUIRE(r.status[0] == fast_evaluate_ok);
+            CHECK(r.out[0] > 5e4);  // the liquid
+        }
+    }
+}
+
+TEST_CASE("HEOS fast_evaluate with PT_INPUTS: phase tables follow the EOS and the configuration", "[density_batch][fast_evaluate]") {
+    struct Restore
+    {
+        configuration_keys key;
+        bool value;
+        ~Restore() {
+            set_config_bool(key, value);
+        }
+    };
+    DetectionCount count;
+    std::vector<double> p, T;
+    for (const double t : {200.0, 250.0, 300.0, 340.0, 360.0, 373.0, 400.0}) {
+        for (double pr = 1e3; pr < 2e7; pr *= 1.5) {
+            T.push_back(t);
+            p.push_back(pr);
+        }
+    }
+    std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", "R134a")), ref(AbstractState::factory("HEOS", "R134a"));
+    check_detection(*AS, *ref, p, T, count);
+    SECTION("another EOS, whose saturation pressures differ and which has no superancillary") {
+        AS->change_EOS(0, "SRK");
+        ref->change_EOS(0, "SRK");
+        check_detection(*AS, *ref, p, T, count);
+    }
+    SECTION("superancillaries off") {
+        const Restore restore{ENABLE_SUPERANCILLARIES, get_config_bool(ENABLE_SUPERANCILLARIES)};
+        set_config_bool(ENABLE_SUPERANCILLARIES, false);
+        check_detection(*AS, *ref, p, T, count);
+    }
+    SECTION("no check of the melting line") {
+        std::shared_ptr<AbstractState> W(AbstractState::factory("HEOS", "Water")), Wref(AbstractState::factory("HEOS", "Water"));
+        const std::vector<double> pw = {1e5, 1e6, 5e7, 1e8}, Tw = {265, 270, 262, 255};
+        DetectionCount frozen, metastable;
+        check_detection(*W, *Wref, pw, Tw, frozen);
+        CHECK(frozen.failed > 0);
+        const Restore restore{DONT_CHECK_PROPERTY_LIMITS, get_config_bool(DONT_CHECK_PROPERTY_LIMITS)};
+        set_config_bool(DONT_CHECK_PROPERTY_LIMITS, true);
+        check_detection(*W, *Wref, pw, Tw, metastable);
+        CHECK(metastable.ok > frozen.ok);
+    }
+    CHECK(count.ok > 100);
+}
+
 TEST_CASE("HEOS fast_evaluate with PT_INPUTS never takes a short step for a root", "[density_batch][fast_evaluate]") {
     std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", "Water")), ref(AbstractState::factory("HEOS", "Water"));
     struct Point
@@ -984,7 +1185,7 @@ TEST_CASE("HEOS fast_evaluate rejects misuse", "[density_batch][fast_evaluate]")
     double out = 0;
     int st = 0;
     std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", "Water"));
-    CHECK_THROWS_AS(AS->fast_evaluate(PT_INPUTS, &rho, &T, 1, &P, 1, &out, 1, &st, 1), ValueError);
+    CHECK_THROWS_AS(AS->fast_evaluate(HmolarP_INPUTS, &rho, &T, 1, &P, 1, &out, 1, &st, 1), ValueError);
     CHECK_THROWS_AS(AS->fast_evaluate(DmolarT_INPUTS, &rho, &T, 1, &visc, 1, &out, 1, &st, 1), ValueError);
     CHECK_THROWS_AS(AS->fast_evaluate(DmolarT_INPUTS, &rho, &T, 1, &P, 1, &out, 0, &st, 1), ValueError);
     CHECK_THROWS_AS(AS->fast_evaluate(DmolarT_INPUTS, &rho, &T, 1, &P, 1, &out, 1, &st, 0), ValueError);
@@ -998,7 +1199,7 @@ TEST_CASE("HEOS fast_evaluate rejects misuse", "[density_batch][fast_evaluate]")
         CHECK_THROWS_AS(mix->fast_evaluate(DmolarT_INPUTS, &rho, &T, 1, &P, 1, &out, 1, &st, 1, ph), ValueError);
     CHECK_NOTHROW(mix->fast_evaluate(DmolarT_INPUTS, &rho, &T, 1, &P, 1, &out, 1, &st, 1, iphase_gas));
     CHECK_THROWS_AS(mix->fast_evaluate(PT_INPUTS, &rho, &T, 1, &P, 1, &out, 1, &st, 1, iphase_gas), ValueError);
-    for (const phases ph : {iphase_not_imposed, iphase_twophase, iphase_unknown, iphase_critical_point})
+    for (const phases ph : {iphase_twophase, iphase_critical_point})
         CHECK_THROWS_AS(AS->fast_evaluate(PT_INPUTS, &rho, &T, 1, &P, 1, &out, 1, &st, 1, ph), ValueError);
     CHECK_NOTHROW(AS->fast_evaluate(PT_INPUTS, &rho, &T, 1, &P, 1, &out, 1, &st, 1, iphase_gas));
     CHECK_THROWS_AS(AS->fast_evaluate(HmolarP_INPUTS, &rho, &T, 1, &P, 1, &out, 1, &st, 1, iphase_gas), ValueError);

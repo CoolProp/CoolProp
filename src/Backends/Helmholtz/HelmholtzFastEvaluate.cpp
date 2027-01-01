@@ -162,7 +162,7 @@ struct HelmholtzEOSMixtureBackend::FastEvaluate
     /// Saturation state for the phase check, by the same rule as T_phase_determination_pure_or_pseudopure
     int saturation(double Ti, std::optional<SuperancSatPoint>& sat) const {
         sat.reset();
-        if (impose_homogeneous || !(Ti < Tcrit) || std::abs(Ti - Tcrit) < 10 * DBL_EPSILON) return fast_evaluate_ok;
+        if (from_pressure || impose_homogeneous || !(Ti < Tcrit) || std::abs(Ti - Tcrit) < 10 * DBL_EPSILON) return fast_evaluate_ok;
         try {
             sat = H.superanc_saturation_at_T(Ti);
         } catch (const std::exception&) {
@@ -274,7 +274,7 @@ struct HelmholtzEOSMixtureBackend::FastEvaluate
             n = 0;
             for (std::size_t j = c0; j < c1; ++j) {
                 if (!add(j)) continue;
-                if (!sat || from_pressure) continue;
+                if (!sat) continue;
                 const double rho = c.val1[j] * to_molar;  // not delta*rhor: one rounding would move a saturation density into the dome
                 const double q = (1 / rho - 1 / sat->rhomolarL) / (1 / sat->rhomolarV - 1 / sat->rhomolarL);
                 if (std::isnan(q)) {
@@ -317,7 +317,7 @@ struct HelmholtzEOSMixtureBackend::FastEvaluate
                 continue;
             }
             if (!add(j)) continue;
-            if (sat && !from_pressure) {
+            if (sat) {
                 const double rho = c.val1[j] * to_molar;  // not delta*rhor: one rounding would move a saturation density into the dome
                 const double q = (1 / rho - 1 / sat->rhomolarL) / (1 / sat->rhomolarV - 1 / sat->rhomolarL);
                 if (!(q <= 0 || q >= 1)) {  // in the dome, or NaN: on its own below
@@ -499,9 +499,97 @@ struct HelmholtzEOSMixtureBackend::FastEvaluate
 
     // ------------------------------------------------------------------ density from pressure (pure fluids)
 
-    /// Seeds for the points where the imposed phase belongs; `delta` holds the pressures.  limit[i] is the least (liquid)
-    /// or greatest density accepted there.  The seed is NaN where the phase does not belong, or nothing is known.
-    void seed(Work& d, Work& limit, const Work& target) const {
+    /// Where to look for the density of a point
+    enum class Kind : unsigned char
+    {
+        unknown,  ///< left to update()
+        liquid,
+        dense,  ///< a liquid above the critical pressure
+        gas,
+        supercritical
+    };
+    static bool is_liquid(Kind kind) {
+        return kind == Kind::liquid || kind == Kind::dense;
+    }
+
+    [[nodiscard]] Kind imposed_kind() const {
+        switch (phase) {
+            case iphase_liquid:
+                return Kind::liquid;
+            case iphase_supercritical_liquid:
+                return Kind::dense;
+            case iphase_gas:
+                return Kind::gas;
+            default:
+                return Kind::supercritical;
+        }
+    }
+
+    /// update() rejects T below the melting line, and pressures where that is not defined
+    [[nodiscard]] bool is_molten(double Ti, double p) const {
+        try {
+            return !(Ti < H.calc_melting_line(iT, iP, p) - 0.001);
+        } catch (const std::exception&) {
+            return false;
+        }
+    }
+
+    /// The phase by the rules of T_phase_determination_pure_or_pseudopure and, at low temperature,
+    /// p_phase_determination_pure_or_pseudopure; `delta` holds the pressures.  Kind::unknown where the tables do not decide.
+    void detect(std::array<Kind, chunk>& kind) const {
+        const PhaseTable& S = H.phase_table();
+        Work lnp;  // NOLINT(cppcoreguidelines-pro-type-member-init): filled up to n
+        if (batch != nullptr) {
+            batch->log(delta.data(), n, lnp.data());
+        } else {
+            for (std::size_t i = 0; i < n; ++i)
+                lnp[i] = std::log(delta[i]);
+        }
+        const bool check_melting = S.melting && !get_config_bool(DONT_CHECK_PROPERTY_LIMITS);
+        for (std::size_t i = 0; i < n; ++i) {
+            const double Ti = T[i], p = delta[i];
+            kind[i] = Kind::unknown;
+            const bool melting_checked = check_melting && p > S.melting_pmin;
+            if (melting_checked) {
+                const double x = (lnp[i] - S.melting_lnp0) * S.melting_per_unit;
+                const bool clear = x >= 0 && x < PhaseTable::melting_bins && Ti > S.melting_T[static_cast<std::size_t>(x)];
+                if (!clear && !is_molten(Ti, p)) continue;
+            }
+            if (Ti >= S.Tc) {
+                if (Ti > S.Tc * (1 + 1e-12)) kind[i] = Kind::supercritical;
+                continue;
+            }
+            // So far out equations can have other roots, or none, unless the melting line says that it is a liquid (water)
+            if (Ti < (melting_checked ? 0.9 : 0.98) * S.Ttriple) continue;
+            if (Ti < S.T_low && p > S.pmax_lo && p < S.pmax_hi) continue;
+            if (p > S.pc) {
+                kind[i] = Kind::dense;
+                continue;
+            }
+            if (Ti <= S.T_least) {
+                // Tsat(p) is above the triple point for this p
+                if (S.superancillary && p > 1.001 * S.p_triple && lnp[i] > S.lnpL[PhaseTable::intervals] + 1e-3) kind[i] = Kind::liquid;
+                continue;
+            }
+            const double x = std::sqrt(1 - Ti / S.Tc) * S.per_unit;
+            if (!(x < PhaseTable::intervals)) continue;
+            const auto j = static_cast<std::size_t>(x);
+            const double w = x - static_cast<double>(j);
+            // Without a superancillary update() compares T with an approximate Tsat(p) +- 0.1 K at low temperature
+            const double band = S.error[j] + (!S.superancillary && Ti < S.T_low ? 0.1 : 0.0);
+            if (lnp[i] > S.lnpL[j] + w * (S.lnpL[j + 1] - S.lnpL[j]) + band) {
+                // At low temperature anything below the stored triple-point pressure is a gas to update(), even if
+                // that pressure is not quite the one on the saturation curve
+                if (Ti >= S.T_low || p > 1.001 * S.p_triple) kind[i] = Kind::liquid;
+            } else if (lnp[i] < S.lnpV[j] + w * (S.lnpV[j + 1] - S.lnpV[j]) - band) {
+                kind[i] = Kind::gas;
+            }
+        }
+    }
+
+    /// Seeds for the points where the phase belongs; `delta` holds the pressures.  limit[i] is the least (liquid)
+    /// or greatest density accepted there.  The limit is NaN where the phase does not belong, or nothing is known.
+    void seed(const std::array<Kind, chunk>& kind, Work& d, Work& limit, const Work& target) const {
         const double Tc = H.T_critical(), pc = H.p_critical(), inf = std::numeric_limits<double>::infinity();
         const SaturationTable& S = H.saturation_table();
         const auto interpolate = [&](const auto& rho, double Ti) {
@@ -509,22 +597,33 @@ struct HelmholtzEOSMixtureBackend::FastEvaluate
             const auto j = static_cast<std::size_t>(x);
             return (rho[j] + (x - static_cast<double>(j)) * (rho[j + 1] - rho[j])) / rhor;
         };
-        // How far past the (approximate) saturation density a root is still taken.  A supercritical liquid, above the
-        // critical pressure, is never near it, and update() looks for one only from there up.
-        const double margin = phase == iphase_supercritical_liquid ? 0.0 : 0.05;
-        if (phase == iphase_liquid || phase == iphase_supercritical_liquid) {
-            for (std::size_t i = 0; i < n; ++i) {
-                d[i] = T[i] < Tc ? interpolate(S.rhoL, T[i]) : NaN;
-                limit[i] = (1 - margin) * d[i];
-            }
-            return;
-        }
+        // How far past the (approximate) saturation density a root is still taken
+        constexpr double margin = 0.05;
+        if (!std::all_of(kind.begin(), kind.begin() + static_cast<std::ptrdiff_t>(n), is_liquid)) srk_gas(d, target, Tc, pc);
         for (std::size_t i = 0; i < n; ++i) {
-            if (T[i] >= Tc)
-                limit[i] = inf;
-            else
-                limit[i] = phase == iphase_gas ? (1 + margin) * interpolate(S.rhoV, T[i]) : NaN;
+            limit[i] = NaN;
+            switch (kind[i]) {
+                case Kind::liquid:
+                case Kind::dense:
+                    // A liquid above the critical pressure is never near saturation, and update() looks for one
+                    // only from there up.
+                    d[i] = T[i] < Tc ? interpolate(S.rhoL, T[i]) : NaN;
+                    limit[i] = (kind[i] == Kind::dense ? 1.0 : 1 - margin) * d[i];
+                    break;
+                case Kind::gas:
+                    limit[i] = T[i] >= Tc ? inf : (1 + margin) * interpolate(S.rhoV, T[i]);
+                    break;
+                case Kind::supercritical:
+                    if (T[i] >= Tc) limit[i] = inf;
+                    break;
+                case Kind::unknown:
+                    break;
+            }
         }
+    }
+
+    /// Seeds from the largest root of the SRK cubic, for all points
+    void srk_gas(Work& d, const Work& target, double Tc, double pc) const {
         // Largest root of the SRK cubic in Z by Newton from 1+B, which lies above it: monotone, no branches
         const double omega = H.acentric_factor(), m = 0.480 + omega * (1.574 - 0.176 * omega);
         for (std::size_t i = 0; i < n; ++i) {
@@ -537,19 +636,23 @@ struct HelmholtzEOSMixtureBackend::FastEvaluate
         }
     }
 
-    /// Replace the pressures in `delta` by reduced densities in the imposed phase, dropping the points without one.
+    /// Replace the pressures in `delta` by reduced densities in the phase, dropping the points without one.
     /// Halley steps on all unconverged points together.  Left to update() are the points where the phase does not belong
     /// (equations of state have further roots inside the dome, and which one update() finds depends on its path) and
     /// those that do not reach a root with the slope and curvature of the phase, the test of solver_rho_Tp.
     void solve_density() {
         if (n == 0) return;
-        const bool liquid = phase == iphase_liquid || phase == iphase_supercritical_liquid, gas = phase == iphase_gas;
+        std::array<Kind, chunk> kind;  // NOLINT(cppcoreguidelines-pro-type-member-init): filled up to n
+        if (impose_homogeneous)
+            std::fill_n(kind.begin(), n, imposed_kind());
+        else
+            detect(kind);
         const double Tc = H.T_critical(), pc = H.p_critical();
         Work root, d, y, t, limit;             // NOLINT(cppcoreguidelines-pro-type-member-init): filled up to n
         std::array<std::size_t, chunk> entry;  // NOLINT(cppcoreguidelines-pro-type-member-init): filled up to n
         for (std::size_t i = 0; i < n; ++i)
             y[i] = delta[i] / (R * T[i] * rhor);
-        seed(d, limit, y);
+        seed(kind, d, limit, y);
         std::size_t m = 0;  // points still iterating, packed at the front of d, y, t and entry
         const auto keep = [&](std::size_t from, double di, std::size_t e) {
             d[m] = di;
@@ -570,6 +673,7 @@ struct HelmholtzEOSMixtureBackend::FastEvaluate
             density_derivatives(t, d, active);
             m = 0;
             for (std::size_t i = 0; i < active; ++i) {
+                const bool liquid = is_liquid(kind[entry[i]]), gas = kind[entry[i]] == Kind::gas;
                 const double di = d[i], a1 = a[1][i], a2 = a[2][i], a3 = a[3][i];
                 // p/(R*T*rhor) less its target, and its derivatives in delta
                 const double f = di * (1 + di * a1) - y[i], f1 = 1 + di * (2 * a1 + di * a2), f2 = 2 * a1 + di * (4 * a2 + di * a3);
@@ -585,7 +689,7 @@ struct HelmholtzEOSMixtureBackend::FastEvaluate
                         third_order = false;
                     }
                 } else {
-                    step = (liquid ? 0.1 : -0.2) * di;  // inside the spinodal: toward the imposed phase
+                    step = (liquid ? 0.1 : -0.2) * di;  // inside the spinodal: toward the phase
                 }
                 if (third_order && std::abs(step) < 1e-6 * di) {  // what is left after the step is below rounding
                     const double r = di + step;
@@ -635,9 +739,12 @@ struct HelmholtzEOSMixtureBackend::FastEvaluate
         ++H.fast_evaluate_fallback_count;
         try {
             if (!spare) {
-                spare.reset(H.get_copy(false));
+                spare.reset(H.get_copy(!impose_homogeneous));  // finding the phase can need the saturation states
                 spare->set_mole_fractions(H.mole_fractions);
-                spare->specify_phase(phase);
+                if (impose_homogeneous)
+                    spare->specify_phase(phase);
+                else
+                    spare->unspecify_phase();
             }
             spare->update(PT_INPUTS, p, Ti);
             return spare->rhomolar();
@@ -675,6 +782,89 @@ const HelmholtzEOSMixtureBackend::SaturationTable& HelmholtzEOSMixtureBackend::s
     return *saturation_densities;
 }
 
+const HelmholtzEOSMixtureBackend::PhaseTable& HelmholtzEOSMixtureBackend::phase_table() {
+    const double Tc = T_critical(), pc = p_critical(), Tt = Ttriple();
+    const bool super = get_config_bool(ENABLE_SUPERANCILLARIES) && is_pure() && get_superanc();
+    if (phase_detection && phase_detection->Tc == Tc && phase_detection->pc == pc && phase_detection->Ttriple == Tt
+        && phase_detection->superancillary == super)
+        return *phase_detection;
+    constexpr double NaN = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
+    auto S = std::make_unique<PhaseTable>();
+    S->Tc = Tc;
+    S->pc = pc;
+    S->Ttriple = Tt;
+    S->superancillary = super;
+    S->T_low = 0.9 * Tt + 0.1 * static_cast<double>(calc_Tmax_sat());
+    S->T_least = std::max(Tt, static_cast<double>(Tmin()));
+    S->p_triple = components[0].EOS().ptriple;
+    const double pmax_sat = calc_pmax_sat();
+    S->pmax_lo = 0.999 * std::min(pc, pmax_sat);
+    S->pmax_hi = 1.001 * std::max(pc, pmax_sat);
+
+    auto& anc = components[0].ancillaries;
+    const auto lnp = [&](double x) -> std::array<double, 2> {  // liquid, vapor; NaN leaves the points there to update()
+        const double T = Tc * (1 - x * x);
+        try {
+            if (super) {
+                const double value = std::log(static_cast<double>(superanc_saturation_at_T(T)->p));
+                return {value, value};
+            }
+            return {std::log(static_cast<double>(anc.pL.evaluate(T))), std::log(static_cast<double>(anc.pV.evaluate(T)))};
+        } catch (const std::exception&) {
+            return {NaN, NaN};
+        }
+    };
+    constexpr int N = PhaseTable::intervals;
+    // Uniform in sqrt(1-T/Tc), as the saturation densities
+    S->per_unit = N / std::sqrt(std::max(1e-6, 1 - Tt / Tc));
+    for (int i = 0; i <= N; ++i) {
+        const std::array<double, 2> at = lnp(i / S->per_unit);
+        S->lnpL[i] = at[0];
+        S->lnpV[i] = at[1];
+    }
+    // update() itself uses 2 % without a superancillary, and rejects 1e-6 with one
+    const double least = super ? 2e-6 : 0.021;
+    for (int i = 0; i < N; ++i) {
+        // Largest about in the middle for so smooth a function: three times that to be safe
+        const std::array<double, 2> mid = lnp((i + 0.5) / S->per_unit);
+        const double eL = std::abs(mid[0] - 0.5 * (S->lnpL[i] + S->lnpL[i + 1])), eV = std::abs(mid[1] - 0.5 * (S->lnpV[i] + S->lnpV[i + 1]));
+        S->error[i] = least + 3 * (eL + eV);  // NaN if either is, and then no comparison with it holds
+    }
+
+    S->melting = has_melting_line();
+    if (S->melting) {
+        constexpr int M = PhaseTable::melting_bins;
+        S->melting_pmin = calc_melting_line(iP_min, -1, -1);
+        const double p0 = std::max(S->melting_pmin, 1.0), p1 = calc_melting_line(iP_max, -1, -1);
+        S->melting_T.fill(inf);
+        if (p1 > p0) {
+            S->melting_lnp0 = std::log(p0);
+            S->melting_per_unit = M / (std::log(p1) - S->melting_lnp0);
+            const auto parts = anc.melting_line.get_parts_pranges();
+            for (int i = 0; i < M; ++i) {
+                const double lo = std::exp(S->melting_lnp0 + i / S->melting_per_unit), hi = std::exp(S->melting_lnp0 + (i + 1) / S->melting_per_unit);
+                // The line is not defined everywhere near the ends of its parts
+                const bool end = std::any_of(parts.begin(), parts.end(), [&](const auto& part) {
+                    const double slack = 1e-6;
+                    return (part.first >= lo * (1 - slack) && part.first <= hi * (1 + slack))
+                           || (part.second >= lo * (1 - slack) && part.second <= hi * (1 + slack));
+                });
+                if (end) continue;
+                try {
+                    double Tm = 0;
+                    for (const double p : {lo, std::sqrt(lo * hi), hi})
+                        Tm = std::max(Tm, static_cast<double>(calc_melting_line(iT, iP, p)));
+                    S->melting_T[i] = std::isfinite(Tm) && Tm > 0 ? 1.002 * Tm : inf;
+                } catch (const std::exception&) {
+                    continue;  // stays infinite: checked point by point
+                }
+            }
+        }
+    }
+    phase_detection = std::move(S);
+    return *phase_detection;
+}
+
 void HelmholtzEOSMixtureBackend::fast_evaluate(CoolProp::input_pairs input_pair, const double* val1, const double* val2, std::size_t N_inputs,
                                                const CoolProp::parameters* outputs, std::size_t N_outputs, double* out_buffer,
                                                std::size_t out_buffer_size, int* status_flags, std::size_t status_flags_size,
@@ -710,8 +900,8 @@ void HelmholtzEOSMixtureBackend::fast_evaluate(CoolProp::input_pairs input_pair,
     const bool impose_homogeneous = phase != iphase_not_imposed && phase != iphase_twophase && phase != iphase_unknown;
     if (input_pair == PT_INPUTS) {
         if (!is_pure_or_pseudopure) throw ValueError("fast_evaluate (HEOS): PT_INPUTS is not supported for mixtures");
-        if (!impose_homogeneous || phase == iphase_critical_point) {
-            throw ValueError("fast_evaluate (HEOS): a homogeneous phase must be imposed for PT_INPUTS");
+        if (phase == iphase_twophase || phase == iphase_critical_point) {
+            throw ValueError("fast_evaluate (HEOS): the phase imposed for PT_INPUTS must be homogeneous");
         }
     }
     if (!is_pure_or_pseudopure) {
