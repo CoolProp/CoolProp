@@ -56,8 +56,8 @@ double best_ns(const F& body, double ncalls) {
 
 struct Mixture
 {
-    std::string fluids;
-    std::vector<double> x;
+    std::string fluids{};
+    std::vector<double> x{};
 };
 std::vector<Mixture> mixtures() {
     return {{"Methane&Ethane", {0.4, 0.6}},

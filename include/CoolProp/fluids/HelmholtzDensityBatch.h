@@ -51,7 +51,8 @@ class HelmholtzDensityBatch
     /// Append a container as a part.  False, adding nothing, if it has SAFT, cubic or Xiang-Deiters terms.
     static bool add_part(const ResidualHelmholtzContainer& alphar, double weight, std::vector<Part>& parts);
 
-    /// As below, for a weighted sum; the weights play no role in supported() and matches()
+    /// As below, for a weighted sum; the weights play no role in supported() and matches().
+    /// Both forms of supported() throw ValueError if GaoB coefficient vectors were edited to different lengths.
     static bool supported(const std::vector<Part>& parts);
     explicit HelmholtzDensityBatch(const std::vector<Part>& parts);
     HelmholtzDensityBatch(const std::vector<Part>& parts, ISA isa);

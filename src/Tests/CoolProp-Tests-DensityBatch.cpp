@@ -414,6 +414,13 @@ TEST_CASE("HEOS fast_evaluate follows changes to the EOS", "[density_batch][fast
             }
         }
     }
+    SECTION("GaoB coefficients of different lengths are an error") {
+        if (!HelmholtzDensityBatch::isa_available(HelmholtzDensityBatch::ISA::baseline)) SKIP("no vector extensions in this compiler");
+        std::shared_ptr<AbstractState> A(AbstractState::factory("HEOS", "Ammonia"));
+        evaluate(*A, {13000}, {410}, {iP});
+        dynamic_cast<HelmholtzEOSMixtureBackend&>(*A).get_components().at(0).EOS().alphar.GaoB.b.pop_back();
+        CHECK_THROWS_AS(evaluate(*A, {13000}, {410}, {iP}), ValueError);
+    }
     SECTION("replaced by a cubic, which has no SIMD kernel") {
         both([](AbstractState& A) { A.change_EOS(0, "SRK"); });
         CHECK(dynamic_cast<HelmholtzEOSMixtureBackend&>(*AS).get_density_batch() == nullptr);
@@ -537,12 +544,14 @@ TEST_CASE("HEOS fast_evaluate follows the gas-constant configuration", "[density
         A->set_mole_fractions({0.4, 0.6});
     set_config_bool(NORMALIZE_GAS_CONSTANTS, true);
     check_mixture(*AS, *ref, 1e-11);  // caches the gas constant
+    const double before = evaluate(*AS, {9000}, {700}, {iP}).out[0];
     SECTION("component gas constants") {
         set_config_bool(NORMALIZE_GAS_CONSTANTS, false);
     }
     SECTION("another universal constant") {
         set_config_double(R_U_CODATA, 8.4);
     }
+    CHECK(std::abs(evaluate(*AS, {9000}, {700}, {iP}).out[0] / before - 1) > 1e-9);  // the setting does something
     check_mixture(*AS, *ref, 1e-11);
     check_mixture(*AS, *ref, 1e-11);  // and again, with update() not called on AS in between
 }
