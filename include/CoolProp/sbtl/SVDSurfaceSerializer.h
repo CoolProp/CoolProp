@@ -236,7 +236,11 @@ class SVDSurfaceSerializer
     //           parameter under the new numbering rather than failing
     //           loudly; bumping the revision forces those caches to be
     //           rejected and rebuilt instead of misread.
-    static constexpr int kRevision = 20;
+    //   rev 21: COO-8.  The CoolProp::parameters enum gained
+    //           id2Bvirial_dT2 and id2Cvirial_dT2 after idCvirial_dT,
+    //           renumbering every entry from iZ onward; as for rev 20,
+    //           rev-20 caches are rejected rather than risk a misread key.
+    static constexpr int kRevision = 21;
 
     // Pack one surface into a zlib-compressed msgpack blob.
     static std::vector<char> save(const SVDSurface& surface);

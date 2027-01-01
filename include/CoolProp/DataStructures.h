@@ -153,12 +153,14 @@ enum parameters : int
     id3alpha0_ddelta3_consttau,
 
     // Other functions and derivatives
-    iBvirial,      ///< Second virial coefficient
-    iCvirial,      ///< Third virial coefficient
-    idBvirial_dT,  ///< Derivative of second virial coefficient with temperature
-    idCvirial_dT,  ///< Derivative of third virial coefficient with temperature
-    iZ,            ///< The compressibility factor Z = p*v/(R*T)
-    iPIP,          ///< The phase identification parameter of Venkatarathnam and Oellrich
+    iBvirial,        ///< Second virial coefficient
+    iCvirial,        ///< Third virial coefficient
+    idBvirial_dT,    ///< Derivative of second virial coefficient with temperature
+    idCvirial_dT,    ///< Derivative of third virial coefficient with temperature
+    id2Bvirial_dT2,  ///< Second derivative of second virial coefficient with temperature
+    id2Cvirial_dT2,  ///< Second derivative of third virial coefficient with temperature
+    iZ,              ///< The compressibility factor Z = p*v/(R*T)
+    iPIP,            ///< The phase identification parameter of Venkatarathnam and Oellrich
 
     // Accessors for incompressibles
     ifraction_min,  ///< The minimum fraction (mole, mass, volume) for incompressibles
@@ -174,11 +176,6 @@ enum parameters : int
     iPH,      ///< Physical hazard index
     iODP,     ///< Ozone depletion potential (R-11 = 1.0)
     iPhase,   ///< The phase index of the given state
-
-    // Appended rather than placed with the other virials, so that the existing values keep their numbers
-    // (they are written to disk in the SVD table caches; see SVDSurfaceSerializer.h, kRevision)
-    id2Bvirial_dT2,  ///< Second derivative of second virial coefficient with temperature
-    id2Cvirial_dT2,  ///< Second derivative of third virial coefficient with temperature
 
     iundefined_parameter  ///< The last parameter, so we can check that all parameters are described in DataStructures.cpp
 

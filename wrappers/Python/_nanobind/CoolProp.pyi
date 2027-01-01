@@ -552,35 +552,35 @@ class parameters(enum.IntEnum):
 
     idCvirial_dT = 73
 
-    id2Bvirial_dT2 = 87
+    id2Bvirial_dT2 = 74
 
-    id2Cvirial_dT2 = 88
+    id2Cvirial_dT2 = 75
 
-    iZ = 74
+    iZ = 76
 
-    iPIP = 75
+    iPIP = 77
 
-    ifraction_min = 76
+    ifraction_min = 78
 
-    ifraction_max = 77
+    ifraction_max = 79
 
-    iT_freeze = 78
+    iT_freeze = 80
 
-    iGWP20 = 79
+    iGWP20 = 81
 
-    iGWP100 = 80
+    iGWP100 = 82
 
-    iGWP500 = 81
+    iGWP500 = 83
 
-    iFH = 82
+    iFH = 84
 
-    iHH = 83
+    iHH = 85
 
-    iPH = 84
+    iPH = 86
 
-    iODP = 85
+    iODP = 87
 
-    iPhase = 86
+    iPhase = 88
 
     INVALID_PARAMETER = 0
 
