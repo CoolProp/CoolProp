@@ -216,7 +216,7 @@ recorded history of finished or abandoned work were dropped (they remain in
   negligible at ~e^-40) and the CO2-Water departure function have d = 0
   terms that reach c1 and c2 through exp(u); a first port dropped them
   (R123's C 65x off).  Never go back to evaluating the
-  derivatives at delta = 1e-12: that put C off by up to 8e-5.  SAFT's all()
+  derivatives at delta = 1e-12: before #3620 that put C off by up to 8e-5.  SAFT's all()
   does not fill d4alphar_ddelta2_dtau2, so d2Cvirial_dT2 throws for SAFT EOS
   (no default EOS has one; Methanol's alternate EOS[1] does).  When comparing with REFPROP, its B and C are exact for
   Nitrogen/Methane/Propane/Water, but its CO2 virials are off (at
