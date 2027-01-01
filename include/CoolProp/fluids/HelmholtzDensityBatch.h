@@ -83,6 +83,12 @@ class HelmholtzDensityBatch
     /// Requires set_tau(tau, true).  Every delta must be positive and normal, which is not checked.
     void second_order(const double* delta, std::size_t N, const std::array<double*, 6>& out) const;
 
+    /// As delta_derivatives() and second_order(), but state i has its own tau[i]; set_tau() is not needed.
+    /// Every tau must be positive and normal too.  Costs about one exp() per distinct tau factor and state more than
+    /// an isotherm, so use those where many densities share a tau.  Not thread safe (scratch in this object).
+    void mixed_delta_derivatives(const double* tau, const double* delta, std::size_t N, int kmax, const std::array<double*, 5>& out);
+    void mixed_second_order(const double* tau, const double* delta, std::size_t N, const std::array<double*, 6>& out);
+
     /// out[i] = ln(x[i]) for positive normal x
     void log(const double* x, std::size_t N, double* out) const;
 
@@ -134,10 +140,28 @@ class HelmholtzDensityBatch
     };
     std::vector<TauTerm> tau_terms;
 
+    /// For many tau at once: the distinct tau factors tau^t*exp(...), each with the slots it contributes to
+    struct TauFactor
+    {
+        double t, omega, m, beta1, gamma1, beta2, gamma2, gaob_b;
+        bool pure_power, gaob;
+        std::size_t begin, end;  ///< range in tau_uses
+    };
+    struct TauUse
+    {
+        double wn;  ///< weight*n
+        std::size_t slot, term;
+    };
+    std::vector<TauFactor> tau_factors;
+    std::vector<TauUse> tau_uses;
+
    private:
     ISA isa;
     bool tau_set = false, second_order_set = false;
     std::vector<double> tau_work;
+    std::vector<double> mixed_work;
+    double* mixed_scratch();
+    void build_tau_factors();
     // What the tables were built from, for matches()
     struct Source
     {

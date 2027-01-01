@@ -218,6 +218,9 @@ void HelmholtzDensityBatch::set_weights(const std::vector<Part>& parts) {
     for (std::size_t i = 0; i < na_terms.size(); ++i) {
         na_terms[i].n = na_sources[i].n * weights[na_sources[i].part];
     }
+    for (TauUse& u : tau_uses) {
+        u.wn = weights[tau_terms[u.term].part] * tau_terms[u.term].n;
+    }
     tau_set = second_order_set = false;  // the collapsed coefficients hold the old weights
 }
 
@@ -370,6 +373,7 @@ HelmholtzDensityBatch::HelmholtzDensityBatch(const std::vector<Part>& parts, ISA
     }
     coef.assign(slot_column.size() * coefs_per_slot, 0.0);
     tau_work.assign((tau_terms.size() + 7) / 8 * 8, 0.0);  // whole vectors for every kernel
+    build_tau_factors();
 
     // Non-analytic terms with the same Delta share its powers, whatever part they come from
     struct Pending
@@ -405,6 +409,34 @@ HelmholtzDensityBatch::HelmholtzDensityBatch(const std::vector<Part>& parts, ISA
         }
         na = std::move(rest);
     }
+}
+
+void HelmholtzDensityBatch::build_tau_factors() {
+    const auto key = [](const TauTerm& T) {
+        return std::array<double, 9>{T.t, T.omega, T.m, T.beta1, T.gamma1, T.beta2, T.gamma2, T.gaob_b, T.gaob ? 1.0 : 0.0};
+    };
+    std::vector<bool> done(tau_terms.size(), false);
+    for (std::size_t i = 0; i < tau_terms.size(); ++i) {
+        if (done[i]) continue;
+        const TauTerm& T = tau_terms[i];
+        TauFactor f{T.t, T.omega, T.m, T.beta1, T.gamma1, T.beta2, T.gamma2, T.gaob_b, T.pure_power, T.gaob, tau_uses.size(), 0};
+        for (std::size_t j = i; j < tau_terms.size(); ++j) {
+            // j == i on its own: a NaN coefficient does not equal itself
+            if (!done[j] && (j == i || key(tau_terms[j]) == key(T))) {
+                done[j] = true;
+                tau_uses.push_back({weights[tau_terms[j].part] * tau_terms[j].n, tau_terms[j].slot, j});
+            }
+        }
+        f.end = tau_uses.size();
+        tau_factors.push_back(f);
+    }
+}
+
+double* HelmholtzDensityBatch::mixed_scratch() {
+    constexpr std::size_t max_lanes = 16, align = 8;  // doubles
+    mixed_work.resize(slot_column.size() * 3 * max_lanes + align);
+    const auto addr = reinterpret_cast<std::uintptr_t>(mixed_work.data()) / sizeof(double);
+    return mixed_work.data() + (align - addr % align) % align;
 }
 
 void HelmholtzDensityBatch::set_tau(double tau_in, bool second_order) {
@@ -469,19 +501,19 @@ void HelmholtzDensityBatch::set_tau(double tau_in, bool second_order) {
 }
 
 namespace {
-void evaluate(HelmholtzDensityBatch::ISA isa, const HelmholtzDensityBatch& P, const double* delta, std::size_t N, int K, bool tau,
-              double* const* out) {
+void evaluate(HelmholtzDensityBatch::ISA isa, const HelmholtzDensityBatch& P, const double* delta, const double* tau, double* coef, std::size_t N,
+              int K, bool dtau, double* const* out) {
     // The tables are public: the kernel's stack array must hold them whatever was done to them
     if (static_cast<std::size_t>(P.max_int_power) + 1 + P.real_powers.size() > HelmholtzDensityBatch_max_columns) {
         throw ValueError("HelmholtzDensityBatch: too many distinct powers of delta");
     }
 #if defined(BATCH_X86)
-    if (isa == HelmholtzDensityBatch::ISA::avx512) return batch_avx512::dispatch(P, delta, N, K, tau, out);
-    if (isa == HelmholtzDensityBatch::ISA::avx2) return batch_avx2::dispatch(P, delta, N, K, tau, out);
+    if (isa == HelmholtzDensityBatch::ISA::avx512) return batch_avx512::dispatch(P, delta, tau, coef, N, K, dtau, out);
+    if (isa == HelmholtzDensityBatch::ISA::avx2) return batch_avx2::dispatch(P, delta, tau, coef, N, K, dtau, out);
 #endif
 #if defined(BATCH_HAVE_KERNEL)
     (void)isa;
-    batch_baseline::dispatch(P, delta, N, K, tau, out);
+    batch_baseline::dispatch(P, delta, tau, coef, N, K, dtau, out);
 #endif
 }
 }  // namespace
@@ -499,13 +531,28 @@ void HelmholtzDensityBatch::log(const double* x, std::size_t N, double* out) con
 void HelmholtzDensityBatch::delta_derivatives(const double* delta, std::size_t N, int kmax, const std::array<double*, 5>& out) const {
     if (!tau_set) throw ValueError("HelmholtzDensityBatch: call set_tau first");
     if (kmax < 1 || kmax > 4) throw ValueError("HelmholtzDensityBatch: kmax must be 1 to 4");
-    evaluate(isa, *this, delta, N, kmax, false, out.data());
+    evaluate(isa, *this, delta, nullptr, nullptr, N, kmax, false, out.data());
 }
 
 void HelmholtzDensityBatch::second_order(const double* delta, std::size_t N, const std::array<double*, 6>& out) const {
     if (!second_order_set) throw ValueError("HelmholtzDensityBatch: call set_tau(tau, true) first");
     double* const o[coefs_per_slot] = {out[0], out[1], out[2], nullptr, nullptr, out[3], out[4], out[5]};
-    evaluate(isa, *this, delta, N, 2, true, o);
+    evaluate(isa, *this, delta, nullptr, nullptr, N, 2, true, o);
+}
+
+void HelmholtzDensityBatch::mixed_delta_derivatives(const double* tau_in, const double* delta, std::size_t N, int kmax,
+                                                    const std::array<double*, 5>& out) {
+    if (kmax < 1 || kmax > 4) throw ValueError("HelmholtzDensityBatch: kmax must be 1 to 4");
+    if (N == 0) return;
+    if (tau_in == nullptr) throw ValueError("HelmholtzDensityBatch: tau is null");
+    evaluate(isa, *this, delta, tau_in, mixed_scratch(), N, kmax, false, out.data());
+}
+
+void HelmholtzDensityBatch::mixed_second_order(const double* tau_in, const double* delta, std::size_t N, const std::array<double*, 6>& out) {
+    if (N == 0) return;
+    if (tau_in == nullptr) throw ValueError("HelmholtzDensityBatch: tau is null");
+    double* const o[coefs_per_slot] = {out[0], out[1], out[2], nullptr, nullptr, out[3], out[4], out[5]};
+    evaluate(isa, *this, delta, tau_in, mixed_scratch(), N, 2, true, o);
 }
 
 }  // namespace CoolProp

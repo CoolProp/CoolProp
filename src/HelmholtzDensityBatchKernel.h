@@ -98,15 +98,14 @@ void log_array(const double* x, std::size_t n, double* out) {
 /// Delta = theta^2 + B|x|^(2a), theta = (1-tau) + A|x|^(1/beta).  Adds UNSCALED derivatives to F
 /// (F[q][u], same q order as the coefficients).  Terms sharing (A,B,a,beta) share Delta, and
 /// Delta^b*PSI is one exp().
-template <int K, bool Tau>
-inline void nonanalytic(const HelmholtzDensityBatch& P, const V* delta_in, V F[][U]) {
+/// dtau[u] is tau-1: one double, or (D = V) one value per lane.
+template <int K, bool Tau, class D>
+inline void nonanalytic(const HelmholtzDensityBatch& P, const V* delta_in, const D* dtau_in, V F[][U]) {
     const double eps10 = 10 * std::numeric_limits<double>::epsilon();
-    // Same offset from the critical point as ResidualHelmholtzNonAnalytic::all()
-    const double tau = (std::abs(P.tau - 1) < eps10) ? 1.0 + eps10 : P.tau;
-    const double dtau = tau - 1.0;
     for (const auto& g : P.na_groups) {
         const double p = 1 / g.beta, q = 2 * g.a;
         for (std::size_t u = 0; u < U; ++u) {
+            const D dtau = dtau_in[u];
             const V xi = delta_in[u] - 1.0;
             const V ax = xi < 0.0 ? -xi : xi;
             const V delta = ax < eps10 ? broadcast(1.0 + eps10) : delta_in[u];
@@ -152,7 +151,7 @@ inline void nonanalytic(const HelmholtzDensityBatch& P, const V* delta_in, V F[]
                 if constexpr (Tau) {
                     // Delta_tau = -2 theta, Delta_tautau = 2, Delta_deltatau = -2 P1
                     const V t1 = -2.0 * th * rD, t2 = 2.0 * rD, t11 = -2.0 * P1 * rD;
-                    const double Q1 = -2 * el.D * dtau, Q2 = Q1 * Q1 - 2 * el.D;
+                    const D Q1 = -2 * el.D * dtau, Q2 = Q1 * Q1 - 2 * el.D;
                     const V Gt = b * t1, Ht = Gt + Q1;
                     const V Htt = b * t2 + bb1 * t1 * t1 + 2.0 * Q1 * Gt + Q2;
                     const V Gdt = b * t11 + bb1 * g1 * t1;
@@ -166,10 +165,73 @@ inline void nonanalytic(const HelmholtzDensityBatch& P, const V* delta_in, V F[]
     }
 }
 
+/// Coefficients of every slot for LANES different tau: what set_tau() does for one.  coef holds
+/// (c0) or, if Tau, (c0, c5, c7) for each slot, U vectors each.
+template <bool Tau>
+inline void mixed_coefficients(const HelmholtzDensityBatch& P, const V* tau, double* coef) {
+    constexpr std::size_t NC = Tau ? 3 : 1;
+    std::fill(coef, coef + P.slot_column.size() * NC * LANES, 0.0);
+    V lntau[U], rtau[U];
+    for (std::size_t u = 0; u < U; ++u) {
+        lntau[u] = vlog(tau[u]);
+        rtau[u] = 1.0 / tau[u];
+    }
+    for (const auto& f : P.tau_factors) {
+        V e[U], x1[U] = {}, x2[U] = {};  // the factor; tau^j (d/dtau)^j of its exponent without t*ln(tau)
+        for (std::size_t u = 0; u < U; ++u) {
+            V x = f.t * lntau[u];
+            if (f.gaob) {
+                const V dt = tau[u] - f.gamma2, rq = 1.0 / (f.gaob_b + f.beta2 * dt * dt);
+                x += rq;
+                if constexpr (Tau) {
+                    const V dq = 2 * f.beta2 * dt * tau[u] * rq;
+                    x1[u] = -dq * rq;
+                    x2[u] = (2.0 * dq * dq - 2 * f.beta2 * tau[u] * tau[u] * rq) * rq;
+                }
+            } else if (!f.pure_power) {
+                const V z = (f.m != 0) ? f.omega * vexp(f.m * lntau[u]) : V{};
+                const V d2 = tau[u] - f.gamma2;
+                x -= z + f.beta1 * (tau[u] - f.gamma1) + f.beta2 * d2 * d2;
+                if constexpr (Tau) {
+                    x1[u] = -f.m * z - (f.beta1 + 2 * f.beta2 * d2) * tau[u];
+                    x2[u] = -f.m * (f.m - 1) * z - 2 * f.beta2 * tau[u] * tau[u];
+                }
+            }
+            e[u] = vexp(x);
+        }
+        V e5[U], e7[U];
+        if constexpr (Tau) {
+            for (std::size_t u = 0; u < U; ++u) {
+                e5[u] = e[u] * (f.t + x1[u]) * rtau[u];
+                e7[u] = e[u] * (f.t * (f.t - 1) + 2 * f.t * x1[u] + x1[u] * x1[u] + x2[u]) * rtau[u] * rtau[u];
+            }
+        }
+        for (std::size_t i = f.begin; i < f.end; ++i) {
+            const auto& use = P.tau_uses[i];
+            double* c = coef + use.slot * NC * LANES;
+            for (std::size_t u = 0; u < U; ++u) {
+                store(c + u * W, load(c + u * W) + use.wn * e[u]);
+                if constexpr (Tau) {
+                    store(c + LANES + u * W, load(c + LANES + u * W) + use.wn * e5[u]);
+                    store(c + 2 * LANES + u * W, load(c + 2 * LANES + u * W) + use.wn * e7[u]);
+                }
+            }
+        }
+    }
+}
+
 /// One block of LANES densities.  K: highest pure delta derivative.  Tau: also (0,1), (1,1), (0,2).
 /// out[q] for q in 0..K, then 5, 6, 7 if Tau.
-template <int K, bool Tau>
-inline void block(const HelmholtzDensityBatch& P, const double* delta_ptr, V* pw, V out[][U]) {
+/// Mixed: every lane has its own tau, from tau_ptr; coef is scratch for its coefficients.
+template <int K, bool Tau, bool Mixed>
+inline void block(const HelmholtzDensityBatch& P, const double* delta_ptr, const double* tau_ptr, double* coef, V* pw, V out[][U]) {
+    V tau[U];
+    if constexpr (Mixed) {
+        for (std::size_t u = 0; u < U; ++u) {
+            tau[u] = load(tau_ptr + u * W);
+        }
+        mixed_coefficients<Tau>(P, tau, coef);
+    }
     constexpr std::size_t NQ = HelmholtzDensityBatch::coefs_per_slot;
     V delta[U];
     for (std::size_t u = 0; u < U; ++u) {
@@ -202,6 +264,26 @@ inline void block(const HelmholtzDensityBatch& P, const double* delta_ptr, V* pw
         V Q[NQ][U] = {};
         for (std::size_t s = g.begin; s < g.end; ++s) {
             const V* x = pw + P.slot_column[s] * U;
+            if constexpr (Mixed) {
+                constexpr std::size_t NC = Tau ? 3 : 1;
+                const double* c = coef + s * NC * LANES;
+                const double d = P.slot_d[s];
+                for (std::size_t u = 0; u < U; ++u) {
+                    const V c0 = load(c + u * W) * x[u];
+                    Q[0][u] += c0;
+                    Q[1][u] += d * c0;
+                    if constexpr (K >= 2) Q[2][u] += (d * (d - 1)) * c0;
+                    if constexpr (K >= 3) Q[3][u] += (d * (d - 1) * (d - 2)) * c0;
+                    if constexpr (K >= 4) Q[4][u] += (d * (d - 1) * (d - 2) * (d - 3)) * c0;
+                    if constexpr (Tau) {
+                        const V c5 = load(c + LANES + u * W) * x[u];
+                        Q[5][u] += c5;
+                        Q[6][u] += d * c5;
+                        Q[7][u] += load(c + 2 * LANES + u * W) * x[u];
+                    }
+                }
+                continue;
+            }
             const double* c = P.coef.data() + s * NQ;
             for (int k = 0; k <= K; ++k) {
                 for (std::size_t u = 0; u < U; ++u) {
@@ -271,18 +353,31 @@ inline void block(const HelmholtzDensityBatch& P, const double* delta_ptr, V* pw
         }
     }
     if (!P.na_groups.empty()) {
-        nonanalytic<K, Tau>(P, delta, out);
+        // Same offset from the critical point as ResidualHelmholtzNonAnalytic::all()
+        const double eps10 = 10 * std::numeric_limits<double>::epsilon();
+        if constexpr (Mixed) {
+            V dtau[U];
+            for (std::size_t u = 0; u < U; ++u) {
+                const V d = tau[u] - 1.0, ad = d < 0.0 ? -d : d;
+                dtau[u] = ad < eps10 ? broadcast((1.0 + eps10) - 1.0) : d;
+            }
+            nonanalytic<K, Tau>(P, delta, dtau, out);
+        } else {
+            double dtau[U];
+            std::fill(dtau, dtau + U, ((std::abs(P.tau - 1) < eps10) ? 1.0 + eps10 : P.tau) - 1.0);
+            nonanalytic<K, Tau>(P, delta, dtau, out);
+        }
     }
 }
 
-template <int K, bool Tau>
-void run(const HelmholtzDensityBatch& P, const double* delta, std::size_t N, double* const* out) {
+template <int K, bool Tau, bool Mixed>
+void run(const HelmholtzDensityBatch& P, const double* delta, const double* tau, double* coef, std::size_t N, double* const* out) {
     constexpr std::size_t NQ = HelmholtzDensityBatch::coefs_per_slot;
     V pw[HelmholtzDensityBatch_max_columns * U];  // evaluate() checks that the columns fit
     V F[NQ][U];
     std::size_t i = 0;
     for (; i + LANES <= N; i += LANES) {
-        block<K, Tau>(P, delta + i, pw, F);
+        block<K, Tau, Mixed>(P, delta + i, Mixed ? tau + i : nullptr, coef, pw, F);
         for (std::size_t q = 0; q < NQ; ++q) {
             if (q > static_cast<std::size_t>(K) && !(Tau && q >= 5)) continue;
             for (std::size_t u = 0; u < U; ++u) {
@@ -291,11 +386,12 @@ void run(const HelmholtzDensityBatch& P, const double* delta, std::size_t N, dou
         }
     }
     if (i < N) {  // last, partial block: pad with its last density
-        double din[LANES], tmp[LANES];
+        double din[LANES], tin[LANES] = {}, tmp[LANES];
         for (std::size_t j = 0; j < LANES; ++j) {
             din[j] = delta[std::min(i + j, N - 1)];
+            if constexpr (Mixed) tin[j] = tau[std::min(i + j, N - 1)];
         }
-        block<K, Tau>(P, din, pw, F);
+        block<K, Tau, Mixed>(P, din, tin, coef, pw, F);
         for (std::size_t q = 0; q < NQ; ++q) {
             if (q > static_cast<std::size_t>(K) && !(Tau && q >= 5)) continue;
             std::memcpy(tmp, F[q], sizeof(tmp));
@@ -304,17 +400,25 @@ void run(const HelmholtzDensityBatch& P, const double* delta, std::size_t N, dou
     }
 }
 
-void dispatch(const HelmholtzDensityBatch& P, const double* delta, std::size_t N, int K, bool tau, double* const* out) {
-    if (tau) return run<2, true>(P, delta, N, out);
+template <bool Mixed>
+void dispatch_mixed(const HelmholtzDensityBatch& P, const double* delta, const double* tau, double* coef, std::size_t N, int K, bool dtau,
+                    double* const* out) {
+    if (dtau) return run<2, true, Mixed>(P, delta, tau, coef, N, out);
     switch (K) {
         case 1:
-            return run<1, false>(P, delta, N, out);
+            return run<1, false, Mixed>(P, delta, tau, coef, N, out);
         case 2:
-            return run<2, false>(P, delta, N, out);
+            return run<2, false, Mixed>(P, delta, tau, coef, N, out);
         case 3:
-            return run<3, false>(P, delta, N, out);
+            return run<3, false, Mixed>(P, delta, tau, coef, N, out);
         default:
-            return run<4, false>(P, delta, N, out);
+            return run<4, false, Mixed>(P, delta, tau, coef, N, out);
     }
+}
+/// tau: one value per density, with coef as scratch; or null for the tau given to set_tau()
+void dispatch(const HelmholtzDensityBatch& P, const double* delta, const double* tau, double* coef, std::size_t N, int K, bool dtau,
+              double* const* out) {
+    if (tau != nullptr) return dispatch_mixed<true>(P, delta, tau, coef, N, K, dtau, out);
+    dispatch_mixed<false>(P, delta, nullptr, nullptr, N, K, dtau, out);
 }
 // NOLINTEND(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-reinterpret-cast)

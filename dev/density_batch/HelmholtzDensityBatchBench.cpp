@@ -2,6 +2,7 @@
 //   cmake -S . -B build-batch -DCMAKE_BUILD_TYPE=Release -DCOOLPROP_MY_MAIN=<abs path to this file>
 //   cmake --build build-batch --target Main
 //   ./build-batch/Main           timing (pin it: taskset -c 2)
+//   ./build-batch/Main mixed     timing with every state at its own temperature; checkmixed: its accuracy
 //   ./build-batch/Main check     compare with the scalar all() for every fluid, and with update() for some mixtures
 #include "Backends/Helmholtz/HelmholtzEOSMixtureBackend.h"
 #include "CoolProp/AbstractState.h"
@@ -15,6 +16,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <random>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -224,9 +226,200 @@ int check() {
     }
     return nbad != 0 ? 1 : 0;
 }
+/// Sum of the sizes of the terms (exponentials in delta, at most about 1 here, left out) of the derivative of order k in delta
+/// and j in tau (for the tau^t part)
+double term_size(const Batch& B, double tau, double delta, int k, int jtau) {
+    double sum = 0;
+    for (const auto& T : B.tau_terms) {
+        const double d = B.slot_d[T.slot], dt = tau - T.gamma2;
+        double e = T.t * std::log(tau);
+        if (T.gaob)
+            e += 1 / (T.gaob_b + T.beta2 * dt * dt);
+        else if (!T.pure_power)
+            e -= (T.m != 0 ? T.omega * std::pow(tau, T.m) : 0.0) + T.beta1 * (tau - T.gamma1) + T.beta2 * dt * dt;
+        double f = 1;
+        for (int j = 0; j < k; ++j)
+            f *= std::abs(d - j);
+        for (int j = 0; j < jtau; ++j)
+            f *= std::abs(T.t - j) / tau;
+        sum += std::abs(T.n) * std::exp(e) * f * std::pow(delta, d - k);
+    }
+    return sum;
+}
+
+/// The mixed-temperature kernel against all() for every fluid and instruction set: the number of bad pairs.
+/// The states are shuffled, so neighboring lanes have different temperatures.
+int check_mixed() {
+    int nbad = 0, npair = 0, ncancel = 0;
+    double worst_all = 0;
+    const std::array<int, 11> order = {0, 1, 2, 3, 4, 0, 1, 2, 0, 1, 0};  // of each quantity, in delta
+    const std::array<int, 11> tau_order = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 2};
+    for (const std::string& fluid : strsplit(get_global_param_string("FluidsList"), ',')) {
+        std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", fluid));
+        auto& alphar = dynamic_cast<HelmholtzEOSMixtureBackend&>(*AS).get_components().at(0).EOS().alphar;
+        const std::vector<double> taus = {0.25, 0.5, 0.8, 0.97, 1.0, 1.03, 1.3, 1.7, 2.1};
+        std::vector<double> deltas = {1e-8, 1e-5, 1.0, 1.000000001};
+        for (int i = 1; i <= 33; ++i)
+            deltas.push_back(0.1 * i);
+        struct State
+        {
+            std::size_t t, d;
+        };
+        std::vector<State> st;
+        for (std::size_t t = 0; t < taus.size(); ++t)
+            for (std::size_t d = 0; d < deltas.size(); ++d)
+                st.push_back({t, d});
+        std::mt19937 gen(1);
+        std::shuffle(st.begin(), st.end(), gen);
+        st.resize(st.size() - 3);  // not a multiple of any block
+        const std::size_t N = st.size();
+        std::vector<double> tau(N), delta(N);
+        std::vector<std::array<double, 11>> ref(N);
+        std::vector<std::array<double, 11>> scale(taus.size(), std::array<double, 11>{});
+        for (std::size_t i = 0; i < N; ++i) {
+            tau[i] = taus[st[i].t];
+            delta[i] = deltas[st[i].d];
+            const HelmholtzDerivatives a = alphar.all(tau[i], delta[i]);
+            ref[i] = {a.alphar,         a.dalphar_ddelta,   a.d2alphar_ddelta2, a.d3alphar_ddelta3,     a.d4alphar_ddelta4, a.alphar,
+                      a.dalphar_ddelta, a.d2alphar_ddelta2, a.dalphar_dtau,     a.d2alphar_ddelta_dtau, a.d2alphar_dtau2};
+            if (std::abs(delta[i] - 1) > 1e-6)
+                for (std::size_t q = 0; q < 11; ++q)
+                    scale[st[i].t][q] = std::max(scale[st[i].t][q], std::abs(ref[i][q]));
+        }
+        for (auto isa : isas()) {
+            Batch B(alphar, isa);
+            std::vector<std::vector<double>> o(11, std::vector<double>(N));
+            B.mixed_delta_derivatives(tau.data(), delta.data(), N, 4, {o[0].data(), o[1].data(), o[2].data(), o[3].data(), o[4].data()});
+            B.mixed_second_order(tau.data(), delta.data(), N, {o[5].data(), o[6].data(), o[7].data(), o[8].data(), o[9].data(), o[10].data()});
+            double worst = 0;
+            bool bad = false;
+            for (std::size_t i = 0; i < N; ++i)
+                for (std::size_t q = 0; q < 11; ++q) {
+                    const double size = delta[i] < 1e-3 ? std::abs(ref[i][q]) : std::max(scale[st[i].t][q], std::abs(ref[i][q]));
+                    const double e = std::abs(o[q][i] - ref[i][q]);
+                    // Near zero density the terms can cancel almost completely (by 1e10 in the Bender-type
+                    // equations, whose delta^0 terms sum to zero), in all() as much as here: allow rounding
+                    // of the largest terms.  Only there, so that it cannot hide an error elsewhere.
+                    const bool low = delta[i] < 1e-3;
+                    const double rounding = low ? 1e-14 * term_size(B, tau[i], delta[i], order[q], tau_order[q]) : 0.0;
+                    if (low && e > 1e-11 * size) ++ncancel;
+                    if (!(e <= 1e-11 * size + rounding)) {
+                        if (!bad)
+                            std::printf("BAD %s %s tau=%g delta=%.10g q=%zu got %.15g want %.15g\n", fluid.c_str(), name(isa), tau[i], delta[i], q,
+                                        o[q][i], ref[i][q]);
+                        bad = true;
+                    }
+                    if (size > 0 && !low) worst = std::max(worst, e / size);
+                }
+            ++npair;
+            nbad += bad ? 1 : 0;
+            worst_all = std::max(worst_all, worst);
+        }
+    }
+    std::printf("mixed temperatures: %d (fluid, isa) pairs, %d bad, worst %.1e for delta >= 1e-3; %d values near zero density "
+                "differ by more than 1e-11 within the rounding of their cancelling terms\n",
+                npair, nbad, worst_all, ncancel);
+    return (nbad != 0 || npair < 100) ? 1 : 0;
+}
+
+/// Every state at its own temperature, 0.8 to 3 Tc
+void time_mixed(const std::string& fluid) {
+    std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", fluid));
+    auto& H = dynamic_cast<HelmholtzEOSMixtureBackend&>(*AS);
+    auto& alphar = H.get_components().at(0).EOS().alphar;
+    const double Tr = AS->T_reducing(), rhor = AS->rhomolar_reducing(), R = AS->gas_constant();
+    constexpr std::size_t Nmax = 960;
+    std::mt19937 gen(1);
+    std::uniform_real_distribution<double> uT(0.8, 3.0), ud(1e-3, 3.0);
+    std::vector<double> T(Nmax), tau(Nmax), rho(Nmax), delta(Nmax), p(Nmax);
+    for (std::size_t i = 0; i < Nmax; ++i) {
+        T[i] = uT(gen) * Tr;
+        tau[i] = Tr / T[i];
+        delta[i] = ud(gen);
+        rho[i] = delta[i] * rhor;
+    }
+    std::vector<std::vector<double>> o(6, std::vector<double>(Nmax));
+    const auto row = [&](const char* what, double ns, double ref) {
+        std::printf("%-12s %-44s %9.2f ns %7.2fx\n", fluid.c_str(), what, ns, ref / ns);
+    };
+    const auto loop = [&](auto&& f) {
+        return best_ns(
+          [&] {
+              double s = 0;
+              for (std::size_t i = 0; i < Nmax; ++i)
+                  s += f(i);
+              g_sink = g_sink + s;
+          },
+          Nmax);
+    };
+    const double t_p = loop([&](std::size_t i) { return H.calc_pressure_nocache(T[i], rho[i]); });
+    const double t_d = loop([&](std::size_t i) { return alphar.all_deltaonly(tau[i], delta[i]).d4alphar_ddelta4; });
+    const double t_a = loop([&](std::size_t i) { return alphar.all(tau[i], delta[i]).d2alphar_dtau2; });
+    H.specify_phase(iphase_gas);
+    const double t_u = loop([&](std::size_t i) {
+        AS->update(DmolarT_INPUTS, rho[i], T[i]);
+        return AS->p();
+    });
+    row("scalar pressure", t_p, t_p);
+    row("scalar all_deltaonly()", t_d, t_d);
+    row("scalar all()", t_a, t_a);
+    row("update(), phase imposed, + p", t_u, t_u);
+    for (auto isa : isas()) {
+        Batch B(alphar, isa);
+        std::printf("-- %s: %zu terms, %zu tau factors, %zu slots, %zu groups\n", name(isa), B.tau_terms.size(), B.tau_factors.size(), B.slot_count(),
+                    B.group_count());
+        const auto finish = [&](std::size_t i) { p[i] = rho[i] * R * T[i] * (1 + delta[i] * o[1][i]); };
+        row("p, isotherm kernel, one state at a time", loop([&](std::size_t i) {
+                B.set_tau(tau[i], false);
+                B.delta_derivatives(&delta[i], 1, 1, {&o[0][i], &o[1][i], nullptr, nullptr, nullptr});
+                finish(i);
+                return p[i];
+            }),
+            t_p);
+        for (std::size_t N : {std::size_t{1}, std::size_t{8}, std::size_t{16}, std::size_t{60}, Nmax}) {
+            char buf[64];
+            std::snprintf(buf, sizeof buf, "p, mixed kernel, N=%zu", N);
+            row(buf,
+                best_ns(
+                  [&] {
+                      B.mixed_delta_derivatives(tau.data(), delta.data(), N, 1, {o[0].data(), o[1].data(), nullptr, nullptr, nullptr});
+                      for (std::size_t i = 0; i < N; ++i)
+                          finish(i);
+                      g_sink = g_sink + p[N / 2];
+                  },
+                  static_cast<double>(N)),
+                t_p);
+        }
+        row("delta derivs 0-4, mixed, N=960",
+            best_ns(
+              [&] {
+                  B.mixed_delta_derivatives(tau.data(), delta.data(), Nmax, 4, {o[0].data(), o[1].data(), o[2].data(), o[3].data(), o[4].data()});
+                  g_sink = g_sink + o[4][7];
+              },
+              Nmax),
+            t_d);
+        row("2nd-order set, mixed, N=960, vs all()",
+            best_ns(
+              [&] {
+                  B.mixed_second_order(tau.data(), delta.data(), Nmax,
+                                       {o[0].data(), o[1].data(), o[2].data(), o[3].data(), o[4].data(), o[5].data()});
+                  g_sink = g_sink + o[5][7];
+              },
+              Nmax),
+            t_a);
+    }
+}
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc > 1 && std::strcmp(argv[1], "checkmixed") == 0) return check_mixed();
+    if (argc > 1 && std::strcmp(argv[1], "mixed") == 0) {
+        std::vector<std::string> names(argv + 2, argv + argc);
+        if (names.empty()) names = {"Water", "CarbonDioxide", "R134a", "n-Propane", "Ammonia", "R125"};
+        for (const std::string& f : names)
+            time_mixed(f);
+        return 0;
+    }
     if (argc > 1 && std::strcmp(argv[1], "check") == 0) return check();
     // Names of pure fluids to time, and "mixtures" for the built-in mixtures; everything by default
     std::vector<std::string> fluids(argv + 1, argv + argc);

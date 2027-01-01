@@ -1,11 +1,13 @@
 #!/bin/bash
 # Time both builds on a quiet Linux machine, one after the other on one core, for two rounds.  A run is
 # kept only if no other process used noticeable CPU during it.  Run from the repo root.
-# Usage: [CORE=2] time_when_idle.sh <output directory>; writes time_{generic,native}_{1,2}.txt there.
+# Usage: [CORE=2] time_when_idle.sh <output directory> [benchmark arguments...]; writes time_{generic,native}_{1,2}.txt there.
 set -uo pipefail
 core=${CORE:-2}
 out=${1:?usage: time_when_idle.sh <output directory>}
 mkdir -p "$out" || exit 1
+shift
+[ $# -gt 0 ] || set -- Water R134a Ammonia mixtures
 # The thresholds below are in 1/100 s
 [ "$(getconf CLK_TCK)" = 100 ] || { echo "expected 100 clock ticks per second" >&2; exit 1; }
 sibs=$(tr ',' ' ' < "/sys/devices/system/cpu/cpu$core/topology/thread_siblings_list") || exit 1
@@ -42,7 +44,7 @@ for round in 1 2; do
             until quiet; do sleep 20; done
             a=$(busy cpu) && c=$(busy "cpu$core") && o=$(own) && s=$(sibling) || exit 1
             t=$(date +%s)
-            taskset -c "$core" "./build_batch_$v/Main" Water R134a Ammonia mixtures > "$out/tmp.txt" || exit 1
+            taskset -c "$core" "./build_batch_$v/Main" "$@" > "$out/tmp.txt" || exit 1
             a2=$(busy cpu) && c2=$(busy "cpu$core") && o2=$(own) && s2=$(sibling) || exit 1
             el=$(($(date +%s) - t))
             [ "$a2" -gt "$a" ] && [ "$o2" -gt "$o" ] || { echo "CPU counters did not advance" >&2; exit 1; }
