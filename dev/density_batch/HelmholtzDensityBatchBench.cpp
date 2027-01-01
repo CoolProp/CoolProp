@@ -3,8 +3,10 @@
 //   cmake --build build-batch --target Main
 //   ./build-batch/Main           timing (pin it: taskset -c 2)
 //   ./build-batch/Main mixed     timing with every state at its own temperature; checkmixed: its accuracy
+//   ./build-batch/Main pt        timing of the batched PT solver prototype; checkpt: its densities
 //   ./build-batch/Main check     compare with the scalar all() for every fluid, and with update() for some mixtures
 #include "Backends/Helmholtz/HelmholtzEOSMixtureBackend.h"
+#include "PTBatchPrototype.h"
 #include "CoolProp/AbstractState.h"
 #include "CoolProp/CoolProp.h"
 #include "CoolProp/fluids/HelmholtzDensityBatch.h"
@@ -409,10 +411,203 @@ void time_mixed(const std::string& fluid) {
             t_a);
     }
 }
+
+const char* phase_name(phases ph) {
+    switch (ph) {
+        case iphase_gas:
+            return "gas";
+        case iphase_liquid:
+            return "liquid";
+        case iphase_supercritical:
+            return "supercritical";
+        case iphase_supercritical_gas:
+            return "supercritical_gas";
+        case iphase_supercritical_liquid:
+            return "supercritical_liquid";
+        default:
+            return "other";
+    }
+}
+constexpr std::array<phases, 5> pt_phases = {iphase_gas, iphase_liquid, iphase_supercritical, iphase_supercritical_gas, iphase_supercritical_liquid};
+
+/// Batched PT densities for every pure fluid, in the phase update(PT_INPUTS) finds: the number of wrong ones.
+/// Both are judged against a root polished with scalar Newton steps.
+int check_pt() {
+    int nfluid = 0, nbad = 0, npseudo = 0;
+    std::size_t nstate = 0, nskip = 0, nfall = 0, neval = 0, nscalar_off = 0;
+    double worst = 0, worst_scalar = 0;
+    for (const std::string& fluid : strsplit(get_global_param_string("FluidsList"), ',')) {
+        std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", fluid)), ASb(AbstractState::factory("HEOS", fluid));
+        auto& H = dynamic_cast<HelmholtzEOSMixtureBackend&>(*AS);
+        if (H.get_components().at(0).EOS().pseudo_pure) {
+            ++npseudo;
+            continue;
+        }
+        ++nfluid;
+        std::mt19937 gen(1);
+        std::uniform_real_distribution<double> u(0, 1);
+        const double Tlo = AS->Ttriple() * 1.001, Thi = AS->Tmax(), pc = AS->p_critical();
+        const double plo = 1e-4 * pc, phi = std::min(AS->pmax(), 20 * pc);
+        std::array<std::vector<double>, 5> P, T, ref;  // by phase
+        for (int i = 0; i < 1000; ++i) {
+            const double Ti = 1 / (1 / Thi + u(gen) * (1 / Tlo - 1 / Thi)), pi = plo * std::pow(phi / plo, u(gen));
+            try {
+                AS->unspecify_phase();
+                AS->update(PT_INPUTS, pi, Ti);
+                const auto it = std::find(pt_phases.begin(), pt_phases.end(), AS->phase());
+                if (it == pt_phases.end()) throw ValueError("phase");
+                const auto k = static_cast<std::size_t>(it - pt_phases.begin());
+                AS->specify_phase(*it);
+                AS->update(PT_INPUTS, pi, Ti);
+                P[k].push_back(pi);
+                T[k].push_back(Ti);
+                ref[k].push_back(AS->rhomolar());
+            } catch (const std::exception&) {
+                ++nskip;
+            }
+        }
+        const double rhor = AS->rhomolar_reducing(), R = AS->gas_constant(), Tr = AS->T_reducing();
+        auto& alphar = H.get_components().at(0).EOS().alphar;
+        for (const auto isa : isas()) {
+            for (const int order : {3, 4}) {
+                PTBatch B(dynamic_cast<HelmholtzEOSMixtureBackend&>(*ASb), isa);
+                B.order = order;
+                bool shown = false;
+                for (std::size_t k = 0; k < pt_phases.size(); ++k) {
+                    const std::size_t N = P[k].size();
+                    std::vector<double> rho(N);
+                    B.solve(pt_phases[k], P[k].data(), T[k].data(), N, rho.data());
+                    nstate += N;
+                    for (std::size_t i = 0; i < N; ++i) {
+                        const double tau = Tr / T[k][i], y = P[k][i] / (R * T[k][i] * rhor);
+                        double d = ref[k][i] / rhor, slope = 1;
+                        for (int it = 0; it < 4; ++it) {
+                            const auto a = alphar.all_deltaonly(tau, d);
+                            slope = 1 + d * (2 * a.dalphar_ddelta + d * a.d2alphar_ddelta2);
+                            d -= (d * (1 + d * a.dalphar_ddelta) - y) / slope;
+                        }
+                        // Rounding of p (its terms are of size delta and delta^2*alphar_d) moves the root by that over the slope
+                        const auto a = alphar.all_deltaonly(tau, d);
+                        const double cond = (d + d * d * std::abs(a.dalphar_ddelta) + y) / (std::abs(slope) * d);
+                        const double tol = 1e-11 + 1e-13 * cond;
+                        const double e = std::abs(rho[i] / rhor - d) / d, es = std::abs(ref[k][i] / rhor - d) / d;
+                        worst = std::max(worst, std::isfinite(e) ? e / tol : 1e300);
+                        worst_scalar = std::max(worst_scalar, es);
+                        if (!(es < 1e-6)) ++nscalar_off;  // update() itself is not at the polished root
+                        if (!(e <= tol)) {
+                            if (!shown)
+                                std::printf("BAD %s %s order %d %s T=%.10g p=%.10g batch %.12g polished %.12g update %.12g slope %.2e\n",
+                                            fluid.c_str(), name(isa), order, phase_name(pt_phases[k]), T[k][i], P[k][i], rho[i], d * rhor, ref[k][i],
+                                            slope);
+                            shown = true;
+                            ++nbad;
+                        }
+                    }
+                }
+                nfall += B.fallbacks;
+                neval += B.evaluations;
+            }
+        }
+    }
+    std::printf("PT: %d pure fluids (%d pseudo-pure left out), %zu solves, %d bad, worst %.2g of tolerance; %zu states skipped (update() failed), "
+                "%zu fell back to update(), %.2f evaluations per state\n",
+                nfluid, npseudo, nstate, nbad, worst, nskip, nfall, static_cast<double>(neval) / static_cast<double>(nstate));
+    std::printf("    update() against the polished root: worst %.1e, %zu off by more than 1e-6\n", worst_scalar, nscalar_off);
+    return (nbad != 0 || nfluid < 100) ? 1 : 0;
+}
+
+/// Batched PT densities against update(PT_INPUTS), phase imposed on both
+void time_pt(const std::string& fluid) {
+    std::shared_ptr<AbstractState> AS(AbstractState::factory("HEOS", fluid));
+    auto& H = dynamic_cast<HelmholtzEOSMixtureBackend&>(*AS);
+    constexpr std::size_t Nmax = 960;
+    const double Tc = AS->T_critical(), pc = AS->p_critical(), Tlo = std::max(AS->Ttriple() * 1.01, 0.6 * Tc);
+    struct Region
+    {
+        phases phase;
+        double T0, T1;
+    };
+    for (const Region& reg :
+         {Region{iphase_gas, Tlo, 0.99 * Tc}, Region{iphase_liquid, Tlo, 0.99 * Tc}, Region{iphase_supercritical, 1.02 * Tc, 2 * Tc}}) {
+        std::mt19937 gen(1);
+        std::uniform_real_distribution<double> u(0, 1);
+        std::vector<double> T(Nmax), p(Nmax), T1(Nmax, 0.5 * (reg.T0 + reg.T1)), p1(Nmax), rho(Nmax);
+        const auto pressure = [&](double Ti) {
+            if (reg.phase == iphase_supercritical) return pc * (1.01 + 4 * u(gen));
+            const double ps = H.get_components().at(0).ancillaries.pV.evaluate(Ti);
+            return reg.phase == iphase_gas ? ps * (0.05 + 0.9 * u(gen)) : 1.02 * ps + (pc - 1.02 * ps) * u(gen);
+        };
+        for (std::size_t i = 0; i < Nmax; ++i) {
+            T[i] = reg.T0 + (reg.T1 - reg.T0) * u(gen);
+            p[i] = pressure(T[i]);
+            p1[i] = pressure(T1[i]);
+        }
+        const auto row = [&](const char* what, double ns, double ref) {
+            std::printf("%-10s %-14s %-40s %9.1f ns %7.2fx\n", fluid.c_str(), phase_name(reg.phase), what, ns, ref / ns);
+        };
+        H.specify_phase(reg.phase);
+        const auto loop = [&](const std::vector<double>& pp, const std::vector<double>& TT) {
+            return best_ns(
+              [&] {
+                  double s = 0;
+                  for (std::size_t i = 0; i < Nmax; ++i) {
+                      AS->update(PT_INPUTS, pp[i], TT[i]);
+                      s += AS->rhomolar();
+                  }
+                  g_sink = g_sink + s;
+              },
+              Nmax);
+        };
+        const double t_u = loop(p, T), t_u1 = loop(p1, T1);
+        row("update(PT), scattered T", t_u, t_u);
+        row("update(PT), one T", t_u1, t_u1);
+        for (const auto isa : isas()) {
+            for (const int order : {3, 4}) {
+                PTBatch B(H, isa);
+                B.order = order;
+                B.solve(reg.phase, p.data(), T.data(), Nmax, rho.data());
+                std::printf("-- %s, order %d: %.2f evaluations per state, %zu of %zu fell back\n", name(isa), order,
+                            static_cast<double>(B.evaluations) / Nmax, B.fallbacks, Nmax);
+                char buf[64];
+                for (const std::size_t N : {std::size_t{1}, std::size_t{8}, std::size_t{16}, std::size_t{60}, Nmax}) {
+                    // All the states every time, N at a time, so that each N sees the same ones
+                    std::snprintf(buf, sizeof buf, "batch, scattered T, N=%zu", N);
+                    row(buf,
+                        best_ns(
+                          [&] {
+                              for (std::size_t i = 0; i < Nmax; i += N)
+                                  B.solve(reg.phase, &p[i], &T[i], std::min(N, Nmax - i), &rho[i]);
+                              g_sink = g_sink + rho[7];
+                          },
+                          Nmax),
+                        t_u);
+                }
+                row("batch, one T, N=60",
+                    best_ns(
+                      [&] {
+                          for (std::size_t i = 0; i < Nmax; i += 60)
+                              B.solve(reg.phase, &p1[i], &T1[i], 60, &rho[i], true);
+                          g_sink = g_sink + rho[7];
+                      },
+                      Nmax),
+                    t_u1);
+            }
+        }
+        H.unspecify_phase();
+    }
+}
 }  // namespace
 
 int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "checkmixed") == 0) return check_mixed();
+    if (argc > 1 && std::strcmp(argv[1], "checkpt") == 0) return check_pt();
+    if (argc > 1 && std::strcmp(argv[1], "pt") == 0) {
+        std::vector<std::string> names(argv + 2, argv + argc);
+        if (names.empty()) names = {"Water", "R134a", "n-Propane", "CarbonDioxide"};
+        for (const std::string& f : names)
+            time_pt(f);
+        return 0;
+    }
     if (argc > 1 && std::strcmp(argv[1], "mixed") == 0) {
         std::vector<std::string> names(argv + 2, argv + argc);
         if (names.empty()) names = {"Water", "CarbonDioxide", "R134a", "n-Propane", "Ammonia", "R125"};
