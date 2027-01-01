@@ -69,6 +69,10 @@ int check() {
                 B = std::make_unique<Batch>(alphar, isa);
             } catch (const NotImplementedError&) {
                 ++nskip;
+                if (fluid != "Ammonia") {  // the only fluid with terms the batch does not support
+                    std::printf("%s was skipped\n", fluid.c_str());
+                    ++nbad;
+                }
                 continue;
             }
             std::vector<double> delta;
@@ -99,8 +103,10 @@ int check() {
                 for (std::size_t i = 0; i < N; ++i)
                     for (int q = 0; q < 11; ++q) {
                         const double v = q < 5 ? o[q][i] : s[q - 5][i];
-                        double e = std::abs(v - ref[i][q]) / std::max(scale[q], std::abs(ref[i][q]));
-                        if (!(std::isfinite(v)) || !std::isfinite(ref[i][q])) e = (std::isfinite(v) == std::isfinite(ref[i][q])) ? 0 : 1e99;
+                        const double size = std::max(scale[q], std::abs(ref[i][q]));
+                        // Anything that cannot be compared counts as the worst possible error
+                        double e = (v == ref[i][q]) ? 0 : std::abs(v - ref[i][q]) / size;
+                        if (!std::isfinite(e)) e = 1e99;
                         if (e > worst[q]) {
                             worst[q] = e;
                             where[q][0] = tau;
@@ -122,6 +128,10 @@ int check() {
         }
     }
     std::printf("checked %d (fluid, isa) pairs, %d above 1e-11, %d skipped (unsupported terms)\n", nok, nbad, nskip);
+    if (nok < 100) {
+        std::printf("too few comparisons\n");
+        return 1;
+    }
     return nbad != 0;
 }
 }  // namespace

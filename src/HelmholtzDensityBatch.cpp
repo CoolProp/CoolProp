@@ -22,7 +22,8 @@ constexpr double max_tabulated_int_power = 40;
 // One copy of the kernel per instruction set.  The pragmas (rather than per-function attributes)
 // make the vector typedefs and every template instantiation belong to that instruction set.
 // ---------------------------------------------------------------------------------------------
-#if defined(__GNUC__)
+// Not on 32-bit x86: x87 excess precision would break the rounding tricks in vexp/vlog.
+#if defined(__GNUC__) && !defined(__i386__)
 #    define BATCH_HAVE_KERNEL 1
 #    if defined(__aarch64__)
 #        define BATCH_BASE_U 4  // 32 vector registers, 4 FMA pipes
@@ -39,7 +40,9 @@ namespace {
 }  // namespace
 }  // namespace batch_baseline
 
-#    if defined(__x86_64__)
+// GCC for Windows does not align the stack to 32 or 64 bytes (GCC bug 54412), which the wider vectors
+// need, so MinGW gets the baseline kernel only.
+#    if defined(__x86_64__) && (!defined(_WIN32) || defined(__clang__))
 #        define BATCH_X86 1
 #        if defined(__clang__)
 #            pragma clang attribute push(__attribute__((target("avx2,fma"))), apply_to = function)
@@ -121,6 +124,7 @@ bool HelmholtzDensityBatch::supported(const ResidualHelmholtzContainer& alphar) 
     // Bound on the table size: 0..40 by multiplication, plus every other distinct d and l
     std::vector<double> reals;
     for (const auto& el : alphar.GenExp.elements) {
+        if (!std::isfinite(el.d)) return false;
         for (const double x : {static_cast<double>(el.d), static_cast<double>(el.l_double)}) {
             if (std::isfinite(x)) column_of(x, reals);
         }
@@ -339,6 +343,10 @@ void HelmholtzDensityBatch::set_tau(double tau_in, bool second_order) {
 namespace {
 void evaluate(HelmholtzDensityBatch::ISA isa, const HelmholtzDensityBatch& P, const double* delta, std::size_t N, int K, bool tau,
               double* const* out) {
+    // The tables are public: the kernel's stack array must hold them whatever was done to them
+    if (static_cast<std::size_t>(P.max_int_power) + 1 + P.real_powers.size() > HelmholtzDensityBatch_max_columns) {
+        throw ValueError("HelmholtzDensityBatch: too many distinct powers of delta");
+    }
 #if defined(BATCH_X86)
     if (isa == HelmholtzDensityBatch::ISA::avx512) return batch_avx512::dispatch(P, delta, N, K, tau, out);
     if (isa == HelmholtzDensityBatch::ISA::avx2) return batch_avx2::dispatch(P, delta, N, K, tau, out);

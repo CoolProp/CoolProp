@@ -150,7 +150,8 @@ cdef class AbstractState:
         This is a zero-allocation fast path supported on tabular backends
         (BICUBIC, TTSE), the IF97 backend, and the HEOS backend for pure
         fluids. For HEOS, order the points by isotherm: consecutive points
-        with the same temperature are evaluated together. All buffers are caller-allocated
+        with the same temperature are evaluated together; pseudo-pure fluids
+        need an imposed phase below their critical temperature. All buffers are caller-allocated
         and validated for shape before the call:
 
         :param input_pair: One of ``HmolarP_INPUTS``, ``PT_INPUTS`` (tabular)

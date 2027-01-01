@@ -275,11 +275,7 @@ inline void block(const HelmholtzDensityBatch& P, const double* delta_ptr, V* pw
 template <int K, bool Tau>
 void run(const HelmholtzDensityBatch& P, const double* delta, std::size_t N, double* const* out) {
     constexpr std::size_t NQ = HelmholtzDensityBatch::coefs_per_slot;
-    const std::size_t ncol = static_cast<std::size_t>(P.max_int_power) + 1 + P.real_powers.size();
-    V pw[HelmholtzDensityBatch_max_columns * U];
-    if (ncol > HelmholtzDensityBatch_max_columns) {
-        return;  // excluded by the constructor
-    }
+    V pw[HelmholtzDensityBatch_max_columns * U];  // evaluate() checks that the columns fit
     V F[NQ][U];
     std::size_t i = 0;
     for (; i + LANES <= N; i += LANES) {

@@ -2030,6 +2030,7 @@ void HelmholtzEOSMixtureBackend::fast_evaluate(CoolProp::input_pairs input_pair,
         struct
         {
             bool filled = false;
+            bool valid = false;  ///< update() would accept both saturation states
             std::array<double, 2> h{}, s{}, u{}, helm{}, gibbs{};
         } ends;
 
@@ -2039,7 +2040,8 @@ void HelmholtzEOSMixtureBackend::fast_evaluate(CoolProp::input_pairs input_pair,
             for (std::size_t i = 0; i < n; ++i) {
                 const double rho = val1[c0 + i] * to_molar;
                 Q[i] = -1;
-                if (!std::isfinite(rho) || rho <= 0) {
+                // The logarithm in the kernel needs a normal number
+                if (!std::isfinite(rho) || !(rho / rhor >= std::numeric_limits<double>::min())) {
                     status_flags[c0 + i] = fast_evaluate_out_of_range;
                     continue;
                 }
@@ -2049,21 +2051,40 @@ void HelmholtzEOSMixtureBackend::fast_evaluate(CoolProp::input_pairs input_pair,
                     if (q > 0 && q < 1) {
                         Q[i] = q;
                         any_dome = true;
+                    } else if (std::isnan(q)) {
+                        status_flags[c0 + i] = fast_evaluate_out_of_range;
                     }
                 }
             }
-            if (any_dome && second_order && !ends.filled) {
+            if (any_dome && !ends.filled) {
+                // Far below the triple point the extrapolated superancillary can give densities that are
+                // negative or where the EOS overflows; update() throws for such a saturation state.
                 delta[0] = sat->rhomolarL / rhor;
                 delta[1] = sat->rhomolarV / rhor;
+                ends.valid = std::isfinite(sat->p);
+                for (std::size_t i = 0; i < 2; ++i) {
+                    if (!std::isfinite(delta[i]) || !(delta[i] >= std::numeric_limits<double>::min())) {
+                        ends.valid = false;
+                        delta[i] = 1.5;
+                    }
+                }
                 residual(tau, 2);
                 for (std::size_t i = 0; i < 2; ++i) {
+                    ends.valid = ends.valid && std::isfinite(a[1][i]);
+                    if (!second_order) continue;
                     ends.h[i] = h(i);
                     ends.s[i] = s(i);
                     ends.u[i] = u(i);
                     ends.helm[i] = helm(i);
                     ends.gibbs[i] = gibbs(i);
+                    ends.valid = ends.valid && std::isfinite(ends.h[i]) && std::isfinite(ends.s[i]);
                 }
                 ends.filled = true;
+            }
+            if (any_dome && !ends.valid) {
+                for (std::size_t i = 0; i < n; ++i) {
+                    if (Q[i] >= 0) status_flags[c0 + i] = fast_evaluate_out_of_range;
+                }
             }
             for (std::size_t i = 0; i < n; ++i) {
                 // A failed point still occupies a lane: give it a harmless density

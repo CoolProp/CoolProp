@@ -419,15 +419,25 @@ class HelmholtzEOSMixtureBackend : public AbstractState
      *
      * Phase: as update() with the same inputs.  Inside the dome the lever-rule properties are
      * returned, and cp, cv and speed of sound are NaN with status ok.  Single-phase points return
-     * Q = -1.  With a single phase imposed, by `imposed_phase` or else specify_phase(), every point is
-     * evaluated as homogeneous.  Below the critical temperature without a superancillary (pseudo-pure
+     * Q = -1.  With any single phase imposed, by `imposed_phase` or else specify_phase(), every point is
+     * evaluated as homogeneous, whether or not that phase exists there (update() rejects some
+     * combinations).  An imposed iphase_twophase is ignored: the phase is detected.  Below the critical temperature without a superancillary (pseudo-pure
      * fluids) and without an imposed phase, the status is fast_evaluate_unsupported_input.
+     *
+     * A point fails (fast_evaluate_out_of_range) if it has no finite pressure, or if it is in the dome
+     * and a saturation state is not valid.  As with update(), a property can be NaN with status ok
+     * where it does not exist, such as the speed of sound inside the spinodal.
      *
      * The first call, and the first after the EOS changes, allocates; the others do not.  One
      * instance must not be used from several threads at once. */
     void fast_evaluate(CoolProp::input_pairs input_pair, const double* val1, const double* val2, std::size_t N_inputs,
                        const CoolProp::parameters* outputs, std::size_t N_outputs, double* out_buffer, std::size_t out_buffer_size, int* status_flags,
                        std::size_t status_flags_size, CoolProp::phases imposed_phase = CoolProp::iphase_not_imposed) override;
+
+    /// The tables fast_evaluate() last used, or nullptr if it has not run or used the scalar fallback
+    const HelmholtzDensityBatch* get_density_batch() const {
+        return density_batch.get();
+    }
 
     const std::vector<CoolPropFluid>& get_components() const {
         return components;
