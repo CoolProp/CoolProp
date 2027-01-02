@@ -570,6 +570,14 @@ class AbstractState
     virtual CoolPropDbl calc_dCvirial_dT() {
         throw NotImplementedError("calc_dCvirial_dT is not implemented for this backend");
     };
+    /// Using this backend, calculate the second derivative d2B/dT2
+    virtual CoolPropDbl calc_d2Bvirial_dT2() {
+        throw NotImplementedError("calc_d2Bvirial_dT2 is not implemented for this backend");
+    };
+    /// Using this backend, calculate the second derivative d2C/dT2
+    virtual CoolPropDbl calc_d2Cvirial_dT2() {
+        throw NotImplementedError("calc_d2Cvirial_dT2 is not implemented for this backend");
+    };
     /// Using this backend, calculate the compressibility factor Z \f$ Z = p/(\rho R T) \f$
     virtual CoolPropDbl calc_compressibility_factor() {
         throw NotImplementedError("calc_compressibility_factor is not implemented for this backend");
@@ -1261,6 +1269,10 @@ class AbstractState
     double Cvirial();
     /// Return the derivative of the C virial coefficient with respect to temperature
     double dCvirial_dT();
+    /// Return the second derivative of the B virial coefficient with respect to temperature
+    double d2Bvirial_dT2();
+    /// Return the second derivative of the C virial coefficient with respect to temperature
+    double d2Cvirial_dT2();
     /// Return the compressibility factor \f$ Z = p/(rho R T) \f$
     double compressibility_factor();
     /// Return the molar enthalpy in J/mol

@@ -153,12 +153,14 @@ enum parameters : int
     id3alpha0_ddelta3_consttau,
 
     // Other functions and derivatives
-    iBvirial,      ///< Second virial coefficient
-    iCvirial,      ///< Third virial coefficient
-    idBvirial_dT,  ///< Derivative of second virial coefficient with temperature
-    idCvirial_dT,  ///< Derivative of third virial coefficient with temperature
-    iZ,            ///< The compressibility factor Z = p*v/(R*T)
-    iPIP,          ///< The phase identification parameter of Venkatarathnam and Oellrich
+    iBvirial,        ///< Second virial coefficient
+    iCvirial,        ///< Third virial coefficient
+    idBvirial_dT,    ///< Derivative of second virial coefficient with temperature
+    idCvirial_dT,    ///< Derivative of third virial coefficient with temperature
+    id2Bvirial_dT2,  ///< Second derivative of second virial coefficient with temperature
+    id2Cvirial_dT2,  ///< Second derivative of third virial coefficient with temperature
+    iZ,              ///< The compressibility factor Z = p*v/(R*T)
+    iPIP,            ///< The phase identification parameter of Venkatarathnam and Oellrich
 
     // Accessors for incompressibles
     ifraction_min,  ///< The minimum fraction (mole, mass, volume) for incompressibles
@@ -166,14 +168,15 @@ enum parameters : int
     iT_freeze,      ///< The freezing temperature for incompressibles
 
     // Environmental parameters
-    iGWP20,               ///< The 20-year global warming potential
-    iGWP100,              ///< The 100-year global warming potential
-    iGWP500,              ///< The 500-year global warming potential
-    iFH,                  ///< Fire hazard index
-    iHH,                  ///< Health hazard index
-    iPH,                  ///< Physical hazard index
-    iODP,                 ///< Ozone depletion potential (R-11 = 1.0)
-    iPhase,               ///< The phase index of the given state
+    iGWP20,   ///< The 20-year global warming potential
+    iGWP100,  ///< The 100-year global warming potential
+    iGWP500,  ///< The 500-year global warming potential
+    iFH,      ///< Fire hazard index
+    iHH,      ///< Health hazard index
+    iPH,      ///< Physical hazard index
+    iODP,     ///< Ozone depletion potential (R-11 = 1.0)
+    iPhase,   ///< The phase index of the given state
+
     iundefined_parameter  ///< The last parameter, so we can check that all parameters are described in DataStructures.cpp
 
 };

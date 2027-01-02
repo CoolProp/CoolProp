@@ -118,6 +118,36 @@ def test_get_fluid_constant(water):
     assert water.get_fluid_constant(0, CP.iT_critical) == pytest.approx(647.096, rel=1e-4)
 
 
+@pytest.mark.parametrize("coeff", ["B", "C"])
+@pytest.mark.parametrize("fluid", ["Nitrogen", "R123", "Methane&Ethane"])
+def test_virial_temperature_derivatives(fluid, coeff):
+    # Each derivative is the slope of the quantity below it (a swapped binding fails)
+    AS = CP.AbstractState("HEOS", fluid)
+    if "&" in fluid:
+        AS.set_mole_fractions([0.4, 0.6])
+
+    def value(name, T):
+        AS.update(CP.DmolarT_INPUTS, 1.0, T)
+        return getattr(AS, name)()
+
+    T, dT = 400.0, 0.01
+    for name, derivative in (
+        (f"{coeff}virial", f"d{coeff}virial_dT"),
+        (f"d{coeff}virial_dT", f"d2{coeff}virial_dT2"),
+    ):
+        slope = (value(name, T + dT) - value(name, T - dT)) / (2 * dT)
+        assert value(derivative, T) == pytest.approx(slope, rel=1e-5, abs=0)
+
+
+@pytest.mark.parametrize("name", ["d2Bvirial_dT2", "d2Cvirial_dT2"])
+def test_virial_second_derivative_outputs(name):
+    AS = CP.AbstractState("HEOS", "Nitrogen")
+    AS.update(CP.DmolarT_INPUTS, 1.0, 300.0)
+    expected = getattr(AS, name)()
+    assert AS.keyed_output(getattr(CP, f"i{name}")) == expected
+    assert CP.PropsSI(name, "Dmolar", 1.0, "T", 300.0, "Nitrogen") == expected
+
+
 def test_neff_finite(water):
     water.update(CP.DmassT_INPUTS, 2.0, 600.0)
     assert math.isfinite(water.neff())

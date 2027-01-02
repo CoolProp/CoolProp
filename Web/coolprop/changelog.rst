@@ -9,6 +9,14 @@ Changelog for CoolProp
 8.3.0
 -----
 
+New features:
+
+* ``d2Bvirial_dT2`` and ``d2Cvirial_dT2``, the second temperature derivatives of the virial coefficients, for HEOS and cubic equations of state: ``PropsSI`` outputs and ``AbstractState`` methods in C++ and Python (`#3622 <https://github.com/CoolProp/CoolProp/pull/3622>`__).
+
+Bug fixes:
+
+* HEOS virial coefficients and their temperature derivatives are exact zero-density limits; ``Cvirial`` was off by about 1e-4 relative for some fluids (`#2991 <https://github.com/CoolProp/CoolProp/issues/2991>`__, `#3622 <https://github.com/CoolProp/CoolProp/pull/3622>`__).
+
 8.2.0
 -----
 

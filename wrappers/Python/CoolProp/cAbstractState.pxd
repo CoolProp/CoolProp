@@ -181,6 +181,10 @@ cdef extern from "CoolProp/AbstractState.h" namespace "CoolProp":
         double Prandtl() except +ValueError
         double Bvirial() except +ValueError
         double Cvirial() except +ValueError
+        double dBvirial_dT() except +ValueError
+        double d2Bvirial_dT2() except +ValueError
+        double dCvirial_dT() except +ValueError
+        double d2Cvirial_dT2() except +ValueError
         double PIP() except +ValueError
         double fundamental_derivative_of_gas_dynamics() except +ValueError
         double isothermal_compressibility() except +ValueError
