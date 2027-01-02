@@ -1,0 +1,399 @@
+(* Content-type: application/vnd.wolfram.mathematica *)
+
+(*** Wolfram Notebook File ***)
+(* http://www.wolfram.com/nb *)
+
+(* CreatedBy='Wolfram 15.0' *)
+
+(*CacheID: 234*)
+(* Internal cache information:
+NotebookFileLineBreakTest
+NotebookFileLineBreakTest
+NotebookDataPosition[       154,          7]
+NotebookDataLength[     14642,        389]
+NotebookOptionsPosition[      9439,        279]
+NotebookOutlinePosition[      9981,        298]
+CellTagsIndexPosition[      9938,        295]
+WindowFrame->Normal*)
+
+(* Beginning of Notebook Content *)
+Notebook[{
+
+Cell[CellGroupData[{
+Cell["CoolProp", "GuideTitle",
+ CellID->942062912,ExpressionUUID->"c96ff77e-189e-df46-9be8-05b4846d4ba5"],
+
+Cell["\<\
+CoolProp calculates thermophysical properties of pure fluids, mixtures, \
+incompressible liquids, and humid air. The functions call the CoolProp shared \
+library, version 8.1.0 or later, which is installed separately. Values can be \
+plain numbers in SI units, or have units.\
+\>", "GuideAbstract",
+ CellID->2001916300,ExpressionUUID->"d28efc5d-3a5f-0641-b157-46aadcd7ca54"]
+}, Open  ]],
+
+Cell[CellGroupData[{
+
+Cell["", "GuideFunctionsSection",
+ CellID->1866139230,ExpressionUUID->"53d56d1f-53b6-0541-b80d-d58acbbf1281"],
+
+Cell[CellGroupData[{
+
+Cell["Properties", "GuideFunctionsSubsection",
+ CellID->851143934,ExpressionUUID->"101ec33a-4a51-964b-8d6b-8d1cb48bf12c"],
+
+Cell[TextData[{
+ Cell[BoxData[
+  ButtonBox["PropsSI",
+   BaseStyle->"Link",
+   ButtonData->"paclet:CoolProp/ref/PropsSI"]], "InlineGuideFunction",
+  TaggingRules->{"PageType" -> "Function"},ExpressionUUID->
+  "07832ff8-8094-d340-b846-c36c5dae2c2f"],
+ " \[LongDash] a property of a fluid at a state, or a list of states"
+}], "GuideText",
+ CellID->520729153,ExpressionUUID->"6c0f57f7-25a6-cd4f-aea2-ea7d9a6030ce"],
+
+Cell[TextData[{
+ Cell[BoxData[
+  ButtonBox["Props1SI",
+   BaseStyle->"Link",
+   ButtonData->"paclet:CoolProp/ref/Props1SI"]], "InlineGuideFunction",
+  TaggingRules->{"PageType" -> "Function"},ExpressionUUID->
+  "1ca8bec0-7acb-1e4e-ada9-921189d04a0d"],
+ " \[LongDash] a constant of a fluid, such as its critical temperature"
+}], "GuideText",
+ CellID->947754832,ExpressionUUID->"e6c7ebb2-055a-dc42-b41d-3dad7b6eeba6"],
+
+Cell[TextData[{
+ Cell[BoxData[
+  ButtonBox["HAPropsSI",
+   BaseStyle->"Link",
+   ButtonData->"paclet:CoolProp/ref/HAPropsSI"]], "InlineGuideFunction",
+  TaggingRules->{"PageType" -> "Function"},ExpressionUUID->
+  "288ac718-ee3c-b049-83e9-0bd1e56e1018"],
+ " \[LongDash] a property of humid air"
+}], "GuideText",
+ CellID->657207528,ExpressionUUID->"24a6261d-a123-814f-bac7-7f5c95331637"],
+
+Cell[TextData[{
+ Cell[BoxData[
+  ButtonBox["PhaseSI",
+   BaseStyle->"Link",
+   ButtonData->"paclet:CoolProp/ref/PhaseSI"]], "InlineGuideFunction",
+  TaggingRules->{"PageType" -> "Function"},ExpressionUUID->
+  "dd09aca9-729f-2749-8961-b309057a80ad"],
+ " \[LongDash] the phase of a fluid at a state"
+}], "GuideText",
+ CellID->369938783,ExpressionUUID->"1d28a5c4-55e9-b243-9065-184f769e42b8"]
+}, Open  ]],
+
+Cell["\t", "GuideDelimiter",
+ CellID->357949076,ExpressionUUID->"2ea147ce-5c2c-b443-a0c3-10e89955a6ba"],
+
+Cell[CellGroupData[{
+
+Cell["Information", "GuideFunctionsSubsection",
+ CellID->673627680,ExpressionUUID->"45ffb933-cbe5-6645-8257-299e6a8edd17"],
+
+Cell[TextData[{
+ Cell[BoxData[
+  ButtonBox["GetFluidParamString",
+   BaseStyle->"Link",
+   ButtonData->"paclet:CoolProp/ref/GetFluidParamString"]], 
+  "InlineGuideFunction",
+  TaggingRules->{"PageType" -> "Function"},ExpressionUUID->
+  "a53fd411-5d77-ad4e-99d6-3a377c38d919"],
+ " \[LongDash] names, CAS number, and other facts about a fluid"
+}], "GuideText",
+ CellID->75687198,ExpressionUUID->"9ece5794-0545-a842-a5ad-95cf7b0373cb"],
+
+Cell[TextData[{
+ Cell[BoxData[
+  ButtonBox["GetParameterInformation",
+   BaseStyle->"Link",
+   ButtonData->"paclet:CoolProp/ref/GetParameterInformation"]], 
+  "InlineGuideFunction",
+  TaggingRules->{"PageType" -> "Function"},ExpressionUUID->
+  "7607b01b-6fb1-3941-a1db-73d91f57a4c1"],
+ " \[LongDash] the units and description of a parameter"
+}], "GuideText",
+ CellID->357429102,ExpressionUUID->"90b9cc2f-f029-014d-b476-b9b4d5a59d10"],
+
+Cell[TextData[{
+ Cell[BoxData[
+  ButtonBox["GetGlobalParamString",
+   BaseStyle->"Link",
+   ButtonData->"paclet:CoolProp/ref/GetGlobalParamString"]], 
+  "InlineGuideFunction",
+  TaggingRules->{"PageType" -> "Function"},ExpressionUUID->
+  "965ee63b-adaa-074b-bcfc-75d484cac6e1"],
+ " \[LongDash] lists of fluids and parameters, the version, and the last \
+error or warning"
+}], "GuideText",
+ CellID->68470000,ExpressionUUID->"40f1dcd3-4cf8-f448-8e5c-8d2b53236231"]
+}, Open  ]],
+
+Cell["\t", "GuideDelimiter",
+ CellID->141569268,ExpressionUUID->"fb57a265-e982-c344-a80c-5775eb5ab6b2"],
+
+Cell[CellGroupData[{
+
+Cell["Units and settings", "GuideFunctionsSubsection",
+ CellID->726479004,ExpressionUUID->"f5225498-5df5-5947-b5e0-26776e839ce7"],
+
+Cell[TextData[{
+ Cell[BoxData[
+  ButtonBox["cpUnits",
+   BaseStyle->"Link",
+   ButtonData->"paclet:CoolProp/ref/cpUnits"]], "InlineGuideFunction",
+  TaggingRules->{"PageType" -> "Function"},ExpressionUUID->
+  "7fc1c329-b8f7-6a4d-bd2e-906a3bbc8f25"],
+ " \[LongDash] converts values to CoolProp's SI units, or gives them units"
+}], "GuideText",
+ CellID->544574377,ExpressionUUID->"f7b466db-63bb-ca4f-8c27-103fa2e5a546"],
+
+Cell[TextData[{
+ Cell[BoxData[
+  ButtonBox["SetReferenceState",
+   BaseStyle->"Link",
+   ButtonData->"paclet:CoolProp/ref/SetReferenceState"]], 
+  "InlineGuideFunction",
+  TaggingRules->{"PageType" -> "Function"},ExpressionUUID->
+  "cea1a6b3-e746-014c-a6d0-f529ad916b4d"],
+ " \[LongDash] where the enthalpy and entropy of a fluid are zero"
+}], "GuideText",
+ CellID->800155083,ExpressionUUID->"e4ea58a2-e654-c849-8347-c3a151299ef1"],
+
+Cell[TextData[{
+ Cell[BoxData[
+  ButtonBox["SetLibrary",
+   BaseStyle->"Link",
+   ButtonData->"paclet:CoolProp/ref/SetLibrary"]], "InlineGuideFunction",
+  TaggingRules->{"PageType" -> "Function"},ExpressionUUID->
+  "09582777-190a-c94c-a599-c1f61c42d003"],
+ " \[LongDash] which CoolProp library is used"
+}], "GuideText",
+ CellID->140449454,ExpressionUUID->"c9eace8b-d0b7-0e49-9b77-f399342f4f02"]
+}, Open  ]],
+
+Cell[CellGroupData[{
+
+Cell["\t", "GuideDelimiter",
+ CellID->943742181,ExpressionUUID->"1a3ace48-83e8-1346-b57f-78e3048919ce"],
+
+Cell[TextData[{
+ StyleBox["NOTE:",
+  FontWeight->"Bold"],
+ StyleBox[" CoolProp and RefpropLink must not be loaded in the same kernel. \
+They would share one copy of REFPROP, and one could get the other's values \
+with no error.",
+  FontSlant->"Italic"]
+}], "GuideText",
+ Background->RGBColor[1, 1, 0.85],
+ CellID->957066742,ExpressionUUID->"0357a0c8-f1d2-9b45-9b95-e700ca3753da"]
+}, Open  ]]
+}, Open  ]],
+
+Cell[CellGroupData[{
+
+Cell["Related Links", "GuideRelatedLinksSection",
+ CellID->415694148,ExpressionUUID->"6bb2bf29-7050-134a-994a-b5375636af9a"],
+
+Cell[TextData[ButtonBox["CoolProp website",
+ BaseStyle->"Hyperlink",
+ ButtonData->{
+   URL["http://www.coolprop.org"], None}]], "GuideRelatedLinks",
+ CellID->158321145,ExpressionUUID->"95cb9f4e-89f1-b64d-9954-e8aa1fbb8250"],
+
+Cell[TextData[ButtonBox["CoolProp on GitHub",
+ BaseStyle->"Hyperlink",
+ ButtonData->{
+   URL["https://github.com/CoolProp/CoolProp"], None}]], "GuideRelatedLinks",
+ CellID->481797589,ExpressionUUID->"ed9546b4-a6e5-fd4f-9f81-582b753968f8"]
+}, Open  ]],
+
+Cell[CellGroupData[{
+
+Cell["Metadata", "MetadataSection",
+ CellID->311882160,ExpressionUUID->"7c143f89-4213-5e4a-a433-7e9aa4ab3cb1"],
+
+Cell[TextData[{
+ "New in: ",
+ Cell["1.0", "HistoryData",
+  CellTags->"New",ExpressionUUID->"7c92c13c-b8f7-a846-92ca-ac35b27d04b7"],
+ " | Modified in: ",
+ Cell[" ", "HistoryData",
+  CellTags->"Modified",ExpressionUUID->"ba5a930d-5284-374d-b8ae-0a020ee36e4f"],
+ " | Obsolete in: ",
+ Cell[" ", "HistoryData",
+  CellTags->"Obsolete",ExpressionUUID->"e044d1fa-5326-4942-8b70-10f1603571d7"]
+}], "History",
+ CellID->341476719,ExpressionUUID->"5b97f89b-4faa-464c-97e5-a95262939a73"],
+
+Cell[CellGroupData[{
+
+Cell["Categorization", "CategorizationSection",
+ CellID->1122911449,ExpressionUUID->"061569e9-0359-4645-93d9-5b22100dec9d"],
+
+Cell["Guide", "Categorization",
+ CellLabel->"Entity Type",
+ CellID->686433507,ExpressionUUID->"1cc80b94-b948-a44f-9395-d6501170015e"],
+
+Cell["CoolProp", "Categorization",
+ CellLabel->"Paclet Name",
+ CellID->605800465,ExpressionUUID->"fce1ffcf-11cf-ab42-b35d-ccc830182f62"],
+
+Cell["CoolProp`", "Categorization",
+ CellLabel->"Context",
+ CellID->468444828,ExpressionUUID->"fe07c587-2052-7041-b195-f509d8e35c0c"],
+
+Cell["CoolProp/guide/CoolProp", "Categorization",
+ CellLabel->"URI",
+ CellID->1938373413,ExpressionUUID->"73594ee2-a793-ad40-bc3f-ab8c96d4d8e7"]
+}, Closed]],
+
+Cell[CellGroupData[{
+
+Cell["Keywords", "KeywordsSection",
+ CellID->1427428552,ExpressionUUID->"f34de758-38c7-1849-9439-e719ef2490b8"],
+
+Cell["CoolProp", "Keywords",
+ CellID->471258774,ExpressionUUID->"3b90e606-e8db-4a44-a345-d8fba6bda4d1"],
+
+Cell["thermophysical properties", "Keywords",
+ CellID->587721970,ExpressionUUID->"7989d257-c77c-9a4c-b74f-40c2381a49a1"],
+
+Cell["fluid properties", "Keywords",
+ CellID->542232989,ExpressionUUID->"f34c6384-85ff-864a-8160-fc800195e64a"],
+
+Cell["refrigerants", "Keywords",
+ CellID->876404325,ExpressionUUID->"a852c856-b04c-184d-9b25-4c2c3e0dfe14"],
+
+Cell["humid air", "Keywords",
+ CellID->972117121,ExpressionUUID->"e5dadfa7-7525-bc47-af00-7ac09734337c"],
+
+Cell["equation of state", "Keywords",
+ CellID->962366909,ExpressionUUID->"145d96fa-9b41-7649-9879-13e758fc45d8"]
+}, Closed]]
+}, Open  ]]
+},
+WindowSize->{700.5, 780.75},
+WindowMargins->{{363.75, Automatic}, {Automatic, 5.25}},
+Visible->False,
+TaggingRules-><|"Paclet" -> "CoolProp"|>,
+FrontEndVersion->"15.0 for Microsoft Windows (64-bit) (May 19, 2026)",
+StyleDefinitions->FrontEnd`FileName[{"Wolfram"}, "GuidePageStylesExt.nb", 
+  CharacterEncoding -> "UTF-8"],
+ExpressionUUID->"298313de-d696-2441-9b12-13ee20aa88ae"
+]
+(* End of Notebook Content *)
+
+(* Internal cache information *)
+(*CellTagsOutline
+CellTagsIndex->{}
+*)
+(*CellTagsIndex
+CellTagsIndex->{}
+*)
+(*NotebookFileOutline
+Notebook[{
+Cell[CellGroupData[{
+Cell[576, 22, 105, 1, 70, "GuideTitle",ExpressionUUID->"c96ff77e-189e-df46-9be8-05b4846d4ba5",
+ CellID->942062912],
+Cell[684, 25, 384, 6, 70, "GuideAbstract",ExpressionUUID->"d28efc5d-3a5f-0641-b157-46aadcd7ca54",
+ CellID->2001916300]
+}, Open  ]],
+Cell[CellGroupData[{
+Cell[1105, 36, 109, 1, 70, "GuideFunctionsSection",ExpressionUUID->"53d56d1f-53b6-0541-b80d-d58acbbf1281",
+ CellID->1866139230],
+Cell[CellGroupData[{
+Cell[1239, 41, 121, 1, 70, "GuideFunctionsSubsection",ExpressionUUID->"101ec33a-4a51-964b-8d6b-8d1cb48bf12c",
+ CellID->851143934],
+Cell[1363, 44, 411, 9, 70, "GuideText",ExpressionUUID->"6c0f57f7-25a6-cd4f-aea2-ea7d9a6030ce",
+ CellID->520729153],
+Cell[1777, 55, 415, 9, 70, "GuideText",ExpressionUUID->"e6c7ebb2-055a-dc42-b41d-3dad7b6eeba6",
+ CellID->947754832],
+Cell[2195, 66, 385, 9, 70, "GuideText",ExpressionUUID->"24a6261d-a123-814f-bac7-7f5c95331637",
+ CellID->657207528],
+Cell[2583, 77, 389, 9, 70, "GuideText",ExpressionUUID->"1d28a5c4-55e9-b243-9065-184f769e42b8",
+ CellID->369938783]
+}, Open  ]],
+Cell[2987, 89, 103, 1, 70, "GuideDelimiter",ExpressionUUID->"2ea147ce-5c2c-b443-a0c3-10e89955a6ba",
+ CellID->357949076],
+Cell[CellGroupData[{
+Cell[3115, 94, 122, 1, 70, "GuideFunctionsSubsection",ExpressionUUID->"45ffb933-cbe5-6645-8257-299e6a8edd17",
+ CellID->673627680],
+Cell[3240, 97, 432, 10, 70, "GuideText",ExpressionUUID->"9ece5794-0545-a842-a5ad-95cf7b0373cb",
+ CellID->75687198],
+Cell[3675, 109, 433, 10, 70, "GuideText",ExpressionUUID->"90b9cc2f-f029-014d-b476-b9b4d5a59d10",
+ CellID->357429102],
+Cell[4111, 121, 462, 11, 70, "GuideText",ExpressionUUID->"40f1dcd3-4cf8-f448-8e5c-8d2b53236231",
+ CellID->68470000]
+}, Open  ]],
+Cell[4588, 135, 103, 1, 70, "GuideDelimiter",ExpressionUUID->"fb57a265-e982-c344-a80c-5775eb5ab6b2",
+ CellID->141569268],
+Cell[CellGroupData[{
+Cell[4716, 140, 129, 1, 70, "GuideFunctionsSubsection",ExpressionUUID->"f5225498-5df5-5947-b5e0-26776e839ce7",
+ CellID->726479004],
+Cell[4848, 143, 417, 9, 70, "GuideText",ExpressionUUID->"f7b466db-63bb-ca4f-8c27-103fa2e5a546",
+ CellID->544574377],
+Cell[5268, 154, 431, 10, 70, "GuideText",ExpressionUUID->"e4ea58a2-e654-c849-8347-c3a151299ef1",
+ CellID->800155083],
+Cell[5702, 166, 394, 9, 70, "GuideText",ExpressionUUID->"c9eace8b-d0b7-0e49-9b77-f399342f4f02",
+ CellID->140449454]
+}, Open  ]],
+Cell[CellGroupData[{
+Cell[6133, 180, 103, 1, 70, "GuideDelimiter",ExpressionUUID->"1a3ace48-83e8-1346-b57f-78e3048919ce",
+ CellID->943742181],
+Cell[6239, 183, 379, 9, 70, "GuideText",ExpressionUUID->"0357a0c8-f1d2-9b45-9b95-e700ca3753da",
+ CellID->957066742]
+}, Open  ]]
+}, Open  ]],
+Cell[CellGroupData[{
+Cell[6667, 198, 124, 1, 70, "GuideRelatedLinksSection",ExpressionUUID->"6bb2bf29-7050-134a-994a-b5375636af9a",
+ CellID->415694148],
+Cell[6794, 201, 223, 4, 70, "GuideRelatedLinks",ExpressionUUID->"95cb9f4e-89f1-b64d-9954-e8aa1fbb8250",
+ CellID->158321145],
+Cell[7020, 207, 238, 4, 70, "GuideRelatedLinks",ExpressionUUID->"ed9546b4-a6e5-fd4f-9f81-582b753968f8",
+ CellID->481797589]
+}, Open  ]],
+Cell[CellGroupData[{
+Cell[7295, 216, 110, 1, 70, "MetadataSection",ExpressionUUID->"7c143f89-4213-5e4a-a433-7e9aa4ab3cb1",
+ CellID->311882160],
+Cell[7408, 219, 474, 11, 70, "History",ExpressionUUID->"5b97f89b-4faa-464c-97e5-a95262939a73",
+ CellID->341476719],
+Cell[CellGroupData[{
+Cell[7907, 234, 123, 1, 70, "CategorizationSection",ExpressionUUID->"061569e9-0359-4645-93d9-5b22100dec9d",
+ CellID->1122911449],
+Cell[8033, 237, 133, 2, 70, "Categorization",ExpressionUUID->"1cc80b94-b948-a44f-9395-d6501170015e",
+ CellID->686433507],
+Cell[8169, 241, 136, 2, 70, "Categorization",ExpressionUUID->"fce1ffcf-11cf-ab42-b35d-ccc830182f62",
+ CellID->605800465],
+Cell[8308, 245, 133, 2, 70, "Categorization",ExpressionUUID->"fe07c587-2052-7041-b195-f509d8e35c0c",
+ CellID->468444828],
+Cell[8444, 249, 144, 2, 70, "Categorization",ExpressionUUID->"73594ee2-a793-ad40-bc3f-ab8c96d4d8e7",
+ CellID->1938373413]
+}, Closed]],
+Cell[CellGroupData[{
+Cell[8625, 256, 111, 1, 70, "KeywordsSection",ExpressionUUID->"f34de758-38c7-1849-9439-e719ef2490b8",
+ CellID->1427428552],
+Cell[8739, 259, 103, 1, 70, "Keywords",ExpressionUUID->"3b90e606-e8db-4a44-a345-d8fba6bda4d1",
+ CellID->471258774],
+Cell[8845, 262, 120, 1, 70, "Keywords",ExpressionUUID->"7989d257-c77c-9a4c-b74f-40c2381a49a1",
+ CellID->587721970],
+Cell[8968, 265, 111, 1, 70, "Keywords",ExpressionUUID->"f34c6384-85ff-864a-8160-fc800195e64a",
+ CellID->542232989],
+Cell[9082, 268, 107, 1, 70, "Keywords",ExpressionUUID->"a852c856-b04c-184d-9b25-4c2c3e0dfe14",
+ CellID->876404325],
+Cell[9192, 271, 104, 1, 70, "Keywords",ExpressionUUID->"e5dadfa7-7525-bc47-af00-7ac09734337c",
+ CellID->972117121],
+Cell[9299, 274, 112, 1, 70, "Keywords",ExpressionUUID->"145d96fa-9b41-7649-9879-13e758fc45d8",
+ CellID->962366909]
+}, Closed]]
+}, Open  ]]
+}
+]
+*)
+
+(* End of internal cache information *)
+
