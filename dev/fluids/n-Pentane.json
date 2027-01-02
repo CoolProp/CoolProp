@@ -4812,7 +4812,7 @@
           0.0
         ],
         "Ai": [
-          -5.08307e-08,
+          5.08307e-08,
           -1.07e-08,
           0.0
         ],
@@ -4832,7 +4832,7 @@
         "Nr": 1,
         "Nrr": 3,
         "T_reduce": 469.7,
-        "_note": "Typo in paper for Aa[1], taking the value from REFPROP 9.1 fluid file.  Also, sign of Ai[0] seems backwards, using value from REFPROP 9.1",
+        "_note": "Typo in paper for Aa[1], taking the value from REFPROP 9.1 fluid file.  The paper also prints a negative Ai[0]; the positive sign is used, as in the REFPROP 9.1 fluid file, because the printed sign puts the liquid at 303 to 353 K 12 to 19 % below measured viscosities (#3654).",
         "c1": 1,
         "c2": 1,
         "type": "friction_theory"
